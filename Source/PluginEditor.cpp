@@ -401,8 +401,9 @@ void WavetableAudioProcessorEditor::timerCallback()
     }
 
     // --- 変調マトリクスの深度を集計（BassSynth と同一ロジック） ---
-    float modMin[27] = { 0.0f };
-    float modMax[27] = { 0.0f };
+    constexpr int kNumDests = 29; // ★Ver2.0: +FltA Vowel(27) / FltB Vowel(28)
+    float modMin[kNumDests] = { 0.0f };
+    float modMax[kNumDests] = { 0.0f };
 
     for (int slot = 0; slot < 10; ++slot)
     {
@@ -410,7 +411,7 @@ void WavetableAudioProcessorEditor::timerCallback()
         const int destIdx = (int)apvts.getRawParameterValue("matrix_dest_" + juce::String(slot))->load();
         const float amt   = apvts.getRawParameterValue("matrix_amt_" + juce::String(slot))->load();
 
-        if (srcIdx > 0 && destIdx > 0 && destIdx < 27)
+        if (srcIdx > 0 && destIdx > 0 && destIdx < kNumDests)
         {
             bool isBipolar = true;
             if      (srcIdx >= 1 && srcIdx <= 3) isBipolar = apvts.getRawParameterValue("mod"  + juce::String(srcIdx)     + "_bipolar")->load() > 0.5f;

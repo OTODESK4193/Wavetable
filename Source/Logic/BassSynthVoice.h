@@ -52,6 +52,12 @@ struct VoiceParams {
     std::atomic<float>* pFltBType = nullptr;
     std::atomic<float>* pFltBCutoff = nullptr;
     std::atomic<float>* pFltBReso = nullptr;
+    std::atomic<float>* pFltAFormant = nullptr; // ★Vowel モーフ (A/E/I/O/U)
+    std::atomic<float>* pFltACombMix = nullptr; // ★Comb+ Wet Mix
+    std::atomic<float>* pFltASlope = nullptr;   // ★12dB / 24dB
+    std::atomic<float>* pFltBFormant = nullptr;
+    std::atomic<float>* pFltBCombMix = nullptr;
+    std::atomic<float>* pFltBSlope = nullptr;
     std::atomic<float>* pFltRouting = nullptr;
     std::atomic<float>* pFltMix = nullptr;
     std::atomic<float>* pFltAEnvAmt = nullptr;
@@ -92,6 +98,11 @@ struct VoiceParams {
 class BassSynthVoice
 {
 public:
+    // 変調宛先の総数 (0=None .. 28=FltB Vowel)
+    static constexpr int kNumDests = 29;
+    // tempEnvBuffer で使用するレーン数
+    static constexpr int kNumEnvLanes = 19;
+
     BassSynthVoice() = default;
 
     void init(const VoiceParams& params) {
@@ -142,6 +153,19 @@ public:
         smoothedShpAmt.reset(sampleRate, 0.01);
         smoothedShpRate.reset(sampleRate, 0.01);
         smoothedShpBit.reset(sampleRate, 0.01);
+
+        // ★ Ver2.0: 従来スムージングが無くジッパーノイズの原因になっていたパラメータを追加
+        smoothedFltAFormant.reset(sampleRate, 0.01);
+        smoothedFltACombMix.reset(sampleRate, 0.01);
+        smoothedFltBFormant.reset(sampleRate, 0.01);
+        smoothedFltBCombMix.reset(sampleRate, 0.01);
+        smoothedFltAEnvAmt.reset(sampleRate, 0.01);
+        smoothedFltBEnvAmt.reset(sampleRate, 0.01);
+        smoothedColorMix.reset(sampleRate, 0.01);
+        smoothedMasterPitch.reset(sampleRate, 0.02);
+        smoothedDetune.reset(sampleRate, 0.02);
+        smoothedWidth.reset(sampleRate, 0.02);
+        smoothedSubPitch.reset(sampleRate, 0.02);
     }
 
     void loadFactoryWavetable(int index) {
@@ -195,6 +219,17 @@ public:
             smoothedShpAmt.setCurrentAndTargetValue(p.pShpAmt->load(std::memory_order_relaxed));
             smoothedShpRate.setCurrentAndTargetValue(p.pShpRate->load(std::memory_order_relaxed));
             smoothedShpBit.setCurrentAndTargetValue(p.pShpBit->load(std::memory_order_relaxed));
+            smoothedFltAFormant.setCurrentAndTargetValue(p.pFltAFormant->load(std::memory_order_relaxed));
+            smoothedFltACombMix.setCurrentAndTargetValue(p.pFltACombMix->load(std::memory_order_relaxed));
+            smoothedFltBFormant.setCurrentAndTargetValue(p.pFltBFormant->load(std::memory_order_relaxed));
+            smoothedFltBCombMix.setCurrentAndTargetValue(p.pFltBCombMix->load(std::memory_order_relaxed));
+            smoothedFltAEnvAmt.setCurrentAndTargetValue(p.pFltAEnvAmt->load(std::memory_order_relaxed));
+            smoothedFltBEnvAmt.setCurrentAndTargetValue(p.pFltBEnvAmt->load(std::memory_order_relaxed));
+            smoothedColorMix.setCurrentAndTargetValue(p.pColorMix->load(std::memory_order_relaxed));
+            smoothedMasterPitch.setCurrentAndTargetValue(p.pMasterPitch->load(std::memory_order_relaxed));
+            smoothedDetune.setCurrentAndTargetValue(p.pDetune->load(std::memory_order_relaxed));
+            smoothedWidth.setCurrentAndTargetValue(p.pWidth->load(std::memory_order_relaxed));
+            smoothedSubPitch.setCurrentAndTargetValue(p.pSubPitch->load(std::memory_order_relaxed));
             for (int i = 0; i < 3; ++i) {
                 smoothedLfoRates[i].setCurrentAndTargetValue(p.pLfoRate[i]->load(std::memory_order_relaxed));
             }
@@ -290,6 +325,19 @@ public:
         smoothedShpRate.setTargetValue(p.pShpRate->load(std::memory_order_relaxed));
         smoothedShpBit.setTargetValue(p.pShpBit->load(std::memory_order_relaxed));
 
+        // ★ Ver2.0: 追加スムージング
+        smoothedFltAFormant.setTargetValue(p.pFltAFormant->load(std::memory_order_relaxed));
+        smoothedFltACombMix.setTargetValue(p.pFltACombMix->load(std::memory_order_relaxed));
+        smoothedFltBFormant.setTargetValue(p.pFltBFormant->load(std::memory_order_relaxed));
+        smoothedFltBCombMix.setTargetValue(p.pFltBCombMix->load(std::memory_order_relaxed));
+        smoothedFltAEnvAmt.setTargetValue(p.pFltAEnvAmt->load(std::memory_order_relaxed));
+        smoothedFltBEnvAmt.setTargetValue(p.pFltBEnvAmt->load(std::memory_order_relaxed));
+        smoothedColorMix.setTargetValue(p.pColorMix->load(std::memory_order_relaxed));
+        smoothedMasterPitch.setTargetValue(p.pMasterPitch->load(std::memory_order_relaxed));
+        smoothedDetune.setTargetValue(p.pDetune->load(std::memory_order_relaxed));
+        smoothedWidth.setTargetValue(p.pWidth->load(std::memory_order_relaxed));
+        smoothedSubPitch.setTargetValue(p.pSubPitch->load(std::memory_order_relaxed));
+
         for (int i = 0; i < 3; ++i) {
             smoothedLfoRates[i].setTargetValue(p.pLfoRate[i]->load());
         }
@@ -298,11 +346,18 @@ public:
         oscillator.setOscOn(p.pOscOn->load(std::memory_order_relaxed) > 0.5f);
         oscillator.setSubOn(p.pSubOn->load(std::memory_order_relaxed) > 0.5f);
         oscillator.setSubWaveform((int)p.pSubWave->load(std::memory_order_relaxed));
-        oscillator.setSubPitchOffset(p.pSubPitch->load(std::memory_order_relaxed));
         oscillator.setUnisonCount((int)p.pUni->load(std::memory_order_relaxed));
-        oscillator.setUnisonDetune(p.pDetune->load(std::memory_order_relaxed));
-        oscillator.setStereoWidth(p.pWidth->load(std::memory_order_relaxed)); // ★②修正: WIDTHを配線(従来は未接続でstereoWidth=1.0固定だった)
         oscillator.setFMWaveform((int)p.pFmWave->load(std::memory_order_relaxed));
+
+        // ★ Detune / Width / SubPitch は recalculate() を伴い重いので、
+        //   「スムージング中だけ」16 サンプルごとに更新する。
+        //   静止時は 1 回だけ書き込んで以降スキップ＝従来より軽い。
+        bool oscParamsSmoothing = smoothedDetune.isSmoothing()
+                                || smoothedWidth.isSmoothing()
+                                || smoothedSubPitch.isSmoothing();
+        oscillator.setUnisonDetune(smoothedDetune.getCurrentValue());
+        oscillator.setStereoWidth(smoothedWidth.getCurrentValue()); // ★②WIDTHを配線
+        oscillator.setSubPitchOffset(smoothedSubPitch.getCurrentValue());
 
         ampEnv.setParameters(p.pAAtk->load(std::memory_order_relaxed), p.pADec->load(std::memory_order_relaxed), p.pASus->load(std::memory_order_relaxed), p.pARel->load(std::memory_order_relaxed));
         filterEnvA.setParameters(p.pFAtkA->load(std::memory_order_relaxed), p.pFDecA->load(std::memory_order_relaxed), p.pFSusA->load(std::memory_order_relaxed), p.pFRelA->load(std::memory_order_relaxed));
@@ -326,7 +381,8 @@ public:
         float stft_aA = 0.0f, stft_sA = 0.0f, stft_aB = 0.0f, stft_sB = 0.0f, stft_aC = 0.0f, stft_sC = 0.0f;
 
         float modAlpha = std::exp(-1.0f / static_cast<float>(sampleRate * 0.003));
-        float destMods[27] = { 0.0f }; // ★+M.Pitch(23)/P.Decay(24)/P.Time(25)/FM Ratio(26)
+        // ★+M.Pitch(23)/P.Decay(24)/P.Time(25)/FM Ratio(26)/FltA Vowel(27)/FltB Vowel(28)
+        float destMods[kNumDests] = { 0.0f };
 
         // ★候補H: ブロック内で不変のパラメータはここで1回だけ読み込む（毎サンプルのatomic読み込みを排除。出力は完全一致）
         int   lfoWave_[3], lfoBeat_[3], lfoTrig_[3];
@@ -356,13 +412,11 @@ public:
             matDest_[s] = (int)p.pMatrixDest[s]->load(std::memory_order_relaxed);
             matAmt_[s]  = p.pMatrixAmt[s]->load(std::memory_order_relaxed);
         }
-        float colorMix_   = p.pColorMix->load(std::memory_order_relaxed);
-        float fltAEnvAmt_ = p.pFltAEnvAmt->load(std::memory_order_relaxed);
-        float fltBEnvAmt_ = p.pFltBEnvAmt->load(std::memory_order_relaxed);
         int   fltAType_   = (int)p.pFltAType->load(std::memory_order_relaxed);
         int   fltBType_   = (int)p.pFltBType->load(std::memory_order_relaxed);
         int   fltRouting_ = (int)p.pFltRouting->load(std::memory_order_relaxed);
-        float masterPitchMult_ = std::exp2(p.pMasterPitch->load(std::memory_order_relaxed) * 0.0833333f); // ★①マスターピッチ(半音→周波数倍率)
+        bool  fltASlope_  = p.pFltASlope->load(std::memory_order_relaxed) > 0.5f;
+        bool  fltBSlope_  = p.pFltBSlope->load(std::memory_order_relaxed) > 0.5f;
         // ★Velocity感度: sens=0で常にフル音量、sens=1で音量がVelocityに比例
         float velGain_ = 1.0f - p.pVelSens->load(std::memory_order_relaxed) * (1.0f - currentVelocity);
 
@@ -386,11 +440,30 @@ public:
         float srcVelGate_  = (velGateRamp_ <= 0.0f) ? 0.0f : (velGateBip_ ? (velGateRamp_ * 2.0f - 1.0f) : velGateRamp_);
         float srcTrigRan_  = trigRanBip_ ? (trigRandomValue * 2.0f - 1.0f) : trigRandomValue;
 
+        // ★ Ver2.0 CPU: AudioBuffer::setSample/getSample を生ポインタ書き込みに置き換え
+        float* env[kNumEnvLanes];
+        for (int c = 0; c < kNumEnvLanes; ++c) env[c] = tempEnvBuffer.getWritePointer(c);
+        float* subLBuf = tempSubBuffer.getWritePointer(0);
+        float* subRBuf = tempSubBuffer.getWritePointer(1);
+
         // サンプル処理ループ
         for (int i = 0; i < numSamples; ++i) {
             if (ampEnv.popJustReset()) {
                 oscillator.resetPhase();
                 currentFrequency = targetFrequency;
+            }
+
+            // ★ Detune / Width / SubPitch: スムージング中のみ 16 サンプルごとに再計算
+            if (oscParamsSmoothing && (i & 15) == 0) {
+                oscillator.setUnisonDetune(smoothedDetune.getCurrentValue());
+                oscillator.setStereoWidth(smoothedWidth.getCurrentValue());
+                oscillator.setSubPitchOffset(smoothedSubPitch.getCurrentValue());
+                smoothedDetune.skip(16);
+                smoothedWidth.skip(16);
+                smoothedSubPitch.skip(16);
+                oscParamsSmoothing = smoothedDetune.isSmoothing()
+                                  || smoothedWidth.isSmoothing()
+                                  || smoothedSubPitch.isSmoothing();
             }
 
             for (int m = 0; m < 3; ++m) {
@@ -427,7 +500,7 @@ public:
                 int srcIdx = matSrc_[slot];
                 int destIdx = matDest_[slot];
 
-                if (srcIdx > 0 && srcIdx < 12 && destIdx > 0 && destIdx < 27) {
+                if (srcIdx > 0 && srcIdx < 12 && destIdx > 0 && destIdx < kNumDests) {
                     destMods[destIdx] += modSourceStates[srcIdx] * matAmt_[slot];
                 }
             }
@@ -446,7 +519,10 @@ public:
             float modShpAmt = juce::jlimit(0.0f, 1.0f, smoothedShpAmt.getNextValue() + destMods[16]);
             float modRate = juce::jlimit(1.0f, 20.0f, smoothedShpRate.getNextValue() + destMods[17] * 19.0f);
             float modBits = juce::jlimit(1.0f, 24.0f, smoothedShpBit.getNextValue() + destMods[18] * 23.0f);
-            float modColorMix = juce::jlimit(0.0f, 1.0f, colorMix_ + destMods[19]);
+            float modColorMix = juce::jlimit(0.0f, 1.0f, smoothedColorMix.getNextValue() + destMods[19]);
+            // ★Vowel モーフは変調可能 (dest 27 / 28)
+            float modFormantA = juce::jlimit(0.0f, 1.0f, smoothedFltAFormant.getNextValue() + destMods[27]);
+            float modFormantB = juce::jlimit(0.0f, 1.0f, smoothedFltBFormant.getNextValue() + destMods[28]);
 
             if (i == 0) { 
                 stft_aA = aA; stft_sA = sA; stft_aB = aB; stft_sB = sB; stft_aC = aC; stft_sC = sC; 
@@ -476,8 +552,8 @@ public:
             else {
                 currentFrequency = targetFrequency;
             }
-            // ★①マスターピッチ + ★MasterPitch宛先(destMods[23], ±12半音=±1oct相当)
-            float cf = currentFrequency * masterPitchMult_ * std::exp2(destMods[23]);
+            // ★①マスターピッチ(スムージング付き) + ★MasterPitch宛先(destMods[23], ±12半音=±1oct相当)
+            float cf = currentFrequency * std::exp2(smoothedMasterPitch.getNextValue() * 0.0833333f + destMods[23]);
             if (cf < 1.0f) cf = 1.0f;
             oscillator.setFrequency(cf);
 
@@ -485,25 +561,32 @@ public:
             float fValA = filterEnvA.getNextSample();
             float fValB = filterEnvB.getNextSample();
 
-            tempEnvBuffer.setSample(0, i, aVal);
-            tempEnvBuffer.setSample(1, i, fValA);
-            tempEnvBuffer.setSample(2, i, fValB);
-            tempEnvBuffer.setSample(3, i, destMods[9]);
-            tempEnvBuffer.setSample(4, i, destMods[10]);
-            tempEnvBuffer.setSample(5, i, destMods[11]);
-            tempEnvBuffer.setSample(6, i, destMods[12]);
-            tempEnvBuffer.setSample(7, i, destMods[13]);
+            env[0][i]  = aVal;
+            env[1][i]  = fValA;
+            env[2][i]  = fValB;
+            env[3][i]  = destMods[9];
+            env[4][i]  = destMods[10];
+            env[5][i]  = destMods[11];
+            env[6][i]  = destMods[12];
+            env[7][i]  = destMods[13];
 
-            tempEnvBuffer.setSample(8, i, modDrive);
-            tempEnvBuffer.setSample(9, i, modShpAmt);
-            tempEnvBuffer.setSample(10, i, modRate);
-            tempEnvBuffer.setSample(11, i, modBits);
-            tempEnvBuffer.setSample(12, i, modColorMix);
+            env[8][i]  = modDrive;
+            env[9][i]  = modShpAmt;
+            env[10][i] = modRate;
+            env[11][i] = modBits;
+            env[12][i] = modColorMix;
+
+            env[13][i] = modFormantA;
+            env[14][i] = smoothedFltACombMix.getNextValue();
+            env[15][i] = modFormantB;
+            env[16][i] = smoothedFltBCombMix.getNextValue();
+            env[17][i] = smoothedFltAEnvAmt.getNextValue();
+            env[18][i] = smoothedFltBEnvAmt.getNextValue();
 
             float oL = 0.0f, oR = 0.0f, subL = 0.0f, subR = 0.0f;
             oscillator.getSampleStereo(oL, oR, subL, subR);
             wtL[i] = oL; wtR[i] = oR;
-            tempSubBuffer.setSample(0, i, subL); tempSubBuffer.setSample(1, i, subR);
+            subLBuf[i] = subL; subRBuf[i] = subR;
         }
 
         // CPU負荷対策: Morphが完全に0でないときのみリアルタイムFFTを実行
@@ -516,12 +599,8 @@ public:
 
         // ボイス個別でウェーブシェーピング (Shaper) の処理
         for (int i = 0; i < numSamples; ++i) {
-            float cd = tempEnvBuffer.getSample(8, i);
-            float csa = tempEnvBuffer.getSample(9, i);
-            float csr = tempEnvBuffer.getSample(10, i);
-            float csb = tempEnvBuffer.getSample(11, i);
             float sL = wtL[i]; float sR = wtR[i];
-            shaper.processStereo(sL, sR, cd, csa, csr, csb, sL, sR);
+            shaper.processStereo(sL, sR, env[8][i], env[9][i], env[10][i], env[11][i], sL, sR);
             wtL[i] = sL; wtR[i] = sR;
         }
 
@@ -530,25 +609,25 @@ public:
         auto* outR = outputBuffer.getWritePointer(1);
 
         for (int i = 0; i < numSamples; ++i) {
-            float ccA = smoothedFltACutoff.getNextValue(), crA = smoothedFltAReso.getNextValue();
-            float ccB = smoothedFltBCutoff.getNextValue(), crB = smoothedFltBReso.getNextValue();
+            const float ccA = smoothedFltACutoff.getNextValue(), crA = smoothedFltAReso.getNextValue();
+            const float ccB = smoothedFltBCutoff.getNextValue(), crB = smoothedFltBReso.getNextValue();
 
-            float aVal = tempEnvBuffer.getSample(0, i);
-            float fValA = tempEnvBuffer.getSample(1, i);
-            float fValB = tempEnvBuffer.getSample(2, i);
-            float cutModA = tempEnvBuffer.getSample(3, i);
-            float resModA = tempEnvBuffer.getSample(4, i);
-            float cutModB = tempEnvBuffer.getSample(5, i);
-            float resModB = tempEnvBuffer.getSample(6, i);
+            const float aVal    = env[0][i];
+            const float fValA   = env[1][i];
+            const float fValB   = env[2][i];
+            const float cutModA = env[3][i];
+            const float resModA = env[4][i];
+            const float cutModB = env[5][i];
+            const float resModB = env[6][i];
 
-            float sL = wtL[i] + tempSubBuffer.getSample(0, i);
-            float sR = wtR[i] + tempSubBuffer.getSample(1, i);
+            float sL = wtL[i] + subLBuf[i];
+            float sR = wtR[i] + subRBuf[i];
 
-            float mcA = ccA * std::exp2(cutModA * 8.0f); mcA += (fValA * fltAEnvAmt_ * 10000.0f);
-            float mcB = ccB * std::exp2(cutModB * 8.0f); mcB += (fValB * fltBEnvAmt_ * 10000.0f);
+            float mcA = ccA * std::exp2(cutModA * 8.0f); mcA += (fValA * env[17][i] * 10000.0f);
+            float mcB = ccB * std::exp2(cutModB * 8.0f); mcB += (fValB * env[18][i] * 10000.0f);
 
-            dualFilter.setFilterA(fltAType_, mcA, crA + resModA);
-            dualFilter.setFilterB(fltBType_, mcB, crB + resModB);
+            dualFilter.setFilterA(fltAType_, mcA, crA + resModA, env[13][i], env[14][i], fltASlope_);
+            dualFilter.setFilterB(fltBType_, mcB, crB + resModB, env[15][i], env[16][i], fltBSlope_);
             dualFilter.setRouting(fltRouting_, smoothedFltMix.getNextValue());
 
             dualFilter.processStereo(sL, sR);
@@ -600,6 +679,10 @@ private:
     juce::SmoothedValue<float> smoothedDrive, smoothedShpAmt, smoothedShpRate, smoothedShpBit;
     juce::SmoothedValue<float> smoothedWtPos, smoothedFm, smoothedDrift, smoothedSubVol;
     juce::SmoothedValue<float> smoothedMorphAAmt, smoothedMorphAShift, smoothedMorphBAmt, smoothedMorphBShift, smoothedMorphCAmt, smoothedMorphCShift;
+    // ★ Ver2.0 追加スムージング（従来ジッパーノイズの原因になっていた箇所）
+    juce::SmoothedValue<float> smoothedFltAFormant, smoothedFltACombMix, smoothedFltBFormant, smoothedFltBCombMix;
+    juce::SmoothedValue<float> smoothedFltAEnvAmt, smoothedFltBEnvAmt, smoothedColorMix;
+    juce::SmoothedValue<float> smoothedMasterPitch, smoothedDetune, smoothedWidth, smoothedSubPitch;
     std::array<juce::SmoothedValue<float>, 3> smoothedLfoRates;
 
     std::array<float, 12> modSourceStates = { 0.0f }; // ★+Velocity/Vel>n/Trig.Ran

@@ -155,9 +155,7 @@ public:
     }
 
     void renderNextBlock(juce::AudioBuffer<float>& outputBuffer, double bpm) {
-        // 出力バッファをクリア（各ボイスがここへ加算描画します）
-        outputBuffer.clear();
-
+        // ★ Ver2.0: クリアは processBlock 側で済んでいるため二重クリアを廃止
         for (int i = 0; i < maxVoices; ++i) {
             if (voices[i].getIsActive()) {
                 voices[i].renderNextBlock(outputBuffer, bpm);

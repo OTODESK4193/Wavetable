@@ -4,6 +4,7 @@
 #pragma once
 #include <JuceHeader.h>
 #include <vector>
+#include <array>
 #include <atomic>
 #include <mutex>
 #include <algorithm>
@@ -214,30 +215,67 @@ private:
         }
     }
 
+    // ★ Ver2.0 CPU: 加算合成の std::sin/std::cos を 40 回/サンプル呼んでいたのを、
+    //   チェビシェフの漸化式  s(n+1) = 2cos(x)s(n) - s(n-1)  に置き換え。
+    //   sin/cos の呼び出しは 1 サンプルあたり 1 回ずつだけになる（出力は数値誤差の範囲で同一）。
     float generateOscillator(float phase, float inc, int wave) const {
-        float out = 0.0f;
-        float pPi = phase * juce::MathConstants<float>::twoPi;
-        int maxHarmonic = (int)(0.5f / inc);
-        if (maxHarmonic > 40) maxHarmonic = 40;
+        const float pPi = phase * juce::MathConstants<float>::twoPi;
 
-        if (wave == 0) { out = std::sin(pPi); }
-        else if (wave == 1) {
-            for (int h = 1; h <= maxHarmonic; ++h) out += std::sin(pPi * static_cast<float>(h)) / static_cast<float>(h);
-            out *= 0.6366f;
-        }
-        else if (wave == 2) {
-            for (int h = 1; h <= maxHarmonic; h += 2) out += std::sin(pPi * static_cast<float>(h)) / static_cast<float>(h);
-            out *= 1.273f;
-        }
-        else if (wave == 3 || wave == 4) {
-            float duty = (wave == 3) ? 0.25f : 0.125f;
+        if (wave == 0) return std::sin(pPi);
+
+        int maxHarmonic = (int)(0.5f / juce::jmax(1.0e-6f, inc));
+        if (maxHarmonic > 40) maxHarmonic = 40;
+        if (maxHarmonic < 1)  maxHarmonic = 1;
+
+        const float s1 = std::sin(pPi);
+        const float c1 = std::cos(pPi);
+        const float twoC = 2.0f * c1;
+
+        float out = 0.0f;
+
+        if (wave == 1 || wave == 2) {
+            // Saw = 全次数 / Square = 奇数次のみ
+            float sPrev = 0.0f;   // sin(0*x)
+            float sCurr = s1;     // sin(1*x)
+            const int step = (wave == 1) ? 1 : 2;
+
             for (int h = 1; h <= maxHarmonic; ++h) {
-                float hf = static_cast<float>(h);
-                out += std::sin(hf * duty * juce::MathConstants<float>::pi) * std::cos(pPi * hf) / hf;
+                if (((h - 1) % step) == 0)
+                    out += sCurr / static_cast<float>(h);
+
+                const float sNext = twoC * sCurr - sPrev;
+                sPrev = sCurr;
+                sCurr = sNext;
+            }
+            out *= (wave == 1) ? 0.6366f : 1.273f;
+        }
+        else { // wave == 3 (Pulse 25%) / wave == 4 (Pulse 12.5%)
+            // sin(h*duty*pi) は位相に依存しないため静的テーブル化
+            static const std::array<float, 41> dutyTable25  = makeDutyTable(0.25f);
+            static const std::array<float, 41> dutyTable125 = makeDutyTable(0.125f);
+            const auto& dt = (wave == 3) ? dutyTable25 : dutyTable125;
+
+            float cPrev = 1.0f;   // cos(0*x)
+            float cCurr = c1;     // cos(1*x)
+
+            for (int h = 1; h <= maxHarmonic; ++h) {
+                out += dt[(size_t)h] * cCurr / static_cast<float>(h);
+
+                const float cNext = twoC * cCurr - cPrev;
+                cPrev = cCurr;
+                cCurr = cNext;
             }
             out *= 1.273f;
         }
+
         return out;
+    }
+
+    static std::array<float, 41> makeDutyTable(float duty) {
+        std::array<float, 41> t{};
+        for (int h = 0; h <= 40; ++h)
+            t[(size_t)h] = std::sin(static_cast<float>(h) * duty * juce::MathConstants<float>::pi);
+        return t;
     }
 };
 
@@ -537,8 +575,28 @@ public:
 
         for (int ch = 0; ch < 2; ++ch) wetBufferB.copyFrom(ch, 0, wetBufferA, ch, 0, numSamples);
 
-        juce::dsp::AudioBlock<float> blockA(wetBufferA); juce::dsp::ProcessContextReplacing<float> contextA(blockA); convEngineA.process(contextA);
-        juce::dsp::AudioBlock<float> blockB(wetBufferB); juce::dsp::ProcessContextReplacing<float> contextB(blockB); convEngineB.process(contextB);
+        // ★ Ver2.0 CPU: クロスフェードが終わって音量 0 になっている側の畳み込みは実行しない。
+        //   従来は常に A/B 両方を走らせており、畳み込みコストが常時 2 倍になっていた。
+        const bool needA = (fadeVolA > 1.0e-4f) || (fadeTargetA > 1.0e-4f);
+        const bool needB = (fadeVolB > 1.0e-4f) || (fadeTargetB > 1.0e-4f);
+
+        if (needA) {
+            juce::dsp::AudioBlock<float> blockA(wetBufferA);
+            juce::dsp::ProcessContextReplacing<float> contextA(blockA);
+            convEngineA.process(contextA);
+        }
+        else {
+            wetBufferA.clear();
+        }
+
+        if (needB) {
+            juce::dsp::AudioBlock<float> blockB(wetBufferB);
+            juce::dsp::ProcessContextReplacing<float> contextB(blockB);
+            convEngineB.process(contextB);
+        }
+        else {
+            wetBufferB.clear();
+        }
 
         auto* inL = buffer.getReadPointer(0); auto* inR = buffer.getReadPointer(1);
         auto* outL = buffer.getWritePointer(0); auto* outR = buffer.getWritePointer(1);

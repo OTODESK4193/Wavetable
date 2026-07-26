@@ -15,11 +15,15 @@
 #include "DSP/DimensionChorus.h" // ★④FX
 #include "DSP/StereoDelay.h"     // ★④FX
 #include "DSP/SimpleReverb.h"    // ★④FX
+#include "DSP/AmpSim.h"          // ★Ver2.0 FX: AMP 1/2/3 (LiquidDream 由来)
 #include "Logic/PolyVoiceManager.h"
 
 class WavetableAudioProcessor : public juce::AudioProcessor
 {
 public:
+    // ★ Ver2.0: FX スロット数 (0=Chorus 1=Delay 2=Reverb 3=Amp)
+    static constexpr int kNumFxSlots = 4;
+
     WavetableAudioProcessor();
     ~WavetableAudioProcessor() override;
 
@@ -116,6 +120,7 @@ private:
     DimensionChorus fxChorus;
     StereoDelay fxDelay;
     SimpleReverb fxReverb;
+    AmpSim fxAmp; // ★Ver2.0
 
     std::array<float, 512> outputScopeData;
     std::array<float, 512> tempScopeBuffer;
@@ -123,6 +128,17 @@ private:
 
     std::vector<int> activeMidiNotes;
     std::mutex midiNotesMutex;
+
+    // ★ Ver2.0 CPU: オーディオスレッドでのヒープ確保を排除するための事前確保バッファ
+    std::vector<float> arpEnvScratch;   // 旧 dummyEnv
+    std::vector<int>   arpNotesScratch; // 旧 currentNotes
+
+    // ★ Ver2.0: FX / マスター系のスムージング（従来は生の atomic 値を直接使用）
+    juce::SmoothedValue<float> smChoMix, smChoDepth, smChoSpeed;
+    juce::SmoothedValue<float> smDlyTime, smDlyFb, smDlyMix, smDlyDamp;
+    juce::SmoothedValue<float> smRevMix, smRevSize, smRevWidth, smRevDecay;
+    juce::SmoothedValue<float> smLimitCeil;
+    juce::SmoothedValue<float> smColorMix, smColorIrVol, smColorPreHp, smColorPostHp;
 
     juce::String currentCustomWavetablePath;
     juce::StringArray userWavetableFolders;
@@ -143,6 +159,8 @@ private:
 
     std::atomic<float>* pFltAType = nullptr; std::atomic<float>* pFltACutoff = nullptr; std::atomic<float>* pFltAReso = nullptr;
     std::atomic<float>* pFltBType = nullptr; std::atomic<float>* pFltBCutoff = nullptr; std::atomic<float>* pFltBReso = nullptr;
+    std::atomic<float>* pFltAFormant = nullptr; std::atomic<float>* pFltACombMix = nullptr; std::atomic<float>* pFltASlope = nullptr;
+    std::atomic<float>* pFltBFormant = nullptr; std::atomic<float>* pFltBCombMix = nullptr; std::atomic<float>* pFltBSlope = nullptr;
     std::atomic<float>* pFltRouting = nullptr; std::atomic<float>* pFltMix = nullptr;
     std::atomic<float>* pFltAEnvAmt = nullptr; std::atomic<float>* pFltBEnvAmt = nullptr;
 
@@ -175,7 +193,8 @@ private:
     std::atomic<float>* pChoOn = nullptr; std::atomic<float>* pChoMix = nullptr; std::atomic<float>* pChoDepth = nullptr; std::atomic<float>* pChoSpeed = nullptr;
     std::atomic<float>* pDlyOn = nullptr; std::atomic<float>* pDlyTime = nullptr; std::atomic<float>* pDlyFb = nullptr; std::atomic<float>* pDlyMix = nullptr; std::atomic<float>* pDlyDamp = nullptr; std::atomic<float>* pDlyPing = nullptr;
     std::atomic<float>* pRevOn = nullptr; std::atomic<float>* pRevMix = nullptr; std::atomic<float>* pRevSize = nullptr; std::atomic<float>* pRevWidth = nullptr; std::atomic<float>* pRevDecay = nullptr;
-    std::array<std::atomic<float>*, 3> pFxOrd = { nullptr, nullptr, nullptr }; // ★FXチェーン順
+    std::atomic<float>* pAmpOn = nullptr; std::atomic<float>* pAmpType = nullptr; std::atomic<float>* pAmpDrive = nullptr; std::atomic<float>* pAmpMix = nullptr; // ★Ver2.0
+    std::array<std::atomic<float>*, kNumFxSlots> pFxOrd = {}; // ★FXチェーン順
     std::atomic<float>* pMaxVoices = nullptr;
 
     std::array<std::atomic<float>*, 3> pModOn, pModAtk, pModDec, pModSus, pModRel, pModAmt;
@@ -190,7 +209,6 @@ private:
     std::array<std::atomic<float>*, 10> pMatrixAmt;
 
     juce::SmoothedValue<float> smoothedGain;
-    juce::SmoothedValue<float> smoothedSubPitch, smoothedWidth;
 
     float lastOscFreq = -1.0f;
     int lastModeA = -1, lastModeB = -1, lastModeC = -1;

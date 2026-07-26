@@ -59,6 +59,7 @@ target_sources(Wavetable PRIVATE
     Source/DSP/DimensionChorus.h
     Source/DSP/StereoDelay.h
     Source/DSP/SimpleReverb.h
+    Source/DSP/AmpSim.h
 
     # Logic Group
     Source/Logic/BassSynthVoice.h

@@ -13,7 +13,8 @@ namespace
     const juce::StringArray kLfoWav { "Sine", "Saw", "Pulse", "Random", "Triangle" };
     const juce::StringArray kFmWav  { "Sine", "Saw", "Pulse", "Triangle" };
     const juce::StringArray kSubWav { "Sine", "Triangle", "Pulse", "Saw" };
-    const juce::StringArray kFltTyp { "LPF", "HPF", "BPF", "Notch", "Comb", "Analog LPF" };
+    // ★ Ver2.0: 6=Vowel / 7=Comb+ を追加（0..5 は BassSynth と同じ並び＝プリセット互換）
+    const juce::StringArray kFltTyp { "LPF", "HPF", "BPF", "Notch", "Comb", "Analog LPF", "Vowel", "Comb+" };
     const juce::StringArray kMorph  { "None", "Bend (+/-)", "PWM", "Sync", "Mirror", "Flip", "Quantize",
                                       "Remap", "Smear", "Vocode", "Stretch", "SpecCut", "Shepard", "Comb" };
 }
@@ -165,9 +166,11 @@ FilterPanel::FilterPanel(juce::AudioProcessorValueTreeState& vts) : WTPanel(vts)
     addCombo(routingC, routingL, "ROUTING", { "Serial", "Parallel" }, "flt_routing");
     addKnob(fltMixK, fltMixL, "MIX (B)", "flt_mix", flt);
 
-    const char* ids[2][8] = {
-        { "flt_a_type", "flt_a_cutoff", "flt_a_res", "flt_a_env_amt", "f_a_atk", "f_a_dec", "f_a_sus", "f_a_rel" },
-        { "flt_b_type", "flt_b_cutoff", "flt_b_res", "flt_b_env_amt", "f_b_atk", "f_b_dec", "f_b_sus", "f_b_rel" }
+    const char* ids[2][11] = {
+        { "flt_a_type", "flt_a_cutoff", "flt_a_res", "flt_a_env_amt", "f_a_atk", "f_a_dec", "f_a_sus", "f_a_rel",
+          "flt_a_formant", "flt_a_combmix", "flt_a_slope" },
+        { "flt_b_type", "flt_b_cutoff", "flt_b_res", "flt_b_env_amt", "f_b_atk", "f_b_dec", "f_b_sus", "f_b_rel",
+          "flt_b_formant", "flt_b_combmix", "flt_b_slope" }
     };
 
     for (int i = 0; i < 2; ++i)
@@ -181,6 +184,13 @@ FilterPanel::FilterPanel(juce::AudioProcessorValueTreeState& vts) : WTPanel(vts)
         addKnob(decK[s], decL[s], "D", ids[i][5], env);
         addKnob(susK[s], susL[s], "S", ids[i][6], env);
         addKnob(relK[s], relL[s], "R", ids[i][7], env);
+
+        // ★ Ver2.0 追加ノブ
+        addKnob(vowelK[s],   vowelL[s],   "VOWEL",    ids[i][8], flt);
+        addKnob(combMixK[s], combMixL[s], "COMB MIX", ids[i][9], flt);
+
+        slopeBtn[s] = std::make_unique<GlowToggle>("24dB");
+        addToggle(*slopeBtn[s], ids[i][10], flt);
     }
 }
 
@@ -219,13 +229,16 @@ void FilterPanel::resized()
         const size_t s = (size_t)i;
         const int y = bandY[i];
         placeCombo(typeL[s], typeC[s], 20, y + 18, 120);
+        slopeBtn[s]->setBounds(20, y + 62, 72, 24);
 
         int kx = 160;
         placeKnob(cutoffK[s], cutoffL[s], kx, y); kx += kKnobW;
         placeKnob(resoK[s],   resoL[s],   kx, y); kx += kKnobW;
-        placeKnob(envAmtK[s], envAmtL[s], kx, y);
+        placeKnob(envAmtK[s], envAmtL[s], kx, y); kx += kKnobW;
+        placeKnob(vowelK[s],   vowelL[s],   kx, y); kx += kKnobW;
+        placeKnob(combMixK[s], combMixL[s], kx, y);
 
-        kx = 430;
+        kx = 590;
         placeKnob(atkK[s], atkL[s], kx, y); kx += kKnobW;
         placeKnob(decK[s], decL[s], kx, y); kx += kKnobW;
         placeKnob(susK[s], susL[s], kx, y); kx += kKnobW;
@@ -243,6 +256,8 @@ void FilterPanel::applyModRings(const float* mn, const float* mx)
     WTUI::applyModRing(shaperK, mn[16], mx[16]);
     WTUI::applyModRing(rateK,   mn[17], mx[17]);
     WTUI::applyModRing(bitK,    mn[18], mx[18]);
+    WTUI::applyModRing(vowelK[0], mn[27], mx[27]); // ★Ver2.0
+    WTUI::applyModRing(vowelK[1], mn[28], mx[28]);
 }
 
 // ==========================================================================
@@ -582,7 +597,8 @@ juce::StringArray MatrixPanel::destNames()
              "FLT A: Cutoff", "FLT A: Reso", "FLT B: Cutoff", "FLT B: Reso", "PRF: Gain",
              "WT: Pitch", "DIST: Drive", "DIST: Shaper Amt", "DIST: Rate", "DIST: Bits",
              "COLOR: Mix", "LFO 1: Rate", "LFO 2: Rate", "LFO 3: Rate",
-             "PRF: M.Pitch", "WT: P.Decay", "WT: P.Time", "WT: FM Ratio" };
+             "PRF: M.Pitch", "WT: P.Decay", "WT: P.Time", "WT: FM Ratio",
+             "FLT A: Vowel", "FLT B: Vowel" }; // ★Ver2.0 (27, 28)
 }
 
 MatrixPanel::MatrixPanel(juce::AudioProcessorValueTreeState& vts) : WTPanel(vts)
@@ -679,11 +695,13 @@ FxPanel::FxPanel(juce::AudioProcessorValueTreeState& vts) : WTPanel(vts)
     dlyOn   = std::make_unique<GlowToggle>("ON");
     dlyPing = std::make_unique<GlowToggle>("PING");
     revOn   = std::make_unique<GlowToggle>("ON");
+    ampOn   = std::make_unique<GlowToggle>("ON");
 
     addToggle(*choOn,   "fx_cho_on",       fx);
     addToggle(*dlyOn,   "fx_dly_on",       fx);
     addToggle(*dlyPing, "fx_dly_pingpong", fx);
     addToggle(*revOn,   "fx_rev_on",       fx);
+    addToggle(*ampOn,   "fx_amp_on",       fx);
 
     addKnob(choMixK,   choMixL,   "MIX",   "fx_cho_mix",   fx);
     addKnob(choDepthK, choDepthL, "DEPTH", "fx_cho_depth", fx);
@@ -699,9 +717,14 @@ FxPanel::FxPanel(juce::AudioProcessorValueTreeState& vts) : WTPanel(vts)
     addKnob(revDecayK, revDecayL, "DECAY", "fx_rev_decay", fx);
     addKnob(revWidthK, revWidthL, "WIDTH", "fx_rev_width", fx);
 
-    cardOn[0] = choOn.get(); cardOn[1] = dlyOn.get(); cardOn[2] = revOn.get();
+    // ★ Ver2.0 AMP
+    addCombo(ampTypeC, ampTypeL, "CABINET", { "Stack", "Modern", "Vintage" }, "fx_amp_type");
+    addKnob(ampDriveK, ampDriveL, "DRIVE", "fx_amp_drive", fx);
+    addKnob(ampMixK,   ampMixL,   "MIX",   "fx_amp_mix",   fx);
 
-    for (int e = 0; e < 3; ++e)
+    cardOn[0] = choOn.get(); cardOn[1] = dlyOn.get(); cardOn[2] = revOn.get(); cardOn[3] = ampOn.get();
+
+    for (int e = 0; e < kNumFx; ++e)
     {
         upBtn[e].setButtonText(juce::String::fromUTF8("\xe2\x96\xb2"));   // ▲
         downBtn[e].setButtonText(juce::String::fromUTF8("\xe2\x96\xbc")); // ▼
@@ -719,13 +742,13 @@ FxPanel::~FxPanel() { stopTimer(); }
 
 void FxPanel::readOrder()
 {
-    for (int s = 0; s < 3; ++s)
-        curOrder[s] = juce::jlimit(0, 2, (int)apvts.getRawParameterValue("fx_ord_" + juce::String(s))->load());
+    for (int s = 0; s < kNumFx; ++s)
+        curOrder[s] = juce::jlimit(0, kNumFx - 1, (int)apvts.getRawParameterValue("fx_ord_" + juce::String(s))->load());
 }
 
 int FxPanel::slotOfEffect(int effectId) const
 {
-    for (int s = 0; s < 3; ++s) if (curOrder[s] == effectId) return s;
+    for (int s = 0; s < kNumFx; ++s) if (curOrder[s] == effectId) return s;
     return 0;
 }
 
@@ -733,7 +756,7 @@ void FxPanel::moveEffect(int effectId, int dir)
 {
     const int pos = slotOfEffect(effectId);
     const int np = pos + dir;
-    if (np < 0 || np > 2) return;
+    if (np < 0 || np >= kNumFx) return;
 
     const int a = curOrder[pos], b = curOrder[np];
     auto setOrd = [this](int slot, int val)
@@ -750,23 +773,30 @@ void FxPanel::moveEffect(int effectId, int dir)
 
 void FxPanel::timerCallback()
 {
-    const int prev[3] = { curOrder[0], curOrder[1], curOrder[2] };
+    int prev[kNumFx];
+    for (int s = 0; s < kNumFx; ++s) prev[s] = curOrder[s];
+
     readOrder();
-    if (prev[0] != curOrder[0] || prev[1] != curOrder[1] || prev[2] != curOrder[2])
+
+    for (int s = 0; s < kNumFx; ++s)
     {
-        resized();
-        repaint();
+        if (prev[s] != curOrder[s])
+        {
+            resized();
+            repaint();
+            return;
+        }
     }
 }
 
 void FxPanel::layoutCard(int effectId, int y)
 {
     const int w = getWidth();
-    cardOn[effectId]->setBounds(120, y + 16, 70, 24);
-    upBtn[effectId]  .setBounds(w - 96, y + 14, 32, 24);
-    downBtn[effectId].setBounds(w - 58, y + 14, 32, 24);
+    cardOn[effectId]->setBounds(120, y + 12, 70, 24);
+    upBtn[effectId]  .setBounds(w - 96, y + 12, 32, 24);
+    downBtn[effectId].setBounds(w - 58, y + 12, 32, 24);
 
-    const int ky = y + 22;
+    const int ky = y + 14;
     int x = 300;
     if (effectId == 0) // Chorus
     {
@@ -776,43 +806,49 @@ void FxPanel::layoutCard(int effectId, int y)
     }
     else if (effectId == 1) // Delay
     {
-        dlyPing->setBounds(120, y + 48, 70, 24);
+        dlyPing->setBounds(120, y + 42, 70, 24);
         placeKnob(dlyTimeK, dlyTimeL, x, ky); x += kKnobW;
         placeKnob(dlyFbK,   dlyFbL,   x, ky); x += kKnobW;
         placeKnob(dlyMixK,  dlyMixL,  x, ky); x += kKnobW;
         placeKnob(dlyDampK, dlyDampL, x, ky);
     }
-    else // Reverb
+    else if (effectId == 2) // Reverb
     {
         placeKnob(revMixK,   revMixL,   x, ky); x += kKnobW;
         placeKnob(revSizeK,  revSizeL,  x, ky); x += kKnobW;
         placeKnob(revDecayK, revDecayL, x, ky); x += kKnobW;
         placeKnob(revWidthK, revWidthL, x, ky);
     }
+    else // Amp (★Ver2.0)
+    {
+        placeCombo(ampTypeL, ampTypeC, 200, y + 10, 92);
+        placeKnob(ampDriveK, ampDriveL, x, ky); x += kKnobW;
+        placeKnob(ampMixK,   ampMixL,   x, ky);
+    }
 }
 
 void FxPanel::resized()
 {
-    for (int slot = 0; slot < 3; ++slot)
+    for (int slot = 0; slot < kNumFx; ++slot)
         layoutCard(curOrder[slot], 10 + slot * kCardH);
 }
 
 void FxPanel::paint(juce::Graphics& g)
 {
-    const char* names[3] = { "CHORUS", "DELAY", "REVERB" };
-    for (int slot = 0; slot < 3; ++slot)
+    const char* names[kNumFx] = { "CHORUS", "DELAY", "REVERB", "AMP" };
+    for (int slot = 0; slot < kNumFx; ++slot)
     {
         const int e = curOrder[slot];
         const int y = 10 + slot * kCardH;
-        drawCard(g, { 16, y, getWidth() - 32, kCardH - 12 });
+        drawCard(g, { 16, y, getWidth() - 32, kCardH - 10 });
 
         g.setColour(WTColors::accentFx);
         g.setFont(juce::Font(juce::FontOptions(13.0f, juce::Font::bold)));
-        g.drawText(names[e], 34, y + 14, 80, 22, juce::Justification::centredLeft);
+        g.drawText(names[e], 34, y + 12, 80, 22, juce::Justification::centredLeft);
 
         g.setColour(WTColors::textDim.withAlpha(0.7f));
         g.setFont(juce::Font(juce::FontOptions(10.0f, juce::Font::bold)));
-        g.drawText("SLOT " + juce::String(slot + 1), getWidth() - 190, y + 16, 80, 18, juce::Justification::centredRight);
+        g.drawText("SLOT " + juce::String(slot + 1), getWidth() - 190, y + 14, 80, 18, juce::Justification::centredRight);
     }
 }
 

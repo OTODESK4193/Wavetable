@@ -85,6 +85,11 @@ private:
     std::array<juce::Label, 2>    typeL;
     std::array<ValueKnob, 2>      cutoffK, resoK, envAmtK, atkK, decK, susK, relK;
     std::array<juce::Label, 2>    cutoffL, resoL, envAmtL, atkL, decL, susL, relL;
+
+    // ★ Ver2.0: Vowel / Comb+ 用の追加ノブとスロープ切替
+    std::array<ValueKnob, 2>   vowelK, combMixK;
+    std::array<juce::Label, 2> vowelL, combMixL;
+    std::array<std::unique_ptr<GlowToggle>, 2> slopeBtn;
 };
 
 // ==========================================
@@ -230,7 +235,9 @@ private:
     void moveEffect(int effectId, int dir);
     void layoutCard(int effectId, int yTop);
 
-    std::unique_ptr<GlowToggle> choOn, dlyOn, dlyPing, revOn;
+    static constexpr int kNumFx = 4; // 0=Chorus 1=Delay 2=Reverb 3=Amp
+
+    std::unique_ptr<GlowToggle> choOn, dlyOn, dlyPing, revOn, ampOn;
 
     ValueKnob choMixK, choDepthK, choSpeedK;
     juce::Label choMixL, choDepthL, choSpeedL;
@@ -241,11 +248,16 @@ private:
     ValueKnob revMixK, revSizeK, revDecayK, revWidthK;
     juce::Label revMixL, revSizeL, revDecayL, revWidthL;
 
-    std::array<GlowToggle*, 3> cardOn { nullptr, nullptr, nullptr };
-    juce::TextButton upBtn[3], downBtn[3];
+    // ★ Ver2.0 AMP (LiquidDream 由来)
+    juce::ComboBox ampTypeC; juce::Label ampTypeL;
+    ValueKnob ampDriveK, ampMixK;
+    juce::Label ampDriveL, ampMixL;
 
-    static constexpr int kCardH = 132;
-    int curOrder[3] = { 0, 1, 2 };
+    std::array<GlowToggle*, kNumFx> cardOn {};
+    juce::TextButton upBtn[kNumFx], downBtn[kNumFx];
+
+    static constexpr int kCardH = 104;
+    int curOrder[kNumFx] = { 0, 1, 2, 3 };
 };
 
 // ==========================================
