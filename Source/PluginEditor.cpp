@@ -1,0 +1,513 @@
+// ==============================================================================
+// Source/PluginEditor.cpp
+// ==============================================================================
+#include "PluginProcessor.h"
+#include "PluginEditor.h"
+#include "Logic/FactoryPresets.h"
+
+namespace
+{
+    constexpr int kScopeY  = 70;
+    constexpr int kScopeH  = 236;
+    constexpr int kTabY    = 316;
+    constexpr int kTabH    = 26;
+    constexpr int kTabW    = 96;
+    constexpr int kTabStep = 100;
+    constexpr int kPanelY  = 350;
+
+    const char* kTabNames[] = { "MAIN", "FILTER", "LFO", "MSEG", "ENV", "MATRIX", "FX", "COLOR", "CONFIG" };
+
+    juce::Colour tabAccent(int i)
+    {
+        switch (i)
+        {
+            case 0: return WTColors::accentOsc;
+            case 1: return WTColors::accentFilter;
+            case 2: return WTColors::accentMod;
+            case 3: return WTColors::accentMod;
+            case 4: return WTColors::accentEnv;
+            case 5: return WTColors::accentMod;
+            case 6: return WTColors::accentFx;
+            case 7: return WTColors::accentColor;
+            default: return WTColors::accentMaster;
+        }
+    }
+}
+
+// ==============================================================================
+WavetableAudioProcessorEditor::WavetableAudioProcessorEditor(WavetableAudioProcessor& p)
+    : AudioProcessorEditor(&p), audioProcessor(p),
+      scope(p.getOutputScopePtr()),
+      mainPanel(p.getAPVTS()),
+      filterPanel(p.getAPVTS()),
+      lfoPanel(p.getAPVTS()),
+      msegPanel(p, p.getAPVTS()),
+      envPanel(p.getAPVTS()),
+      matrixPanel(p.getAPVTS()),
+      fxPanel(p.getAPVTS()),
+      colorPanel(p),
+      configPanel(p.getAPVTS()),
+      browser(p.getAPVTS()),
+      presetBrowser(juce::File::getSpecialLocation(juce::File::userDocumentsDirectory)
+                        .getChildFile("WavetablePresets"))
+{
+    // --- カラーテーマの初期反映（LookAndFeel を貼る前に確定させる） ---
+    lastThemeIndex = (int)audioProcessor.getAPVTS().getRawParameterValue("colorTheme")->load();
+    WTColors::setTheme(lastThemeIndex);
+    lnf.refreshColours();
+    setLookAndFeel(&lnf);
+
+    // --- ヘッダーボタン ---
+    for (auto* b : { &presetBrowseBtn, &wtBrowseBtn, &prevWaveBtn, &nextWaveBtn, &rndWaveBtn })
+    {
+        b->setColour(juce::TextButton::buttonColourId, WTColors::knobTrack);
+        b->setColour(juce::TextButton::textColourOffId, WTColors::text);
+        addAndMakeVisible(*b);
+    }
+
+    presetBrowseBtn.setButtonText(audioProcessor.lastSelectedPresetName.isEmpty()
+                                      ? "Init" : audioProcessor.lastSelectedPresetName);
+    presetBrowseBtn.onClick = [this] { togglePresetBrowser(); };
+    wtBrowseBtn.onClick     = [this] { toggleWavetableBrowser(); };
+    prevWaveBtn.onClick     = [this] { browser.selectPrev(); };
+    nextWaveBtn.onClick     = [this] { browser.selectNext(); };
+    rndWaveBtn.onClick      = [this] { browser.selectRandom(); };
+
+    addAndMakeVisible(scope);
+
+    // --- タブ ---
+    for (int i = 0; i < kNumTabs; ++i)
+    {
+        auto& b = tabButtons[(size_t)i];
+        b.setButtonText(kTabNames[i]);
+        b.onClick = [this, i] { setActiveTab((Tab)i); };
+        addAndMakeVisible(b);
+    }
+
+    addAndMakeVisible(mainPanel);
+    for (auto* c : std::initializer_list<juce::Component*>{
+             &filterPanel, &lfoPanel, &msegPanel, &envPanel,
+             &matrixPanel, &fxPanel, &colorPanel, &configPanel })
+        addChildComponent(*c);
+
+    setActiveTab(Tab::Main);
+
+    // --- ウェーブテーブル・ブラウザ ---
+    addChildComponent(browser);
+    browser.setVisible(false);
+    browser.onCloseRequested = [this]
+    {
+        browser.setVisible(false);
+        wtBrowseBtn.setColour(juce::TextButton::textColourOffId, WTColors::text);
+    };
+    browser.loadUserFolders(audioProcessor.getUserFolders());
+    browser.setFavorites(audioProcessor.getFavorites());
+    browser.onUserFoldersChanged   = [this](const juce::StringArray& f) { audioProcessor.setUserFolders(f); };
+    browser.onFavoritesChanged     = [this](const juce::StringArray& f) { audioProcessor.setFavorites(f); };
+    browser.onCustomFileSelected   = [this](const juce::File& f) { audioProcessor.loadCustomWavetable(f); };
+    browser.onFactoryIndexSelected = [this](int idx)             { audioProcessor.loadFactoryWavetable(idx); };
+
+    // --- プリセット・ブラウザ ---
+    addChildComponent(presetBrowser);
+    presetBrowser.setVisible(false);
+
+    juce::Array<PresetBrowser::FactoryItem> factoryItems;
+    auto factoryList = FactoryPresets::getPresets();
+    for (int i = 0; i < factoryList.size(); ++i)
+    {
+        PresetBrowser::FactoryItem item;
+        item.name     = factoryList[i].name;
+        item.category = factoryList[i].category;
+        item.index    = i;
+        factoryItems.add(item);
+    }
+    presetBrowser.setFactoryPresets(factoryItems);
+
+    presetBrowser.onClose = [this] { presetBrowser.setVisible(false); };
+
+    presetBrowser.onInit = [this]
+    {
+        for (auto* prm : audioProcessor.getParameters())
+            if (auto* withId = dynamic_cast<juce::AudioProcessorParameterWithID*>(prm))
+                withId->setValueNotifyingHost(withId->getDefaultValue());
+
+        audioProcessor.loadFactoryWavetable(0);
+        audioProcessor.lastSelectedPresetName = "Init";
+        presetBrowseBtn.setButtonText("Init");
+        presetBrowser.setCurrentFile(juce::File());
+        audioProcessor.presetLoadedFlag.store(true);
+    };
+
+    presetBrowser.onLoad = [this](const juce::File& file)
+    {
+        juce::MemoryBlock mb;
+        if (file.loadFileAsData(mb))
+        {
+            audioProcessor.setStateInformation(mb.getData(), (int)mb.getSize());
+            audioProcessor.lastSelectedPresetName = file.getFileNameWithoutExtension();
+            presetBrowseBtn.setButtonText(audioProcessor.lastSelectedPresetName);
+            presetBrowser.setCurrentFile(file);
+            audioProcessor.presetLoadedFlag.store(true);
+        }
+    };
+
+    presetBrowser.onLoadFactory = [this](int idx)
+    {
+        auto list = FactoryPresets::getPresets();
+        if (idx >= 0 && idx < list.size())
+        {
+            auto& item = list.getReference(idx);
+            audioProcessor.setStateInformation(item.xmlText, (int)std::strlen(item.xmlText));
+            audioProcessor.lastSelectedPresetName = item.name;
+            presetBrowseBtn.setButtonText(item.name);
+            presetBrowser.setCurrentFactory(idx);
+            audioProcessor.presetLoadedFlag.store(true);
+        }
+    };
+
+    presetBrowser.onSave = [this](const juce::String& name, const juce::String& subCat)
+    {
+        auto dir = presetDirectory();
+        if (!dir.exists()) dir.createDirectory();
+
+        juce::File targetDir = dir;
+        if (subCat.isNotEmpty() && subCat != "Uncategorized")
+            targetDir = dir.getChildFile(subCat);
+        if (!targetDir.exists()) targetDir.createDirectory();
+
+        juce::File targetFile = targetDir.getChildFile(name + ".xml");
+
+        juce::MemoryBlock mb;
+        audioProcessor.getStateInformation(mb);
+        targetFile.replaceWithData(mb.getData(), mb.getSize());
+
+        audioProcessor.lastSelectedPresetName = name;
+        presetBrowseBtn.setButtonText(name);
+        presetBrowser.setCurrentFile(targetFile);
+    };
+
+    // --- テーマ変更バナー ---
+    themeBanner.setText("Color theme changed - reopen the plugin window for full effect",
+                        juce::dontSendNotification);
+    themeBanner.setJustificationType(juce::Justification::centred);
+    themeBanner.setFont(juce::Font(juce::FontOptions(12.5f, juce::Font::bold)));
+    themeBanner.setColour(juce::Label::backgroundColourId, juce::Colours::black.withAlpha(0.78f));
+    themeBanner.setColour(juce::Label::textColourId, juce::Colours::white);
+    themeBanner.setColour(juce::Label::outlineColourId, WTColors::mint.withAlpha(0.9f));
+    themeBanner.setInterceptsMouseClicks(false, false);
+    addChildComponent(themeBanner);
+
+    // 各パネルはメンバ初期化時（テーマ確定前）に構築されているため、ここで色を貼り直す
+    applyTheme(lastThemeIndex, false);
+
+    startTimerHz(60);
+    setSize(1180, 800);
+}
+
+WavetableAudioProcessorEditor::~WavetableAudioProcessorEditor()
+{
+    stopTimer();
+    setLookAndFeel(nullptr);
+}
+
+// ==============================================================================
+juce::File WavetableAudioProcessorEditor::presetDirectory() const
+{
+    return juce::File::getSpecialLocation(juce::File::userDocumentsDirectory)
+               .getChildFile("WavetablePresets");
+}
+
+juce::String WavetableAudioProcessorEditor::currentWavetableName() const
+{
+    if (audioProcessor.isCustomWavetableLoaded())
+    {
+        const juce::File f(audioProcessor.getCustomWavetablePath());
+        if (f.getFileName().isNotEmpty()) return f.getFileNameWithoutExtension();
+        return "Custom";
+    }
+
+    static const char* names[] = { "Basic Morph", "PWM Sweep", "Sync Sweep", "Harmonic Build",
+                                  "FM Sweep", "Saw Sync", "Vowel Sweep", "Sub Fade",
+                                  "Metallic Sweep", "Noise Fade" };
+    const int idx = audioProcessor.getFactoryIndex();
+    if (idx >= 0 && idx < 10) return names[idx];
+    return "-";
+}
+
+void WavetableAudioProcessorEditor::toggleWavetableBrowser()
+{
+    const bool show = !browser.isVisible();
+    if (show)
+    {
+        presetBrowser.setVisible(false);
+        browser.toFront(true);
+    }
+    browser.setVisible(show);
+    wtBrowseBtn.setColour(juce::TextButton::textColourOffId, show ? WTColors::mint : WTColors::text);
+}
+
+void WavetableAudioProcessorEditor::togglePresetBrowser()
+{
+    const bool show = !presetBrowser.isVisible();
+    if (show)
+    {
+        browser.setVisible(false);
+        wtBrowseBtn.setColour(juce::TextButton::textColourOffId, WTColors::text);
+        presetBrowser.toFront(true);
+
+        const juce::File currentFile = presetDirectory()
+                                           .getChildFile(audioProcessor.lastSelectedPresetName + ".xml");
+        if (currentFile.existsAsFile())
+        {
+            presetBrowser.setCurrentFile(currentFile);
+        }
+        else
+        {
+            auto list = FactoryPresets::getPresets();
+            bool isFactory = false;
+            for (int i = 0; i < list.size(); ++i)
+            {
+                if (list[i].name == audioProcessor.lastSelectedPresetName)
+                {
+                    presetBrowser.setCurrentFactory(i);
+                    isFactory = true;
+                    break;
+                }
+            }
+            if (!isFactory) presetBrowser.setCurrentFile(juce::File());
+        }
+    }
+    presetBrowser.setVisible(show);
+}
+
+// ==============================================================================
+void WavetableAudioProcessorEditor::styleTabButton(juce::TextButton& b, bool active)
+{
+    b.setColour(juce::TextButton::buttonColourId,
+                active ? WTColors::panel : juce::Colours::transparentBlack);
+    b.setColour(juce::TextButton::textColourOffId,
+                active ? WTColors::text : WTColors::textDim);
+}
+
+void WavetableAudioProcessorEditor::setActiveTab(Tab t)
+{
+    activeTab = t;
+
+    if (browser.isVisible())
+    {
+        browser.setVisible(false);
+        wtBrowseBtn.setColour(juce::TextButton::textColourOffId, WTColors::text);
+    }
+    if (presetBrowser.isVisible())
+        presetBrowser.setVisible(false);
+
+    mainPanel  .setVisible(t == Tab::Main);
+    filterPanel.setVisible(t == Tab::Filter);
+    lfoPanel   .setVisible(t == Tab::Lfo);
+    msegPanel  .setVisible(t == Tab::Mseg);
+    envPanel   .setVisible(t == Tab::Env);
+    matrixPanel.setVisible(t == Tab::Matrix);
+    fxPanel    .setVisible(t == Tab::Fx);
+    colorPanel .setVisible(t == Tab::Color);
+    configPanel.setVisible(t == Tab::Config);
+
+    for (int i = 0; i < kNumTabs; ++i)
+        styleTabButton(tabButtons[(size_t)i], (int)t == i);
+
+    repaint(0, kTabY, getWidth(), kTabH + 8);
+}
+
+// ==============================================================================
+void WavetableAudioProcessorEditor::refreshAllChildren(juce::Component* c)
+{
+    if (c == nullptr) return;
+    c->repaint();
+    for (auto* child : c->getChildren()) refreshAllChildren(child);
+}
+
+void WavetableAudioProcessorEditor::applyTheme(int themeIndex, bool showBanner)
+{
+    lastThemeIndex = themeIndex;
+    WTColors::setTheme(themeIndex);
+    lnf.refreshColours();
+
+    mainPanel.refreshTheme();
+    filterPanel.refreshTheme();
+    lfoPanel.refreshTheme();
+    msegPanel.refreshTheme();
+    envPanel.refreshTheme();
+    matrixPanel.refreshTheme();
+    fxPanel.refreshTheme();
+    colorPanel.refreshTheme();
+    configPanel.refreshTheme();
+
+    for (auto* b : { &presetBrowseBtn, &wtBrowseBtn, &prevWaveBtn, &nextWaveBtn, &rndWaveBtn })
+    {
+        b->setColour(juce::TextButton::buttonColourId, WTColors::knobTrack);
+        b->setColour(juce::TextButton::textColourOffId, WTColors::text);
+    }
+    for (int i = 0; i < kNumTabs; ++i)
+        styleTabButton(tabButtons[(size_t)i], (int)activeTab == i);
+
+    if (showBanner) themeMsgFrames = 240; // 約4秒（60Hz）
+    refreshAllChildren(this);
+}
+
+// ==============================================================================
+void WavetableAudioProcessorEditor::timerCallback()
+{
+    blinkCounter = (blinkCounter + 1) % 60;
+    auto& apvts = audioProcessor.getAPVTS();
+
+    // --- カラーテーマ切替の検知 ---
+    const int themeIdx = (int)apvts.getRawParameterValue("colorTheme")->load();
+    if (themeIdx != lastThemeIndex)
+        applyTheme(themeIdx, true);
+
+    if (themeMsgFrames > 0)
+    {
+        themeBanner.setVisible(true);
+        if (--themeMsgFrames == 0) themeBanner.setVisible(false);
+    }
+
+    // --- プリセット読み込み後の同期 ---
+    if (audioProcessor.presetLoadedFlag.exchange(false))
+    {
+        msegPanel.updateFromProcessor();
+        browser.setFavorites(audioProcessor.getFavorites());
+        browser.loadUserFolders(audioProcessor.getUserFolders());
+        presetBrowseBtn.setButtonText(audioProcessor.lastSelectedPresetName.isEmpty()
+                                          ? "Init" : audioProcessor.lastSelectedPresetName);
+    }
+    audioProcessor.forceScopeUpdate.exchange(false);
+
+    // --- ヘッダーのウェーブテーブル名を必要なときだけ再描画 ---
+    if (blinkCounter % 6 == 0)
+    {
+        const auto wtName = currentWavetableName();
+        if (wtName != lastWtName)
+        {
+            lastWtName = wtName;
+            repaint(540, 34, getWidth() - 560, 24);
+        }
+    }
+
+    // --- COLOR パネルの学習ステータス ---
+    if (apvts.getRawParameterValue("color_on")->load() > 0.5f)
+    {
+        const auto state = audioProcessor.getColorEngine().getLearnState();
+        const auto text  = audioProcessor.getColorEngine().getLearnedChordNames();
+        colorPanel.updateState(state, text, blinkCounter < 30);
+    }
+
+    // --- 変調マトリクスの深度を集計（BassSynth と同一ロジック） ---
+    float modMin[27] = { 0.0f };
+    float modMax[27] = { 0.0f };
+
+    for (int slot = 0; slot < 10; ++slot)
+    {
+        const int srcIdx  = (int)apvts.getRawParameterValue("matrix_src_"  + juce::String(slot))->load();
+        const int destIdx = (int)apvts.getRawParameterValue("matrix_dest_" + juce::String(slot))->load();
+        const float amt   = apvts.getRawParameterValue("matrix_amt_" + juce::String(slot))->load();
+
+        if (srcIdx > 0 && destIdx > 0 && destIdx < 27)
+        {
+            bool isBipolar = true;
+            if      (srcIdx >= 1 && srcIdx <= 3) isBipolar = apvts.getRawParameterValue("mod"  + juce::String(srcIdx)     + "_bipolar")->load() > 0.5f;
+            else if (srcIdx >= 4 && srcIdx <= 6) isBipolar = apvts.getRawParameterValue("lfo"  + juce::String(srcIdx - 3) + "_unipolar")->load() <= 0.5f;
+            else if (srcIdx >= 7 && srcIdx <= 8) isBipolar = apvts.getRawParameterValue("mseg" + juce::String(srcIdx - 6) + "_unipolar")->load() <= 0.5f;
+            else if (srcIdx == 9)                isBipolar = apvts.getRawParameterValue("cfg_vel_bipolar")->load()     > 0.5f;
+            else if (srcIdx == 10)               isBipolar = apvts.getRawParameterValue("cfg_velgate_bipolar")->load() > 0.5f;
+            else if (srcIdx == 11)               isBipolar = apvts.getRawParameterValue("cfg_trigran_bipolar")->load() > 0.5f;
+
+            float minDelta = 0.0f, maxDelta = 0.0f;
+            if (isBipolar)
+            {
+                const float absAmt = std::abs(amt);
+                minDelta = -absAmt;
+                maxDelta =  absAmt;
+            }
+            else if (amt >= 0.0f) { minDelta = 0.0f; maxDelta = amt; }
+            else                  { minDelta = amt;  maxDelta = 0.0f; }
+
+            modMin[destIdx] += minDelta;
+            modMax[destIdx] += maxDelta;
+        }
+    }
+
+    mainPanel  .applyModRings(modMin, modMax);
+    filterPanel.applyModRings(modMin, modMax);
+    lfoPanel   .applyModRings(modMin, modMax);
+    colorPanel .applyModRings(modMin, modMax);
+    configPanel.applyModRings(modMin, modMax);
+
+    // --- SOURCE 波形を毎フレーム更新（変調アニメの遅延を排除） ---
+    std::array<float, 512> tempBuffer;
+    audioProcessor.getStaticWaveform(tempBuffer);
+    scope.updateStaticWave(tempBuffer.data(), 512);
+}
+
+// ==============================================================================
+void WavetableAudioProcessorEditor::paint(juce::Graphics& g)
+{
+    g.fillAll(WTColors::bg);
+
+    // --- ヘッダー ---
+    g.setFont(juce::Font(juce::FontOptions(26.0f, juce::Font::bold)));
+    juce::ColourGradient titleGrad(WTColors::mint, 20.0f, 20.0f,
+                                   WTColors::pink, 360.0f, 40.0f, false);
+    titleGrad.addColour(0.5, WTColors::lavender);
+    g.setGradientFill(titleGrad);
+    g.drawText("W A V E T A B L E", 20, 12, 380, 30, juce::Justification::centredLeft);
+
+    g.setColour(WTColors::textDim);
+    g.setFont(juce::Font(juce::FontOptions(11.0f)));
+    g.drawText("OTODESK  |  Polyphonic Wavetable Synthesizer", 22, 40, 420, 14,
+               juce::Justification::centredLeft);
+
+    // 現在のウェーブテーブル名
+    g.setFont(juce::Font(juce::FontOptions(11.0f, juce::Font::bold)));
+    g.setColour(WTColors::text.withAlpha(0.85f));
+    g.drawText("WT:  " + currentWavetableName(), 560, 40, getWidth() - 580, 16,
+               juce::Justification::centredRight);
+
+    // --- アクティブタブのアンダーライン ---
+    const auto r = tabButtons[(size_t)activeTab].getBounds();
+    g.setColour(tabAccent((int)activeTab));
+    g.fillRoundedRectangle((float)r.getX() + 6.0f, (float)r.getBottom() + 2.0f,
+                           (float)r.getWidth() - 12.0f, 2.5f, 1.25f);
+}
+
+// ==============================================================================
+void WavetableAudioProcessorEditor::resized()
+{
+    const int w = getWidth();
+
+    presetBrowseBtn.setBounds(560, 8, 300, 24);
+    wtBrowseBtn    .setBounds(w - 300, 8, 104, 24);
+    prevWaveBtn    .setBounds(w - 190, 8, 32, 24);
+    nextWaveBtn    .setBounds(w - 154, 8, 32, 24);
+    rndWaveBtn     .setBounds(w - 118, 8, 52, 24);
+
+    scope.setBounds(16, kScopeY, w - 32, kScopeH);
+
+    for (int i = 0; i < kNumTabs; ++i)
+        tabButtons[(size_t)i].setBounds(20 + i * kTabStep, kTabY, kTabW, kTabH);
+
+    const auto panelBounds = juce::Rectangle<int>(0, kPanelY, w, getHeight() - kPanelY);
+    mainPanel  .setBounds(panelBounds);
+    filterPanel.setBounds(panelBounds);
+    lfoPanel   .setBounds(panelBounds);
+    msegPanel  .setBounds(panelBounds);
+    envPanel   .setBounds(panelBounds);
+    matrixPanel.setBounds(panelBounds);
+    fxPanel    .setBounds(panelBounds);
+    colorPanel .setBounds(panelBounds);
+    configPanel.setBounds(panelBounds);
+
+    // オーバーレイはパネル領域に重ねる（タブは常にクリック可能なまま残す）
+    browser.setBounds(panelBounds);
+    presetBrowser.setBounds(panelBounds);
+
+    themeBanner.setBounds(w / 2 - 260, kScopeY + 12, 520, 28);
+}

@@ -1,0 +1,308 @@
+// ==========================================
+// File: Panels.h
+// タブごとのパネル群（Granular 風レイアウト / ArcStyle ノブ）
+//   MAIN / FILTER / LFO / MSEG / ENV / MATRIX / FX / COLOR / CONFIG
+// DSP・パラメータIDは BassSynth のものをそのまま使用（音は完全に同一）。
+// ==========================================
+#pragma once
+
+#include <JuceHeader.h>
+#include <array>
+#include <memory>
+
+#include "../PluginProcessor.h"
+#include "PanelBase.h"
+#include "ColorPalette.h"
+#include "ValueKnob.h"
+#include "GlowToggle.h"
+
+// ==========================================
+// MAIN : WAVETABLE / MORPH / SUB / PERFORMANCE
+// ==========================================
+class MainPanel : public WTPanel
+{
+public:
+    explicit MainPanel(juce::AudioProcessorValueTreeState& vts);
+
+    void paint(juce::Graphics& g) override;
+    void resized() override;
+
+    // dst インデックスは MatrixPanel の DESTINATION 一覧に対応
+    void applyModRings(const float* minD, const float* maxD);
+
+private:
+    // WAVETABLE
+    GlowToggle oscOn { "OSC" };
+    ValueKnob levelK, posK, pitchK, pDecayK, pTimeK, driftK, uniK, detuneK, widthK, fmAmtK;
+    juce::Label levelL, posL, pitchL, pDecayL, pTimeL, driftL, uniL, detuneL, widthL, fmAmtL;
+    juce::ComboBox fmWaveC; juce::Label fmWaveL;
+
+    // MORPH A/B/C
+    std::array<juce::ComboBox, 3> morphModeC;
+    std::array<juce::Label, 3>    morphModeL;
+    std::array<ValueKnob, 3>      morphAmtK, morphShiftK;
+    std::array<juce::Label, 3>    morphAmtL, morphShiftL;
+
+    // SUB
+    GlowToggle subOn { "SUB" };
+    juce::ComboBox subWaveC; juce::Label subWaveL;
+    ValueKnob subVolK, subPitchK;
+    juce::Label subVolL, subPitchL;
+
+    // PERFORMANCE
+    ValueKnob gainK, mPitchK, polyK, velSensK, glideK, ceilK;
+    juce::Label gainL, mPitchL, polyL, velSensL, glideL, ceilL;
+    GlowToggle legatoOn { "LEGATO" }, limitOn { "LIMITER" };
+};
+
+// ==========================================
+// FILTER : DISTORTION / AMP ENV / ROUTING / FILTER A / FILTER B
+// ==========================================
+class FilterPanel : public WTPanel
+{
+public:
+    explicit FilterPanel(juce::AudioProcessorValueTreeState& vts);
+
+    void paint(juce::Graphics& g) override;
+    void resized() override;
+    void applyModRings(const float* minD, const float* maxD);
+
+private:
+    // DISTORTION
+    ValueKnob driveK, shaperK, rateK, bitK;
+    juce::Label driveL, shaperL, rateL, bitL;
+
+    // AMP ENV
+    ValueKnob ampAK, ampDK, ampSK, ampRK;
+    juce::Label ampAL, ampDL, ampSL, ampRL;
+
+    // ROUTING
+    juce::ComboBox routingC; juce::Label routingL;
+    ValueKnob fltMixK; juce::Label fltMixL;
+
+    // FILTER A / B（両方を同時表示）
+    std::array<juce::ComboBox, 2> typeC;
+    std::array<juce::Label, 2>    typeL;
+    std::array<ValueKnob, 2>      cutoffK, resoK, envAmtK, atkK, decK, susK, relK;
+    std::array<juce::Label, 2>    cutoffL, resoL, envAmtL, atkL, decL, susL, relL;
+};
+
+// ==========================================
+// LFO : 3 基
+// ==========================================
+class LfoPanel : public WTPanel
+{
+public:
+    explicit LfoPanel(juce::AudioProcessorValueTreeState& vts);
+
+    void paint(juce::Graphics& g) override;
+    void resized() override;
+    void applyModRings(const float* minD, const float* maxD);
+
+private:
+    struct LfoUI
+    {
+        std::unique_ptr<GlowToggle> onBtn, syncBtn, uniBtn;
+        juce::ComboBox wave, trig, beat;
+        juce::Label    waveL, trigL, beatL;
+        ValueKnob      rate, amt;
+        juce::Label    rateL, amtL;
+    };
+    std::array<LfoUI, 3> lfos;
+};
+
+// ==========================================
+// MSEG : 2 基（ビジュアルエディタ付き）
+// ==========================================
+class MsegEditorComponent : public juce::Component
+{
+public:
+    MsegEditorComponent(Mseg& engine, MsegState& linkedState);
+
+    void paint(juce::Graphics& g) override;
+    void mouseDown(const juce::MouseEvent& e) override;
+    void mouseDrag(const juce::MouseEvent& e) override;
+    void mouseUp(const juce::MouseEvent& e) override;
+    void mouseDoubleClick(const juce::MouseEvent& e) override;
+    void loadState(const MsegState& newState);
+
+private:
+    Mseg& msegEngine;
+    MsegState& state;
+    int draggingNodeIndex = -1;
+    bool draggingCurve = false;
+
+    float getXPos(float x) const;
+    float getYPos(float y) const;
+    float getXValue(float xPos) const;
+    float getYValue(float yPos) const;
+    int hitTestNode(const juce::Point<float>& pos) const;
+    void updateDSP();
+};
+
+class MsegPanel : public WTPanel
+{
+public:
+    MsegPanel(WavetableAudioProcessor& p, juce::AudioProcessorValueTreeState& vts);
+
+    void paint(juce::Graphics& g) override;
+    void resized() override;
+    void updateFromProcessor();
+
+private:
+    WavetableAudioProcessor& processor;
+
+    struct MsegUI
+    {
+        std::unique_ptr<GlowToggle> onBtn, syncBtn, uniBtn;
+        juce::ComboBox trig, beat;
+        juce::Label    trigL, beatL;
+        ValueKnob      rate, amt;
+        juce::Label    rateL, amtL;
+        std::unique_ptr<MsegEditorComponent> editor;
+    };
+    std::array<MsegUI, 2> msegs;
+};
+
+// ==========================================
+// ENV : Mod Envelope 3 基
+// ==========================================
+class EnvPanel : public WTPanel
+{
+public:
+    explicit EnvPanel(juce::AudioProcessorValueTreeState& vts);
+
+    void paint(juce::Graphics& g) override;
+    void resized() override;
+
+private:
+    struct EnvUI
+    {
+        std::unique_ptr<GlowToggle> onBtn, bipBtn;
+        ValueKnob   a, d, s, r, amt;
+        juce::Label aL, dL, sL, rL, amtL;
+    };
+    std::array<EnvUI, 3> envs;
+};
+
+// ==========================================
+// MATRIX : 10 スロット（2 列表示）
+// ==========================================
+class MatrixPanel : public WTPanel
+{
+public:
+    explicit MatrixPanel(juce::AudioProcessorValueTreeState& vts);
+
+    void paint(juce::Graphics& g) override;
+    void resized() override;
+    void refreshTheme() override;
+
+    static juce::StringArray sourceNames();
+    static juce::StringArray destNames();
+
+private:
+    struct SlotUI
+    {
+        juce::ComboBox src, dest;
+        juce::Slider   amt;
+        juce::Label    idxL;
+    };
+    std::array<SlotUI, 10> slots;
+};
+
+// ==========================================
+// FX : Chorus / Delay / Reverb（▲▼で順序入れ替え）
+// ==========================================
+class FxPanel : public WTPanel,
+                private juce::Timer
+{
+public:
+    explicit FxPanel(juce::AudioProcessorValueTreeState& vts);
+    ~FxPanel() override;
+
+    void paint(juce::Graphics& g) override;
+    void resized() override;
+
+private:
+    void timerCallback() override;
+    void readOrder();
+    int  slotOfEffect(int effectId) const;
+    void moveEffect(int effectId, int dir);
+    void layoutCard(int effectId, int yTop);
+
+    std::unique_ptr<GlowToggle> choOn, dlyOn, dlyPing, revOn;
+
+    ValueKnob choMixK, choDepthK, choSpeedK;
+    juce::Label choMixL, choDepthL, choSpeedL;
+
+    ValueKnob dlyTimeK, dlyFbK, dlyMixK, dlyDampK;
+    juce::Label dlyTimeL, dlyFbL, dlyMixL, dlyDampL;
+
+    ValueKnob revMixK, revSizeK, revDecayK, revWidthK;
+    juce::Label revMixL, revSizeL, revDecayL, revWidthL;
+
+    std::array<GlowToggle*, 3> cardOn { nullptr, nullptr, nullptr };
+    juce::TextButton upBtn[3], downBtn[3];
+
+    static constexpr int kCardH = 132;
+    int curOrder[3] = { 0, 1, 2 };
+};
+
+// ==========================================
+// COLOR : Color IR / Dynamics / Sparkle Arp
+// ==========================================
+class ColorPanel : public WTPanel
+{
+public:
+    explicit ColorPanel(WavetableAudioProcessor& p);
+
+    void paint(juce::Graphics& g) override;
+    void resized() override;
+
+    void updateState(ColorIREngine::LearnState state, const juce::String& chordText, bool blinkFlag);
+    void applyModRings(const float* minD, const float* maxD);
+    void refreshTheme() override;
+
+private:
+    WavetableAudioProcessor& processor;
+
+    std::unique_ptr<GlowToggle> colorOn;
+    juce::TextButton learnButton { "LEARN CHORD" };
+    juce::Label chordLabel;
+
+    juce::ComboBox typeC; juce::Label typeL;
+    ValueKnob mixK, irVolK, preHpK, postHpK, atkK, decK;
+    juce::Label mixL, irVolL, preHpL, postHpL, atkL, decL;
+
+    ValueKnob ottDepthK, ottTimeK, ottUpK, ottDownK, ottGainK;
+    juce::Label ottDepthL, ottTimeL, ottUpL, ottDownL, ottGainL;
+
+    ValueKnob sootheSelK, sootheShpK, sootheFocK;
+    juce::Label sootheSelL, sootheShpL, sootheFocL;
+
+    juce::ComboBox arpWaveC, arpModeC, arpPitchC;
+    juce::Label arpWaveL, arpModeL, arpPitchL;
+    ValueKnob arpSpeedK, arpLevelK, masterGainK;
+    juce::Label arpSpeedL, arpLevelL, masterGainL;
+};
+
+// ==========================================
+// CONFIG : 変調ソース設定 + FM Ratio + カラーテーマ
+// ==========================================
+class ConfigPanel : public WTPanel
+{
+public:
+    explicit ConfigPanel(juce::AudioProcessorValueTreeState& vts);
+
+    void paint(juce::Graphics& g) override;
+    void resized() override;
+    void applyModRings(const float* minD, const float* maxD);
+
+private:
+    ValueKnob velSmoothK, velGateNK, velGateSmoothK, trigRanSmoothK, fmRatioK;
+    juce::Label velSmoothL, velGateNL, velGateSmoothL, trigRanSmoothL, fmRatioL;
+
+    std::unique_ptr<GlowToggle> velBip, velGateBip, trigRanBip;
+
+    juce::ComboBox themeC; juce::Label themeL;
+};

@@ -1,0 +1,1029 @@
+// ==========================================
+// File: Panels.cpp
+// ==========================================
+#include "Panels.h"
+#include <cmath>
+
+using namespace WTUI;
+
+namespace
+{
+    const juce::StringArray kBeats  { "1/1", "1/2", "1/4", "1/8", "1/16", "1/32", "1/4T", "1/8T", "1/16T" };
+    const juce::StringArray kTrigs  { "Free", "Retrig", "OneShot" };
+    const juce::StringArray kLfoWav { "Sine", "Saw", "Pulse", "Random", "Triangle" };
+    const juce::StringArray kFmWav  { "Sine", "Saw", "Pulse", "Triangle" };
+    const juce::StringArray kSubWav { "Sine", "Triangle", "Pulse", "Saw" };
+    const juce::StringArray kFltTyp { "LPF", "HPF", "BPF", "Notch", "Comb", "Analog LPF" };
+    const juce::StringArray kMorph  { "None", "Bend (+/-)", "PWM", "Sync", "Mirror", "Flip", "Quantize",
+                                      "Remap", "Smear", "Vocode", "Stretch", "SpecCut", "Shepard", "Comb" };
+}
+
+// ==========================================================================
+// MainPanel
+// ==========================================================================
+MainPanel::MainPanel(juce::AudioProcessorValueTreeState& vts) : WTPanel(vts)
+{
+    auto osc    = [] { return WTColors::accentOsc; };
+    auto env    = [] { return WTColors::accentEnv; };
+    auto master = [] { return WTColors::accentMaster; };
+
+    addToggle(oscOn, "osc_on", osc);
+
+    addKnob(levelK,  levelL,  "LEVEL",   "osc_level",       osc);
+    addKnob(posK,    posL,    "POS",     "osc_pos",         osc);
+    addKnob(pitchK,  pitchL,  "PITCH",   "osc_pitch",       osc);
+    addKnob(pDecayK, pDecayL, "P.DECAY", "osc_pdecay_amt",  osc);
+    addKnob(pTimeK,  pTimeL,  "P.TIME",  "osc_pdecay_time", osc);
+    addKnob(driftK,  driftL,  "DRIFT",   "osc_drift",       osc);
+    addKnob(uniK,    uniL,    "UNISON",  "osc_uni",         osc);
+    addKnob(detuneK, detuneL, "DETUNE",  "osc_detune",      osc);
+    addKnob(widthK,  widthL,  "WIDTH",   "osc_width",       osc);
+    addKnob(fmAmtK,  fmAmtL,  "FM AMT",  "osc_fm",          osc);
+    addCombo(fmWaveC, fmWaveL, "FM MOD", kFmWav, "osc_fm_wave");
+
+    const char* mIds[3][3] = {
+        { "osc_morph_a_mode", "osc_morph_a_amt", "osc_morph_a_shift" },
+        { "osc_morph_b_mode", "osc_morph_b_amt", "osc_morph_b_shift" },
+        { "osc_morph_c_mode", "osc_morph_c_amt", "osc_morph_c_shift" }
+    };
+    const char* mNames[3] = { "MORPH A", "MORPH B", "MORPH C" };
+    for (int i = 0; i < 3; ++i)
+    {
+        addCombo(morphModeC[(size_t)i], morphModeL[(size_t)i], mNames[i], kMorph, mIds[i][0]);
+        addKnob(morphAmtK[(size_t)i],   morphAmtL[(size_t)i],   "AMT",   mIds[i][1], osc);
+        addKnob(morphShiftK[(size_t)i], morphShiftL[(size_t)i], "SHIFT", mIds[i][2], osc);
+    }
+
+    addToggle(subOn, "sub_on", env);
+    addCombo(subWaveC, subWaveL, "WAVE", kSubWav, "sub_wave");
+    addKnob(subVolK,   subVolL,   "LEVEL", "sub_vol",   env);
+    addKnob(subPitchK, subPitchL, "PITCH", "sub_pitch", env);
+
+    addKnob(gainK,    gainL,    "GAIN",     "m_gain",     master);
+    addKnob(mPitchK,  mPitchL,  "M.PITCH",  "m_pitch",    master);
+    addKnob(polyK,    polyL,    "POLY",     "max_voices", master);
+    addKnob(velSensK, velSensL, "VEL.SENS", "m_velsens",  master);
+    addKnob(glideK,   glideL,   "GLIDE",    "m_glide",    master);
+    addKnob(ceilK,    ceilL,    "CEILING",  "limit_ceil", master);
+    addToggle(legatoOn, "m_legato", master);
+    addToggle(limitOn,  "limit_on", master);
+}
+
+void MainPanel::paint(juce::Graphics& g)
+{
+    drawSection(g, "WAVETABLE",   20,   6, 940, WTColors::accentOsc);
+    drawSection(g, "MORPH",       20, 124, 940, WTColors::accentOsc);
+    drawSection(g, "SUB OSC",     20, 242, 340, WTColors::accentEnv);
+    drawSection(g, "PERFORMANCE", 390, 242, 580, WTColors::accentMaster);
+}
+
+void MainPanel::resized()
+{
+    // --- WAVETABLE (row1) ---
+    const int r1 = 30;
+    oscOn.setBounds(20, r1 + 22, 62, 24);
+
+    int x = 90;
+    placeKnob(levelK,  levelL,  x, r1); x += kKnobW;
+    placeKnob(posK,    posL,    x, r1); x += kKnobW;
+    placeKnob(pitchK,  pitchL,  x, r1); x += kKnobW;
+    placeKnob(pDecayK, pDecayL, x, r1); x += kKnobW;
+    placeKnob(pTimeK,  pTimeL,  x, r1); x += kKnobW;
+    placeKnob(driftK,  driftL,  x, r1); x += kKnobW;
+    placeKnob(uniK,    uniL,    x, r1); x += kKnobW;
+    placeKnob(detuneK, detuneL, x, r1); x += kKnobW;
+    placeKnob(widthK,  widthL,  x, r1); x += kKnobW;
+    placeKnob(fmAmtK,  fmAmtL,  x, r1); x += kKnobW;
+    placeCombo(fmWaveL, fmWaveC, x, r1 + 18, 82);
+
+    // --- MORPH (row2) : [combo | AMT | SHIFT] × 3 ---
+    const int r2 = 148;
+    for (int i = 0; i < 3; ++i)
+    {
+        const int gx = 20 + i * 306;
+        placeCombo(morphModeL[(size_t)i], morphModeC[(size_t)i], gx, r2 + 18, 128);
+        placeKnob(morphAmtK[(size_t)i],   morphAmtL[(size_t)i],   gx + 140, r2);
+        placeKnob(morphShiftK[(size_t)i], morphShiftL[(size_t)i], gx + 140 + kKnobW, r2);
+    }
+
+    // --- SUB (row3) ---
+    const int r3 = 266;
+    subOn.setBounds(20, r3 + 22, 62, 24);
+    placeCombo(subWaveL, subWaveC, 92, r3 + 18, 82);
+    placeKnob(subVolK,   subVolL,   186, r3);
+    placeKnob(subPitchK, subPitchL, 186 + kKnobW, r3);
+
+    // --- PERFORMANCE (row3) ---
+    int px = 390;
+    placeKnob(gainK,    gainL,    px, r3); px += kKnobW;
+    placeKnob(mPitchK,  mPitchL,  px, r3); px += kKnobW;
+    placeKnob(polyK,    polyL,    px, r3); px += kKnobW;
+    placeKnob(velSensK, velSensL, px, r3); px += kKnobW;
+    placeKnob(glideK,   glideL,   px, r3); px += kKnobW;
+    placeKnob(ceilK,    ceilL,    px, r3); px += kKnobW;
+
+    legatoOn.setBounds(px + 6, r3 + 8,  88, 24);
+    limitOn .setBounds(px + 6, r3 + 38, 88, 24);
+}
+
+void MainPanel::applyModRings(const float* mn, const float* mx)
+{
+    WTUI::applyModRing(posK,    mn[1],  mx[1]);
+    WTUI::applyModRing(fmAmtK,  mn[2],  mx[2]);
+    WTUI::applyModRing(morphAmtK[0],   mn[3], mx[3]);
+    WTUI::applyModRing(morphShiftK[0], mn[4], mx[4]);
+    WTUI::applyModRing(morphAmtK[1],   mn[5], mx[5]);
+    WTUI::applyModRing(morphShiftK[1], mn[6], mx[6]);
+    WTUI::applyModRing(morphAmtK[2],   mn[7], mx[7]);
+    WTUI::applyModRing(morphShiftK[2], mn[8], mx[8]);
+    WTUI::applyModRing(gainK,   mn[13], mx[13]);
+    WTUI::applyModRing(pitchK,  mn[14], mx[14]);
+    WTUI::applyModRing(mPitchK, mn[23], mx[23]);
+    WTUI::applyModRing(pDecayK, mn[24], mx[24]);
+    WTUI::applyModRing(pTimeK,  mn[25], mx[25]);
+}
+
+// ==========================================================================
+// FilterPanel
+// ==========================================================================
+FilterPanel::FilterPanel(juce::AudioProcessorValueTreeState& vts) : WTPanel(vts)
+{
+    auto flt = [] { return WTColors::accentFilter; };
+    auto env = [] { return WTColors::accentEnv; };
+    auto fx  = [] { return WTColors::accentFx; };
+
+    addKnob(driveK,  driveL,  "DRIVE",  "dist_drive", fx);
+    addKnob(shaperK, shaperL, "SHAPER", "shp_amt",    fx);
+    addKnob(rateK,   rateL,   "RATE",   "shp_rate",   fx);
+    addKnob(bitK,    bitL,    "BITS",   "shp_bit",    fx);
+
+    addKnob(ampAK, ampAL, "A", "a_atk", env);
+    addKnob(ampDK, ampDL, "D", "a_dec", env);
+    addKnob(ampSK, ampSL, "S", "a_sus", env);
+    addKnob(ampRK, ampRL, "R", "a_rel", env);
+
+    addCombo(routingC, routingL, "ROUTING", { "Serial", "Parallel" }, "flt_routing");
+    addKnob(fltMixK, fltMixL, "MIX (B)", "flt_mix", flt);
+
+    const char* ids[2][8] = {
+        { "flt_a_type", "flt_a_cutoff", "flt_a_res", "flt_a_env_amt", "f_a_atk", "f_a_dec", "f_a_sus", "f_a_rel" },
+        { "flt_b_type", "flt_b_cutoff", "flt_b_res", "flt_b_env_amt", "f_b_atk", "f_b_dec", "f_b_sus", "f_b_rel" }
+    };
+
+    for (int i = 0; i < 2; ++i)
+    {
+        const size_t s = (size_t)i;
+        addCombo(typeC[s], typeL[s], "TYPE", kFltTyp, ids[i][0]);
+        addKnob(cutoffK[s], cutoffL[s], "CUTOFF", ids[i][1], flt);
+        addKnob(resoK[s],   resoL[s],   "RESO",   ids[i][2], flt);
+        addKnob(envAmtK[s], envAmtL[s], "ENV AMT", ids[i][3], flt);
+        addKnob(atkK[s], atkL[s], "A", ids[i][4], env);
+        addKnob(decK[s], decL[s], "D", ids[i][5], env);
+        addKnob(susK[s], susL[s], "S", ids[i][6], env);
+        addKnob(relK[s], relL[s], "R", ids[i][7], env);
+    }
+}
+
+void FilterPanel::paint(juce::Graphics& g)
+{
+    drawSection(g, "DISTORTION & SHAPER",  20,   6, 300, WTColors::accentFx);
+    drawSection(g, "AMP ENVELOPE",        390,   6, 300, WTColors::accentEnv);
+    drawSection(g, "ROUTING",             740,   6, 260, WTColors::accentFilter);
+    drawSection(g, "FILTER A",             20, 124, 940, WTColors::accentFilter);
+    drawSection(g, "FILTER B",             20, 248, 940, WTColors::accentFilter);
+}
+
+void FilterPanel::resized()
+{
+    // --- 上段 ---
+    const int r1 = 30;
+    int x = 20;
+    placeKnob(driveK,  driveL,  x, r1); x += kKnobW;
+    placeKnob(shaperK, shaperL, x, r1); x += kKnobW;
+    placeKnob(rateK,   rateL,   x, r1); x += kKnobW;
+    placeKnob(bitK,    bitL,    x, r1);
+
+    x = 390;
+    placeKnob(ampAK, ampAL, x, r1); x += kKnobW;
+    placeKnob(ampDK, ampDL, x, r1); x += kKnobW;
+    placeKnob(ampSK, ampSL, x, r1); x += kKnobW;
+    placeKnob(ampRK, ampRL, x, r1);
+
+    placeCombo(routingL, routingC, 740, r1 + 18, 120);
+    placeKnob(fltMixK, fltMixL, 880, r1);
+
+    // --- FILTER A / B バンド ---
+    const int bandY[2] = { 148, 272 };
+    for (int i = 0; i < 2; ++i)
+    {
+        const size_t s = (size_t)i;
+        const int y = bandY[i];
+        placeCombo(typeL[s], typeC[s], 20, y + 18, 120);
+
+        int kx = 160;
+        placeKnob(cutoffK[s], cutoffL[s], kx, y); kx += kKnobW;
+        placeKnob(resoK[s],   resoL[s],   kx, y); kx += kKnobW;
+        placeKnob(envAmtK[s], envAmtL[s], kx, y);
+
+        kx = 430;
+        placeKnob(atkK[s], atkL[s], kx, y); kx += kKnobW;
+        placeKnob(decK[s], decL[s], kx, y); kx += kKnobW;
+        placeKnob(susK[s], susL[s], kx, y); kx += kKnobW;
+        placeKnob(relK[s], relL[s], kx, y);
+    }
+}
+
+void FilterPanel::applyModRings(const float* mn, const float* mx)
+{
+    WTUI::applyModRing(cutoffK[0], mn[9],  mx[9]);
+    WTUI::applyModRing(resoK[0],   mn[10], mx[10]);
+    WTUI::applyModRing(cutoffK[1], mn[11], mx[11]);
+    WTUI::applyModRing(resoK[1],   mn[12], mx[12]);
+    WTUI::applyModRing(driveK,  mn[15], mx[15]);
+    WTUI::applyModRing(shaperK, mn[16], mx[16]);
+    WTUI::applyModRing(rateK,   mn[17], mx[17]);
+    WTUI::applyModRing(bitK,    mn[18], mx[18]);
+}
+
+// ==========================================================================
+// LfoPanel
+// ==========================================================================
+LfoPanel::LfoPanel(juce::AudioProcessorValueTreeState& vts) : WTPanel(vts)
+{
+    auto mod = [] { return WTColors::accentMod; };
+
+    for (int i = 0; i < 3; ++i)
+    {
+        auto& u = lfos[(size_t)i];
+        const juce::String pfx = "lfo" + juce::String(i + 1) + "_";
+
+        u.onBtn   = std::make_unique<GlowToggle>("ON");
+        u.syncBtn = std::make_unique<GlowToggle>("SYNC");
+        u.uniBtn  = std::make_unique<GlowToggle>("UNI");
+        addToggle(*u.onBtn,   pfx + "on",       mod);
+        addToggle(*u.syncBtn, pfx + "sync",     mod);
+        addToggle(*u.uniBtn,  pfx + "unipolar", mod);
+
+        addCombo(u.wave, u.waveL, "WAVE", kLfoWav, pfx + "wave");
+        addCombo(u.trig, u.trigL, "TRIG", kTrigs,  pfx + "trig");
+        addCombo(u.beat, u.beatL, "BEAT", kBeats,  pfx + "beat");
+
+        addKnob(u.rate, u.rateL, "RATE (Hz)", pfx + "rate", mod);
+        addKnob(u.amt,  u.amtL,  "AMOUNT",    pfx + "amt",  mod);
+    }
+}
+
+void LfoPanel::paint(juce::Graphics& g)
+{
+    for (int i = 0; i < 3; ++i)
+    {
+        const int y = 10 + i * 135;
+        drawCard(g, { 16, y, getWidth() - 32, 120 });
+        g.setColour(WTColors::accentMod);
+        g.setFont(juce::Font(juce::FontOptions(13.0f, juce::Font::bold)));
+        g.drawText("LFO " + juce::String(i + 1), 34, y + 12, 70, 20, juce::Justification::centredLeft);
+    }
+}
+
+void LfoPanel::resized()
+{
+    for (int i = 0; i < 3; ++i)
+    {
+        auto& u = lfos[(size_t)i];
+        const int y = 10 + i * 135;
+
+        u.onBtn->setBounds(110, y + 16, 70, 24);
+        placeCombo(u.waveL, u.wave, 200, y + 10, 100);
+        placeCombo(u.trigL, u.trig, 312, y + 10, 100);
+        u.syncBtn->setBounds(424, y + 16, 76, 24);
+        u.uniBtn ->setBounds(424, y + 48, 76, 24);
+        placeCombo(u.beatL, u.beat, 512, y + 10, 100);
+        placeKnob(u.rate, u.rateL, 630, y + 18);
+        placeKnob(u.amt,  u.amtL,  630 + kKnobW, y + 18);
+    }
+}
+
+void LfoPanel::applyModRings(const float* mn, const float* mx)
+{
+    for (int i = 0; i < 3; ++i)
+        WTUI::applyModRing(lfos[(size_t)i].rate, mn[20 + i], mx[20 + i]);
+}
+
+// ==========================================================================
+// MsegEditorComponent
+// ==========================================================================
+MsegEditorComponent::MsegEditorComponent(Mseg& engine, MsegState& linkedState)
+    : msegEngine(engine), state(linkedState) {}
+
+float MsegEditorComponent::getXPos(float x) const { return 10.0f + x * ((float)getWidth() - 20.0f); }
+float MsegEditorComponent::getYPos(float y) const { return (float)getHeight() / 2.0f - y * ((float)getHeight() / 2.0f - 10.0f); }
+float MsegEditorComponent::getXValue(float xPos) const { return juce::jlimit(0.0f, 1.0f, (xPos - 10.0f) / ((float)getWidth() - 20.0f)); }
+float MsegEditorComponent::getYValue(float yPos) const { return juce::jlimit(-1.0f, 1.0f, ((float)getHeight() / 2.0f - yPos) / ((float)getHeight() / 2.0f - 10.0f)); }
+
+int MsegEditorComponent::hitTestNode(const juce::Point<float>& pos) const
+{
+    for (int i = 0; i < state.numPoints; ++i)
+    {
+        const float nx = getXPos(state.points[i].x);
+        const float ny = getYPos(state.points[i].y);
+        if (pos.getDistanceFrom(juce::Point<float>(nx, ny)) < 8.0f) return i;
+    }
+    return -1;
+}
+
+void MsegEditorComponent::loadState(const MsegState& newState) { state = newState; repaint(); }
+void MsegEditorComponent::updateDSP() { msegEngine.pushNewState(state); repaint(); }
+
+void MsegEditorComponent::paint(juce::Graphics& g)
+{
+    const auto r = getLocalBounds().toFloat();
+    g.setColour(WTColors::bg.darker(0.25f));
+    g.fillRoundedRectangle(r, 8.0f);
+    g.setColour(WTColors::panelLine);
+    g.drawRoundedRectangle(r.reduced(0.5f), 8.0f, 1.0f);
+
+    g.setColour(WTColors::grid);
+    g.drawLine(0.0f, (float)getHeight() / 2.0f, (float)getWidth(), (float)getHeight() / 2.0f, 1.0f);
+
+    if (state.numPoints == 0) return;
+
+    juce::Path p;
+    p.startNewSubPath(getXPos(state.points[0].x), getYPos(state.points[0].y));
+
+    for (int i = 0; i < state.numPoints - 1; ++i)
+    {
+        const float x0 = getXPos(state.points[i].x),     y0 = getYPos(state.points[i].y);
+        const float x1 = getXPos(state.points[i + 1].x), y1 = getYPos(state.points[i + 1].y);
+
+        if (std::abs(state.points[i].curve) < 0.01f) p.lineTo(x1, y1);
+        else
+        {
+            const float cx = (x0 + x1) * 0.5f;
+            const float cy = (y0 + y1) * 0.5f - state.points[i].curve * std::abs(y1 - y0) * 0.5f;
+            p.quadraticTo(cx, cy, x1, y1);
+        }
+    }
+
+    g.setColour(WTColors::accentMod.withAlpha(0.18f));
+    g.strokePath(p, juce::PathStrokeType(6.0f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+    g.setColour(WTColors::accentMod);
+    g.strokePath(p, juce::PathStrokeType(2.0f));
+
+    for (int i = 0; i < state.numPoints; ++i)
+    {
+        const float nx = getXPos(state.points[i].x), ny = getYPos(state.points[i].y);
+        g.setColour((i == draggingNodeIndex) ? WTColors::pink : WTColors::text);
+        g.fillEllipse(nx - 4.0f, ny - 4.0f, 8.0f, 8.0f);
+    }
+}
+
+void MsegEditorComponent::mouseDown(const juce::MouseEvent& e)
+{
+    draggingCurve = e.mods.isAltDown();
+    draggingNodeIndex = hitTestNode(e.position);
+}
+
+void MsegEditorComponent::mouseDrag(const juce::MouseEvent& e)
+{
+    if (draggingNodeIndex >= 0 && draggingNodeIndex < state.numPoints)
+    {
+        if (draggingCurve && draggingNodeIndex < state.numPoints - 1)
+        {
+            const float deltaY = (e.position.y - (float)e.getMouseDownY()) / 50.0f;
+            state.points[draggingNodeIndex].curve = juce::jlimit(-1.0f, 1.0f, state.points[draggingNodeIndex].curve + deltaY);
+        }
+        else
+        {
+            float newX = getXValue(e.position.x);
+            const float newY = getYValue(e.position.y);
+
+            const float minX = (draggingNodeIndex > 0) ? state.points[draggingNodeIndex - 1].x + 0.01f : 0.0f;
+            const float maxX = (draggingNodeIndex < state.numPoints - 1) ? state.points[draggingNodeIndex + 1].x - 0.01f : 1.0f;
+            if (draggingNodeIndex == 0) newX = 0.0f;
+            if (draggingNodeIndex == state.numPoints - 1) newX = 1.0f;
+
+            state.points[draggingNodeIndex].x = juce::jlimit(minX, maxX, newX);
+            state.points[draggingNodeIndex].y = newY;
+        }
+        updateDSP();
+    }
+}
+
+void MsegEditorComponent::mouseUp(const juce::MouseEvent&)
+{
+    draggingNodeIndex = -1;
+    draggingCurve = false;
+    updateDSP();
+}
+
+void MsegEditorComponent::mouseDoubleClick(const juce::MouseEvent& e)
+{
+    const int hit = hitTestNode(e.position);
+    if (hit > 0 && hit < state.numPoints - 1 && state.numPoints > 2)
+    {
+        for (int i = hit; i < state.numPoints - 1; ++i) state.points[i] = state.points[i + 1];
+        state.numPoints--;
+    }
+    else if (hit == -1 && state.numPoints < MAX_MSEG_POINTS)
+    {
+        const float newX = getXValue(e.position.x);
+        const float newY = getYValue(e.position.y);
+        int insertIdx = 1;
+        while (insertIdx < state.numPoints && state.points[insertIdx].x < newX) insertIdx++;
+
+        for (int i = state.numPoints; i > insertIdx; --i) state.points[i] = state.points[i - 1];
+        state.points[insertIdx] = { newX, newY, 0.0f };
+        state.numPoints++;
+    }
+    updateDSP();
+}
+
+// ==========================================================================
+// MsegPanel
+// ==========================================================================
+MsegPanel::MsegPanel(WavetableAudioProcessor& p, juce::AudioProcessorValueTreeState& vts)
+    : WTPanel(vts), processor(p)
+{
+    auto mod = [] { return WTColors::accentMod; };
+
+    for (int i = 0; i < 2; ++i)
+    {
+        auto& u = msegs[(size_t)i];
+        const juce::String pfx = "mseg" + juce::String(i + 1) + "_";
+
+        u.onBtn   = std::make_unique<GlowToggle>("ON");
+        u.syncBtn = std::make_unique<GlowToggle>("SYNC");
+        u.uniBtn  = std::make_unique<GlowToggle>("UNI");
+        addToggle(*u.onBtn,   pfx + "on",       mod);
+        addToggle(*u.syncBtn, pfx + "sync",     mod);
+        addToggle(*u.uniBtn,  pfx + "unipolar", mod);
+
+        addCombo(u.trig, u.trigL, "TRIG", kTrigs, pfx + "trig");
+        addCombo(u.beat, u.beatL, "BEAT", kBeats, pfx + "beat");
+
+        addKnob(u.rate, u.rateL, "RATE (Hz)", pfx + "rate", mod);
+        addKnob(u.amt,  u.amtL,  "AMOUNT",    pfx + "amt",  mod);
+
+        u.editor = std::make_unique<MsegEditorComponent>(processor.getMsegEngine(i), processor.msegStates[i]);
+        addAndMakeVisible(*u.editor);
+    }
+}
+
+void MsegPanel::updateFromProcessor()
+{
+    for (int i = 0; i < 2; ++i)
+        msegs[(size_t)i].editor->loadState(processor.msegStates[i]);
+}
+
+void MsegPanel::paint(juce::Graphics& g)
+{
+    for (int i = 0; i < 2; ++i)
+    {
+        const int y = 10 + i * 202;
+        drawCard(g, { 16, y, getWidth() - 32, 188 });
+        g.setColour(WTColors::accentMod);
+        g.setFont(juce::Font(juce::FontOptions(13.0f, juce::Font::bold)));
+        g.drawText("MSEG " + juce::String(i + 1), 34, y + 12, 80, 20, juce::Justification::centredLeft);
+
+        g.setColour(WTColors::textDim.withAlpha(0.6f));
+        g.setFont(juce::Font(juce::FontOptions(10.0f)));
+        g.drawText("Double-click: add / remove point     Alt + drag: curve",
+                   34, y + 150, 300, 16, juce::Justification::centredLeft);
+    }
+}
+
+void MsegPanel::resized()
+{
+    for (int i = 0; i < 2; ++i)
+    {
+        auto& u = msegs[(size_t)i];
+        const int y = 10 + i * 202;
+
+        u.editor->setBounds(110, y + 20, 420, 126);
+        u.onBtn->setBounds(548, y + 20, 70, 24);
+        placeCombo(u.trigL, u.trig, 636, y + 14, 100);
+        u.syncBtn->setBounds(748, y + 20, 70, 24);
+        u.uniBtn ->setBounds(748, y + 52, 70, 24);
+        placeCombo(u.beatL, u.beat, 830, y + 14, 100);
+        placeKnob(u.rate, u.rateL, 948, y + 22);
+        placeKnob(u.amt,  u.amtL,  948 + kKnobW, y + 22);
+    }
+}
+
+// ==========================================================================
+// EnvPanel
+// ==========================================================================
+EnvPanel::EnvPanel(juce::AudioProcessorValueTreeState& vts) : WTPanel(vts)
+{
+    auto env = [] { return WTColors::accentEnv; };
+
+    for (int i = 0; i < 3; ++i)
+    {
+        auto& u = envs[(size_t)i];
+        const juce::String pfx = "mod" + juce::String(i + 1) + "_";
+
+        u.onBtn  = std::make_unique<GlowToggle>("ON");
+        u.bipBtn = std::make_unique<GlowToggle>("BIP");
+        addToggle(*u.onBtn,  pfx + "on",      env);
+        addToggle(*u.bipBtn, pfx + "bipolar", env);
+
+        addKnob(u.a,   u.aL,   "A",      pfx + "atk", env);
+        addKnob(u.d,   u.dL,   "D",      pfx + "dec", env);
+        addKnob(u.s,   u.sL,   "S",      pfx + "sus", env);
+        addKnob(u.r,   u.rL,   "R",      pfx + "rel", env);
+        addKnob(u.amt, u.amtL, "AMOUNT", pfx + "amt", env);
+    }
+}
+
+void EnvPanel::paint(juce::Graphics& g)
+{
+    for (int i = 0; i < 3; ++i)
+    {
+        const int y = 10 + i * 135;
+        drawCard(g, { 16, y, getWidth() - 32, 120 });
+        g.setColour(WTColors::accentEnv);
+        g.setFont(juce::Font(juce::FontOptions(13.0f, juce::Font::bold)));
+        g.drawText("MOD ENV " + juce::String(i + 1), 34, y + 12, 100, 20, juce::Justification::centredLeft);
+    }
+}
+
+void EnvPanel::resized()
+{
+    for (int i = 0; i < 3; ++i)
+    {
+        auto& u = envs[(size_t)i];
+        const int y = 10 + i * 135;
+
+        u.onBtn ->setBounds(140, y + 16, 62, 24);
+        u.bipBtn->setBounds(140, y + 48, 62, 24);
+
+        int x = 230;
+        placeKnob(u.a, u.aL, x, y + 18); x += kKnobW;
+        placeKnob(u.d, u.dL, x, y + 18); x += kKnobW;
+        placeKnob(u.s, u.sL, x, y + 18); x += kKnobW;
+        placeKnob(u.r, u.rL, x, y + 18); x += kKnobW + 24;
+        placeKnob(u.amt, u.amtL, x, y + 18);
+    }
+}
+
+// ==========================================================================
+// MatrixPanel
+// ==========================================================================
+juce::StringArray MatrixPanel::sourceNames()
+{
+    return { "None", "MOD 1", "MOD 2", "MOD 3", "LFO 1", "LFO 2", "LFO 3", "MSEG 1", "MSEG 2",
+             "Velocity", "Vel>n", "Trig.Ran" };
+}
+
+juce::StringArray MatrixPanel::destNames()
+{
+    return { "None", "WT: Position", "WT: FM Amt", "WT: MorphA Amt", "WT: MorphA Shf",
+             "WT: MorphB Amt", "WT: MorphB Shf", "WT: MorphC Amt", "WT: MorphC Shf",
+             "FLT A: Cutoff", "FLT A: Reso", "FLT B: Cutoff", "FLT B: Reso", "PRF: Gain",
+             "WT: Pitch", "DIST: Drive", "DIST: Shaper Amt", "DIST: Rate", "DIST: Bits",
+             "COLOR: Mix", "LFO 1: Rate", "LFO 2: Rate", "LFO 3: Rate",
+             "PRF: M.Pitch", "WT: P.Decay", "WT: P.Time", "WT: FM Ratio" };
+}
+
+MatrixPanel::MatrixPanel(juce::AudioProcessorValueTreeState& vts) : WTPanel(vts)
+{
+    const auto sources = sourceNames();
+    const auto dests   = destNames();
+
+    for (int i = 0; i < 10; ++i)
+    {
+        auto& s = slots[(size_t)i];
+        const juce::String idx = juce::String(i);
+
+        s.idxL.setText(juce::String(i + 1), juce::dontSendNotification);
+        s.idxL.setJustificationType(juce::Justification::centredRight);
+        s.idxL.setFont(juce::Font(juce::FontOptions(10.5f, juce::Font::bold)));
+        s.idxL.setColour(juce::Label::textColourId, WTColors::textDim);
+        addAndMakeVisible(s.idxL);
+
+        s.src.addItemList(sources, 1);
+        s.src.setJustificationType(juce::Justification::centred);
+        addAndMakeVisible(s.src);
+
+        s.dest.addItemList(dests, 1);
+        s.dest.setJustificationType(juce::Justification::centred);
+        addAndMakeVisible(s.dest);
+
+        s.amt.setSliderStyle(juce::Slider::LinearHorizontal);
+        s.amt.setTextBoxStyle(juce::Slider::NoTextBox, false, 0, 0);
+        s.amt.setPopupDisplayEnabled(true, false, this);
+        s.amt.setColour(juce::Slider::trackColourId, WTColors::accentMod);
+        addAndMakeVisible(s.amt);
+
+        comboAtts.push_back(std::make_unique<juce::AudioProcessorValueTreeState::ComboBoxAttachment>(apvts, "matrix_src_" + idx, s.src));
+        comboAtts.push_back(std::make_unique<juce::AudioProcessorValueTreeState::ComboBoxAttachment>(apvts, "matrix_dest_" + idx, s.dest));
+        sliderAtts.push_back(std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment>(apvts, "matrix_amt_" + idx, s.amt));
+    }
+}
+
+void MatrixPanel::paint(juce::Graphics& g)
+{
+    for (int col = 0; col < 2; ++col)
+    {
+        const int x = 20 + col * 580;
+        drawSection(g, "SOURCE",      x + 26,  6, 140, WTColors::accentMod);
+        drawSection(g, "AMOUNT",      x + 176, 6, 190, WTColors::accentMod);
+        drawSection(g, "DESTINATION", x + 376, 6, 170, WTColors::accentMod);
+    }
+
+    for (int i = 0; i < 10; ++i)
+    {
+        const int col = i / 5, row = i % 5;
+        if (i % 2 == 0)
+        {
+            g.setColour(WTColors::text.withAlpha(0.03f));
+            g.fillRoundedRectangle((float)(16 + col * 580), (float)(30 + row * 46), 552.0f, 40.0f, 6.0f);
+        }
+    }
+}
+
+void MatrixPanel::refreshTheme()
+{
+    for (auto& s : slots)
+    {
+        s.amt.setColour(juce::Slider::trackColourId, WTColors::accentMod);
+        s.idxL.setColour(juce::Label::textColourId, WTColors::textDim);
+    }
+    WTPanel::refreshTheme();
+}
+
+void MatrixPanel::resized()
+{
+    for (int i = 0; i < 10; ++i)
+    {
+        auto& s = slots[(size_t)i];
+        const int col = i / 5, row = i % 5;
+        const int x = 20 + col * 580;
+        const int y = 37 + row * 46;
+
+        s.idxL.setBounds(x - 2, y, 20, 26);
+        s.src .setBounds(x + 26, y, 140, 26);
+        s.amt .setBounds(x + 176, y + 3, 190, 20);
+        s.dest.setBounds(x + 376, y, 170, 26);
+    }
+}
+
+// ==========================================================================
+// FxPanel
+// ==========================================================================
+FxPanel::FxPanel(juce::AudioProcessorValueTreeState& vts) : WTPanel(vts)
+{
+    auto fx = [] { return WTColors::accentFx; };
+
+    choOn   = std::make_unique<GlowToggle>("ON");
+    dlyOn   = std::make_unique<GlowToggle>("ON");
+    dlyPing = std::make_unique<GlowToggle>("PING");
+    revOn   = std::make_unique<GlowToggle>("ON");
+
+    addToggle(*choOn,   "fx_cho_on",       fx);
+    addToggle(*dlyOn,   "fx_dly_on",       fx);
+    addToggle(*dlyPing, "fx_dly_pingpong", fx);
+    addToggle(*revOn,   "fx_rev_on",       fx);
+
+    addKnob(choMixK,   choMixL,   "MIX",   "fx_cho_mix",   fx);
+    addKnob(choDepthK, choDepthL, "DEPTH", "fx_cho_depth", fx);
+    addKnob(choSpeedK, choSpeedL, "SPEED", "fx_cho_speed", fx);
+
+    addKnob(dlyTimeK, dlyTimeL, "TIME",  "fx_dly_time", fx);
+    addKnob(dlyFbK,   dlyFbL,   "FBACK", "fx_dly_fb",   fx);
+    addKnob(dlyMixK,  dlyMixL,  "MIX",   "fx_dly_mix",  fx);
+    addKnob(dlyDampK, dlyDampL, "DAMP",  "fx_dly_damp", fx);
+
+    addKnob(revMixK,   revMixL,   "MIX",   "fx_rev_mix",   fx);
+    addKnob(revSizeK,  revSizeL,  "SIZE",  "fx_rev_size",  fx);
+    addKnob(revDecayK, revDecayL, "DECAY", "fx_rev_decay", fx);
+    addKnob(revWidthK, revWidthL, "WIDTH", "fx_rev_width", fx);
+
+    cardOn[0] = choOn.get(); cardOn[1] = dlyOn.get(); cardOn[2] = revOn.get();
+
+    for (int e = 0; e < 3; ++e)
+    {
+        upBtn[e].setButtonText(juce::String::fromUTF8("\xe2\x96\xb2"));   // ▲
+        downBtn[e].setButtonText(juce::String::fromUTF8("\xe2\x96\xbc")); // ▼
+        addAndMakeVisible(upBtn[e]);
+        addAndMakeVisible(downBtn[e]);
+        upBtn[e].onClick   = [this, e] { moveEffect(e, -1); };
+        downBtn[e].onClick = [this, e] { moveEffect(e, +1); };
+    }
+
+    readOrder();
+    startTimerHz(8); // プリセット読込等での外部からの順序変更を反映
+}
+
+FxPanel::~FxPanel() { stopTimer(); }
+
+void FxPanel::readOrder()
+{
+    for (int s = 0; s < 3; ++s)
+        curOrder[s] = juce::jlimit(0, 2, (int)apvts.getRawParameterValue("fx_ord_" + juce::String(s))->load());
+}
+
+int FxPanel::slotOfEffect(int effectId) const
+{
+    for (int s = 0; s < 3; ++s) if (curOrder[s] == effectId) return s;
+    return 0;
+}
+
+void FxPanel::moveEffect(int effectId, int dir)
+{
+    const int pos = slotOfEffect(effectId);
+    const int np = pos + dir;
+    if (np < 0 || np > 2) return;
+
+    const int a = curOrder[pos], b = curOrder[np];
+    auto setOrd = [this](int slot, int val)
+    {
+        if (auto* p = apvts.getParameter("fx_ord_" + juce::String(slot)))
+            p->setValueNotifyingHost(p->convertTo0to1((float)val));
+    };
+    setOrd(pos, b);
+    setOrd(np, a);
+    readOrder();
+    resized();
+    repaint();
+}
+
+void FxPanel::timerCallback()
+{
+    const int prev[3] = { curOrder[0], curOrder[1], curOrder[2] };
+    readOrder();
+    if (prev[0] != curOrder[0] || prev[1] != curOrder[1] || prev[2] != curOrder[2])
+    {
+        resized();
+        repaint();
+    }
+}
+
+void FxPanel::layoutCard(int effectId, int y)
+{
+    const int w = getWidth();
+    cardOn[effectId]->setBounds(120, y + 16, 70, 24);
+    upBtn[effectId]  .setBounds(w - 96, y + 14, 32, 24);
+    downBtn[effectId].setBounds(w - 58, y + 14, 32, 24);
+
+    const int ky = y + 22;
+    int x = 300;
+    if (effectId == 0) // Chorus
+    {
+        placeKnob(choMixK,   choMixL,   x, ky); x += kKnobW;
+        placeKnob(choDepthK, choDepthL, x, ky); x += kKnobW;
+        placeKnob(choSpeedK, choSpeedL, x, ky);
+    }
+    else if (effectId == 1) // Delay
+    {
+        dlyPing->setBounds(120, y + 48, 70, 24);
+        placeKnob(dlyTimeK, dlyTimeL, x, ky); x += kKnobW;
+        placeKnob(dlyFbK,   dlyFbL,   x, ky); x += kKnobW;
+        placeKnob(dlyMixK,  dlyMixL,  x, ky); x += kKnobW;
+        placeKnob(dlyDampK, dlyDampL, x, ky);
+    }
+    else // Reverb
+    {
+        placeKnob(revMixK,   revMixL,   x, ky); x += kKnobW;
+        placeKnob(revSizeK,  revSizeL,  x, ky); x += kKnobW;
+        placeKnob(revDecayK, revDecayL, x, ky); x += kKnobW;
+        placeKnob(revWidthK, revWidthL, x, ky);
+    }
+}
+
+void FxPanel::resized()
+{
+    for (int slot = 0; slot < 3; ++slot)
+        layoutCard(curOrder[slot], 10 + slot * kCardH);
+}
+
+void FxPanel::paint(juce::Graphics& g)
+{
+    const char* names[3] = { "CHORUS", "DELAY", "REVERB" };
+    for (int slot = 0; slot < 3; ++slot)
+    {
+        const int e = curOrder[slot];
+        const int y = 10 + slot * kCardH;
+        drawCard(g, { 16, y, getWidth() - 32, kCardH - 12 });
+
+        g.setColour(WTColors::accentFx);
+        g.setFont(juce::Font(juce::FontOptions(13.0f, juce::Font::bold)));
+        g.drawText(names[e], 34, y + 14, 80, 22, juce::Justification::centredLeft);
+
+        g.setColour(WTColors::textDim.withAlpha(0.7f));
+        g.setFont(juce::Font(juce::FontOptions(10.0f, juce::Font::bold)));
+        g.drawText("SLOT " + juce::String(slot + 1), getWidth() - 190, y + 16, 80, 18, juce::Justification::centredRight);
+    }
+}
+
+// ==========================================================================
+// ColorPanel
+// ==========================================================================
+ColorPanel::ColorPanel(WavetableAudioProcessor& p)
+    : WTPanel(p.getAPVTS()), processor(p)
+{
+    auto col    = [] { return WTColors::accentColor; };
+    auto master = [] { return WTColors::accentMaster; };
+    auto fx     = [] { return WTColors::accentFx; };
+
+    colorOn = std::make_unique<GlowToggle>("COLOR ON");
+    addToggle(*colorOn, "color_on", col);
+
+    addAndMakeVisible(learnButton);
+    learnButton.setColour(juce::TextButton::buttonColourId, WTColors::knobTrack);
+    learnButton.onClick = [this]
+    {
+        const auto state = processor.getColorEngine().getLearnState();
+        if (state == ColorIREngine::LearnState::Idle || state == ColorIREngine::LearnState::Active)
+            processor.getColorEngine().setLearnState(ColorIREngine::LearnState::Learning);
+        else if (state == ColorIREngine::LearnState::Learning)
+            processor.getColorEngine().finishLearningAndGenerate(atkK.getValue(), decK.getValue(), typeC.getSelectedId() - 1);
+    };
+
+    addAndMakeVisible(chordLabel);
+    chordLabel.setJustificationType(juce::Justification::centred);
+    chordLabel.setFont(juce::Font(juce::FontOptions(20.0f, juce::Font::bold)));
+    chordLabel.setColour(juce::Label::textColourId, WTColors::accentColor);
+
+    addCombo(typeC, typeL, "IR TYPE",
+             { "Crystal Saw", "Shimmer PWM", "Harmonic Bell", "Stacked Shimmer", "Crystal Pluck" },
+             "color_type");
+
+    addKnob(mixK,    mixL,    "MIX",      "color_mix",     col);
+    addKnob(irVolK,  irVolL,  "IR VOL",   "color_ir_vol",  col);
+    addKnob(preHpK,  preHpL,  "PRE HPF",  "color_pre_hp",  col);
+    addKnob(postHpK, postHpL, "POST HPF", "color_post_hp", col);
+    addKnob(atkK,    atkL,    "ATTACK",   "color_atk",     col);
+    addKnob(decK,    decL,    "DECAY",    "color_dec",     col);
+
+    addKnob(ottDepthK, ottDepthL, "DEPTH",    "ott_depth", fx);
+    addKnob(ottTimeK,  ottTimeL,  "SPEED",    "ott_time",  fx);
+    addKnob(ottUpK,    ottUpL,    "UPWARD",   "ott_up",    fx);
+    addKnob(ottDownK,  ottDownL,  "DOWNWARD", "ott_down",  fx);
+    addKnob(ottGainK,  ottGainL,  "OUT GAIN", "ott_gain",  fx);
+
+    addKnob(sootheSelK, sootheSelL, "SELECT", "soothe_sel", fx);
+    addKnob(sootheShpK, sootheShpL, "SHARP",  "soothe_shp", fx);
+    addKnob(sootheFocK, sootheFocL, "FOCUS",  "soothe_foc", fx);
+
+    addCombo(arpWaveC,  arpWaveL,  "ARP WAVE", { "Sine", "Saw", "Square", "Pulse 25%", "Pulse 12.5%" }, "arp_wave");
+    addCombo(arpModeC,  arpModeL,  "MODE",     { "Up", "Down", "Up/Down", "Random" },                   "arp_mode");
+    addCombo(arpPitchC, arpPitchL, "OCTAVE",   { "+2 Oct", "+3 Oct", "+4 Oct" },                        "arp_pitch");
+
+    addKnob(arpSpeedK,   arpSpeedL,   "SPEED (Hz)", "arp_speed", master);
+    addKnob(arpLevelK,   arpLevelL,   "LEVEL",      "arp_level", master);
+    addKnob(masterGainK, masterGainL, "MASTER VOL", "m_gain",    master);
+
+    auto regenIR = [this]
+    {
+        if (processor.getColorEngine().getLearnState() == ColorIREngine::LearnState::Active)
+            processor.getColorEngine().finishLearningAndGenerate(atkK.getValue(), decK.getValue(), typeC.getSelectedId() - 1);
+    };
+    atkK.onValueChange = regenIR;
+    decK.onValueChange = regenIR;
+    typeC.onChange = regenIR;
+}
+
+void ColorPanel::paint(juce::Graphics& g)
+{
+    drawSection(g, "1.  COLOR IR GENERATOR",       20,   6, 620, WTColors::accentColor);
+    drawSection(g, "2.  DYNAMICS (OTT & SOOTHE)", 680,   6, 460, WTColors::accentFx);
+    drawSection(g, "3.  SPARKLE ARP & MASTER",     20, 214, 620, WTColors::accentMaster);
+}
+
+void ColorPanel::resized()
+{
+    colorOn->setBounds(500, 30, 100, 26);
+    learnButton.setBounds(20, 30, 250, 30);
+    chordLabel.setBounds(280, 30, 210, 30);
+
+    placeCombo(typeL, typeC, 20, 70, 130);
+
+    int x = 170;
+    const int ky = 106;
+    placeKnob(mixK,    mixL,    x, ky); x += kKnobW;
+    placeKnob(irVolK,  irVolL,  x, ky); x += kKnobW;
+    placeKnob(preHpK,  preHpL,  x, ky); x += kKnobW;
+    placeKnob(postHpK, postHpL, x, ky); x += kKnobW;
+    placeKnob(atkK,    atkL,    x, ky); x += kKnobW;
+    placeKnob(decK,    decL,    x, ky);
+
+    x = 680;
+    placeKnob(ottDepthK, ottDepthL, x, 30); x += kKnobW;
+    placeKnob(ottTimeK,  ottTimeL,  x, 30); x += kKnobW;
+    placeKnob(ottUpK,    ottUpL,    x, 30); x += kKnobW;
+    placeKnob(ottDownK,  ottDownL,  x, 30); x += kKnobW;
+    placeKnob(ottGainK,  ottGainL,  x, 30);
+
+    x = 680;
+    placeKnob(sootheSelK, sootheSelL, x, 122); x += kKnobW;
+    placeKnob(sootheShpK, sootheShpL, x, 122); x += kKnobW;
+    placeKnob(sootheFocK, sootheFocL, x, 122);
+
+    placeCombo(arpWaveL,  arpWaveC,  20,  238, 120);
+    placeCombo(arpModeL,  arpModeC,  150, 238, 120);
+    placeCombo(arpPitchL, arpPitchC, 280, 238, 120);
+
+    placeKnob(arpSpeedK,   arpSpeedL,   20,  296);
+    placeKnob(arpLevelK,   arpLevelL,   98,  296);
+    placeKnob(masterGainK, masterGainL, 200, 296);
+}
+
+void ColorPanel::updateState(ColorIREngine::LearnState state, const juce::String& chordText, bool blinkFlag)
+{
+    chordLabel.setText(chordText, juce::dontSendNotification);
+
+    if (state == ColorIREngine::LearnState::Learning)
+    {
+        learnButton.setButtonText(blinkFlag ? "WAITING FOR INPUT..." : "");
+        learnButton.setColour(juce::TextButton::buttonColourId,
+                              blinkFlag ? WTColors::rose.withAlpha(0.45f) : WTColors::knobTrack);
+    }
+    else if (state == ColorIREngine::LearnState::Active)
+    {
+        learnButton.setButtonText("LEARNED");
+        learnButton.setColour(juce::TextButton::buttonColourId, WTColors::accentColor.withAlpha(0.30f));
+    }
+    else
+    {
+        learnButton.setButtonText("LEARN CHORD");
+        learnButton.setColour(juce::TextButton::buttonColourId, WTColors::knobTrack);
+    }
+}
+
+void ColorPanel::applyModRings(const float* mn, const float* mx)
+{
+    WTUI::applyModRing(mixK, mn[19], mx[19]);
+}
+
+void ColorPanel::refreshTheme()
+{
+    WTPanel::refreshTheme(); // 先に全ラベルを textDim へ揃えてから個別色を上書き
+    chordLabel.setColour(juce::Label::textColourId, WTColors::accentColor);
+    learnButton.setColour(juce::TextButton::buttonColourId, WTColors::knobTrack);
+    learnButton.setColour(juce::TextButton::textColourOffId, WTColors::text);
+    chordLabel.repaint();
+    learnButton.repaint();
+}
+
+// ==========================================================================
+// ConfigPanel
+// ==========================================================================
+ConfigPanel::ConfigPanel(juce::AudioProcessorValueTreeState& vts) : WTPanel(vts)
+{
+    auto mod = [] { return WTColors::accentMod; };
+    auto osc = [] { return WTColors::accentOsc; };
+
+    addKnob(velSmoothK,     velSmoothL,     "SMOOTH", "cfg_vel_smooth",      mod);
+    addKnob(velGateNK,      velGateNL,      "THRESH", "cfg_velgate_n",       mod);
+    addKnob(velGateSmoothK, velGateSmoothL, "SMOOTH", "cfg_velgate_smooth",  mod);
+    addKnob(trigRanSmoothK, trigRanSmoothL, "SMOOTH", "cfg_trigran_smooth",  mod);
+    addKnob(fmRatioK,       fmRatioL,       "RATIO",  "osc_fm_ratio",        osc);
+
+    velBip      = std::make_unique<GlowToggle>("BIP");
+    velGateBip  = std::make_unique<GlowToggle>("BIP");
+    trigRanBip  = std::make_unique<GlowToggle>("BIP");
+    addToggle(*velBip,     "cfg_vel_bipolar",     mod);
+    addToggle(*velGateBip, "cfg_velgate_bipolar", mod);
+    addToggle(*trigRanBip, "cfg_trigran_bipolar", mod);
+
+    addCombo(themeC, themeL, "COLOR THEME", WTColors::getThemeNames(), "colorTheme");
+}
+
+void ConfigPanel::paint(juce::Graphics& g)
+{
+    drawSection(g, "VELOCITY",  20,   6, 230, WTColors::accentMod);
+    drawSection(g, "VEL > N",  290,   6, 300, WTColors::accentMod);
+    drawSection(g, "TRIG.RAN", 630,   6, 230, WTColors::accentMod);
+    drawSection(g, "FM",       900,   6, 160, WTColors::accentOsc);
+    drawSection(g, "APPEARANCE", 20, 170, 400, WTColors::accentMaster);
+
+    g.setColour(WTColors::textDim.withAlpha(0.75f));
+    g.setFont(juce::Font(juce::FontOptions(10.5f)));
+    g.drawText("Theme changes are display-only and never affect audio processing.",
+               20, 258, 520, 16, juce::Justification::centredLeft);
+    g.drawText("Reopen the plugin window if some elements keep the previous colours.",
+               20, 274, 520, 16, juce::Justification::centredLeft);
+}
+
+void ConfigPanel::resized()
+{
+    placeKnob(velSmoothK, velSmoothL, 20, 30);
+    velBip->setBounds(110, 52, 66, 24);
+
+    placeKnob(velGateNK,      velGateNL,      290, 30);
+    placeKnob(velGateSmoothK, velGateSmoothL, 290 + kKnobW, 30);
+    velGateBip->setBounds(460, 52, 66, 24);
+
+    placeKnob(trigRanSmoothK, trigRanSmoothL, 630, 30);
+    trigRanBip->setBounds(720, 52, 66, 24);
+
+    placeKnob(fmRatioK, fmRatioL, 900, 30);
+
+    placeCombo(themeL, themeC, 20, 194, 200);
+}
+
+void ConfigPanel::applyModRings(const float* mn, const float* mx)
+{
+    WTUI::applyModRing(fmRatioK, mn[26], mx[26]);
+}

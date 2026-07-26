@@ -1,0 +1,85 @@
+// ==============================================================================
+// Source/PluginEditor.h
+// Granular 風レイアウト（ヘッダー + ドットスコープ + タブ + パネル）
+// DSP / パラメータは BassSynth をそのまま引き継いでいるため音は同一。
+// ==============================================================================
+#pragma once
+
+#include <JuceHeader.h>
+
+#include "PluginProcessor.h"
+#include "GUI/ColorPalette.h"
+#include "GUI/ArcDial.h"
+#include "GUI/GlowToggle.h"
+#include "GUI/DotScope.h"
+#include "GUI/Panels.h"
+#include "UI/WavetableBrowser.h"
+#include "UI/PresetBrowser.h"
+
+class WavetableAudioProcessorEditor : public juce::AudioProcessorEditor,
+                                      private juce::Timer
+{
+public:
+    explicit WavetableAudioProcessorEditor(WavetableAudioProcessor&);
+    ~WavetableAudioProcessorEditor() override;
+
+    void paint(juce::Graphics&) override;
+    void resized() override;
+
+private:
+    enum class Tab { Main, Filter, Lfo, Mseg, Env, Matrix, Fx, Color, Config };
+    static constexpr int kNumTabs = 9;
+
+    void timerCallback() override;
+    void setActiveTab(Tab t);
+    void styleTabButton(juce::TextButton& b, bool active);
+    void applyTheme(int themeIndex, bool showBanner);
+    void refreshAllChildren(juce::Component* c);
+    void toggleWavetableBrowser();
+    void togglePresetBrowser();
+    juce::String currentWavetableName() const;
+    juce::File   presetDirectory() const;
+
+    WavetableAudioProcessor& audioProcessor;
+
+    ArcDialLookAndFeel lnf;
+
+    // --- ヘッダー ---
+    juce::TextButton presetBrowseBtn { "Init" };
+    juce::TextButton wtBrowseBtn     { "WT BROWSE" };
+    juce::TextButton prevWaveBtn     { juce::String::fromUTF8("\xe2\x97\x80") };
+    juce::TextButton nextWaveBtn     { juce::String::fromUTF8("\xe2\x96\xb6") };
+    juce::TextButton rndWaveBtn      { "RND" };
+
+    // --- スコープ ---
+    DotScopeComponent scope;
+
+    // --- タブ ---
+    std::array<juce::TextButton, kNumTabs> tabButtons;
+    Tab activeTab = Tab::Main;
+
+    // --- パネル ---
+    MainPanel   mainPanel;
+    FilterPanel filterPanel;
+    LfoPanel    lfoPanel;
+    MsegPanel   msegPanel;
+    EnvPanel    envPanel;
+    MatrixPanel matrixPanel;
+    FxPanel     fxPanel;
+    ColorPanel  colorPanel;
+    ConfigPanel configPanel;
+
+    // --- オーバーレイ ---
+    WavetableBrowser browser;
+    PresetBrowser    presetBrowser;
+
+    // --- テーマ ---
+    juce::Label themeBanner;
+    int lastThemeIndex = -1;
+    int themeMsgFrames = 0;
+
+    int blinkCounter = 0;
+    juce::String lastWtName;
+
+    JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(WavetableAudioProcessorEditor)
+};

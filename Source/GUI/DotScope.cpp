@@ -1,0 +1,161 @@
+// ==========================================
+// File: DotScope.cpp
+// ==========================================
+#include "DotScope.h"
+#include "ColorPalette.h"
+#include <cmath>
+
+namespace
+{
+    constexpr float kDotSpacingX = 7.0f;   // ドット列の横間隔
+    constexpr float kDotSpacingY = 6.0f;   // ドットの縦間隔
+    constexpr float kDotRadius   = 2.2f;   // 波形ドット半径
+    constexpr float kPeakDecay   = 0.72f;  // ピーク保持の減衰係数（60Hz）
+}
+
+DotScopeComponent::DotScopeComponent(float* outDataPtr) : outputData(outDataPtr)
+{
+    sourceWave.fill(0.0f);
+    colPeak.fill(0.0f);
+    setOpaque(false);
+    startTimerHz(60);
+}
+
+DotScopeComponent::~DotScopeComponent() { stopTimer(); }
+
+void DotScopeComponent::updateStaticWave(const float* data, int size)
+{
+    if (data == nullptr || size <= 0) return;
+    for (int i = 0; i < kNumPoints; ++i)
+        sourceWave[(size_t)i] = data[juce::jlimit(0, size - 1, (i * size) / kNumPoints)];
+}
+
+void DotScopeComponent::timerCallback() { repaint(); }
+
+// ------------------------------------------
+void DotScopeComponent::paint(juce::Graphics& g)
+{
+    const auto bounds = getLocalBounds().toFloat();
+    if (bounds.getWidth() < 40.0f || bounds.getHeight() < 40.0f) return;
+
+    // 左: SOURCE (34%) / 右: OUTPUT (66%)
+    auto area = bounds;
+    auto left = area.removeFromLeft(bounds.getWidth() * 0.34f - 5.0f);
+    area.removeFromLeft(10.0f);
+    auto right = area;
+
+    auto drawCard = [&g](juce::Rectangle<float> r)
+    {
+        g.setColour(WTColors::panel);
+        g.fillRoundedRectangle(r, 12.0f);
+        g.setColour(WTColors::panelLine);
+        g.drawRoundedRectangle(r.reduced(0.75f), 12.0f, 1.5f);
+    };
+
+    drawCard(left);
+    drawCard(right);
+
+    drawSourceLine(g, left.reduced(14.0f, 14.0f));
+    drawOutputDots(g, right.reduced(14.0f, 14.0f));
+
+    // ラベル
+    g.setFont(juce::Font(juce::FontOptions(10.0f, juce::Font::bold)));
+    g.setColour(WTColors::textDim);
+    g.drawText("SOURCE   /   WAVETABLE SHAPE",
+               (int)left.getX() + 14, (int)left.getY() + 8, (int)left.getWidth() - 28, 14,
+               juce::Justification::topLeft);
+    g.drawText("OUTPUT   /   DYNAMIC STREAM",
+               (int)right.getX() + 14, (int)right.getY() + 8, (int)right.getWidth() - 28, 14,
+               juce::Justification::topLeft);
+}
+
+// ------------------------------------------
+// SOURCE: ライン波形（横方向パステルグラデーション）
+// ------------------------------------------
+void DotScopeComponent::drawSourceLine(juce::Graphics& g, juce::Rectangle<float> r)
+{
+    if (r.getWidth() < 8.0f || r.getHeight() < 8.0f) return;
+
+    const float cy = r.getCentreY();
+
+    g.setColour(WTColors::grid);
+    g.drawHorizontalLine((int)cy, r.getX(), r.getRight());
+
+    juce::Path p;
+    const float xStep = r.getWidth() / (float)kNumPoints;
+    const float halfH = r.getHeight() * 0.44f;
+
+    for (int i = 0; i < kNumPoints; ++i)
+    {
+        const float x = r.getX() + (float)i * xStep;
+        const float v = juce::jlimit(-1.1f, 1.1f, sourceWave[(size_t)i]);
+        const float y = cy - v * halfH;
+        if (i == 0) p.startNewSubPath(x, y);
+        else        p.lineTo(x, y);
+    }
+
+    juce::ColourGradient grad(WTColors::mint, r.getX(), cy,
+                              WTColors::pink, r.getRight(), cy, false);
+    grad.addColour(0.5, WTColors::lavender);
+
+    // グロー → 本線の2段描き
+    g.setGradientFill(grad);
+    g.setOpacity(0.18f);
+    g.strokePath(p, juce::PathStrokeType(5.0f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+    g.setGradientFill(grad);
+    g.setOpacity(1.0f);
+    g.strokePath(p, juce::PathStrokeType(1.8f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+}
+
+// ------------------------------------------
+// OUTPUT: デフォルメされたドットマトリクス（Granular 風）
+// ------------------------------------------
+void DotScopeComponent::drawOutputDots(juce::Graphics& g, juce::Rectangle<float> r)
+{
+    if (outputData == nullptr || r.getWidth() < 8.0f || r.getHeight() < 8.0f) return;
+
+    const float cy = r.getCentreY();
+
+    g.setColour(WTColors::grid);
+    g.drawHorizontalLine((int)cy, r.getX(), r.getRight());
+
+    const int numCols = juce::jlimit(1, kMaxCols, (int)(r.getWidth() / kDotSpacingX));
+    const float maxHalfH = r.getHeight() * 0.5f - 6.0f;
+
+    for (int col = 0; col < numCols; ++col)
+    {
+        // このカラムが担当するサンプル範囲のピークを取る
+        const int binStart = (col * kNumPoints) / numCols;
+        const int binEnd   = juce::jmin(kNumPoints - 1, ((col + 1) * kNumPoints) / numCols - 1);
+
+        float peak = 0.0f;
+        for (int b = binStart; b <= binEnd; ++b)
+            peak = juce::jmax(peak, std::abs(outputData[b]));
+        peak = juce::jlimit(0.0f, 1.2f, peak);
+
+        // ピークホールド＋減衰（カクつきを抑え、Granular 風の残像感を出す）
+        float& held = colPeak[(size_t)col];
+        held = (peak > held) ? peak : held * kPeakDecay + peak * (1.0f - kPeakDecay);
+
+        const float ampH = juce::jlimit(0.0f, maxHalfH, held * maxHalfH);
+        const int dotCount = juce::jmax(1, (int)(ampH / kDotSpacingY));
+
+        const float x = r.getX() + kDotSpacingX * 0.5f + (float)col * kDotSpacingX;
+        const float colNorm = (float)col / (float)juce::jmax(1, numCols - 1);
+
+        // 横方向のパステルグラデーション × 振幅による明暗
+        auto base = WTColors::waveformGradient(colNorm);
+        base = base.withMultipliedBrightness(0.55f + 0.75f * juce::jlimit(0.0f, 1.0f, held));
+
+        for (int k = 0; k < dotCount; ++k)
+        {
+            const float fade = 1.0f - 0.38f * ((float)k / (float)juce::jmax(1, dotCount - 1));
+            g.setColour(base.withMultipliedAlpha(fade));
+
+            const float dy = (float)k * kDotSpacingY;
+            g.fillEllipse(x - kDotRadius, cy - dy - kDotRadius, kDotRadius * 2.0f, kDotRadius * 2.0f);
+            if (k > 0)
+                g.fillEllipse(x - kDotRadius, cy + dy - kDotRadius, kDotRadius * 2.0f, kDotRadius * 2.0f);
+        }
+    }
+}
