@@ -1,6 +1,10 @@
 // ==========================================
 // File: ValueKnob.h
-// 右クリックで数値を直接入力できるロータリースライダー（Granular から移植）
+// ロータリースライダー。
+//  ★ Ver2.0:
+//    - 値はノブ中央に常時表示する（描画は ArcDialLookAndFeel 側）
+//    - 数値の直接入力は「ダブルクリック」に変更（従来の右クリックは廃止）
+//    - ドラッグ中のポップアップ表示も廃止（中央表示と二重になるため）
 // ==========================================
 #pragma once
 
@@ -12,14 +16,9 @@ class ValueKnob : public juce::Slider
 public:
     ValueKnob() = default;
 
-    void mouseDown(const juce::MouseEvent& e) override
+    void mouseDoubleClick(const juce::MouseEvent&) override
     {
-        if (e.mods.isRightButtonDown())
-        {
-            showTextEntry();
-            return;
-        }
-        juce::Slider::mouseDown(e);
+        showTextEntry();
     }
 
 private:

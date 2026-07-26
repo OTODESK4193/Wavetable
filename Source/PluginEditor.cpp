@@ -40,6 +40,7 @@ WavetableAudioProcessorEditor::WavetableAudioProcessorEditor(WavetableAudioProce
     : AudioProcessorEditor(&p), audioProcessor(p),
       scope(p.getOutputScopePtr()),
       filterCurve(p),
+      dynVisual(p),
       mainPanel(p.getAPVTS()),
       filterPanel(p.getAPVTS()),
       lfoPanel(p.getAPVTS()),
@@ -78,6 +79,7 @@ WavetableAudioProcessorEditor::WavetableAudioProcessorEditor(WavetableAudioProce
 
     addAndMakeVisible(scope);
     addChildComponent(filterCurve); // ★Ver2.0 (FILTER タブでのみ表示)
+    addChildComponent(dynVisual);   // ★Ver2.0 (DYN タブでのみ表示)
 
     // --- タブ ---
     for (int i = 0; i < kNumTabs; ++i)
@@ -319,10 +321,12 @@ void WavetableAudioProcessorEditor::setActiveTab(Tab t)
     for (int i = 0; i < kNumTabs; ++i)
         styleTabButton(tabButtons[(size_t)i], (int)t == i);
 
-    // ★ Ver2.0: FILTER タブでは OUTPUT 欄をフィルターカーブに差し替える
+    // ★ Ver2.0: FILTER / DYN タブでは OUTPUT 欄を専用の表示に差し替える
     const bool showCurve = (t == Tab::Filter);
+    const bool showDyn   = (t == Tab::Dyn);
     filterCurve.setVisible(showCurve);
-    scope.setOutputVisible(!showCurve);
+    dynVisual.setVisible(showDyn);
+    scope.setOutputVisible(!showCurve && !showDyn);
 
     repaint(0, kTabY, getWidth(), kTabH + 8);
 }
@@ -516,7 +520,9 @@ void WavetableAudioProcessorEditor::resized()
 
     scope.setBounds(16, kScopeY, w - 32, kScopeH);
     // ★ Ver2.0: フィルターカーブはスコープの OUTPUT カードにぴたりと重ねる
-    filterCurve.setBounds(scope.getOutputAreaBounds().translated(scope.getX(), scope.getY()));
+    const auto outArea = scope.getOutputAreaBounds().translated(scope.getX(), scope.getY());
+    filterCurve.setBounds(outArea);
+    dynVisual.setBounds(outArea);
 
     for (int i = 0; i < kNumTabs; ++i)
         tabButtons[(size_t)i].setBounds(20 + i * kTabStep, kTabY, kTabW, kTabH);

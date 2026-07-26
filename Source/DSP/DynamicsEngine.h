@@ -17,6 +17,7 @@
 #pragma once
 #include <JuceHeader.h>
 #include <array>
+#include <atomic>
 #include <cmath>
 #include <algorithm>
 
@@ -128,9 +129,11 @@ public:
                 e = (peak > e) ? (atkCoef * e + (1.0f - atkCoef) * peak)
                                : (relCoef * e + (1.0f - relCoef) * peak);
 
-                const float gr = computeGain(e, b) * bandGain[b];
-                *bL[b] *= gr;
-                *bR[b] *= gr;
+                const float gr = computeGain(e, b);
+                *bL[b] *= gr * bandGain[b];
+                *bR[b] *= gr * bandGain[b];
+
+                lastGain[b] = gr; // 表示用（ブロック末の値を後でまとめて公開）
             }
 
             const float wetL = (lowL + midL + highL) * outGainLinear;
@@ -139,7 +142,26 @@ public:
             outL[i] = inL * (1.0f - depth) + wetL * depth;
             outR[i] = inR * (1.0f - depth) + wetR * depth;
         }
+
+        // ★ Ver2.0: GUI メーター用（ブロックに 1 回だけ公開。表示専用）
+        for (int b = 0; b < 3; ++b)
+        {
+            visGain[b].store(lastGain[b], std::memory_order_relaxed);
+            visEnv[b].store(envL[b], std::memory_order_relaxed);
+        }
     }
+
+    // ★ Ver2.0: GUI 用アクセサ（ロックフリー・表示専用）
+    float getVisGain(int band) const noexcept
+    {
+        return (band >= 0 && band < 3) ? visGain[band].load(std::memory_order_relaxed) : 1.0f;
+    }
+    float getVisEnv(int band) const noexcept
+    {
+        return (band >= 0 && band < 3) ? visEnv[band].load(std::memory_order_relaxed) : 0.0f;
+    }
+    float getXOverLo() const noexcept { return xLo; }
+    float getXOverHi() const noexcept { return xHi; }
 
 private:
     inline float computeGain(float env, int band) const noexcept
@@ -209,6 +231,11 @@ private:
 
     float envL[3] = { 0.0f, 0.0f, 0.0f };
     float envR[3] = { 0.0f, 0.0f, 0.0f };
+
+    // ★ Ver2.0: GUI メーター用
+    float lastGain[3] = { 1.0f, 1.0f, 1.0f };
+    std::atomic<float> visGain[3] { 1.0f, 1.0f, 1.0f };
+    std::atomic<float> visEnv[3]  { 0.0f, 0.0f, 0.0f };
 };
 
 // ==============================================================================
@@ -337,7 +364,29 @@ public:
             dL[i] -= corrL;
             dR[i] -= corrR;
         }
+
+        // ★ Ver2.0: GUI メーター用（ブロックに 1 回だけ公開。表示専用）
+        for (int b = 0; b < kNumBands; ++b)
+        {
+            visEnv[(size_t)b].store(env[(size_t)b], std::memory_order_relaxed);
+            visGain[(size_t)b].store(curGain[(size_t)b], std::memory_order_relaxed);
+        }
     }
+
+    // ★ Ver2.0: GUI 用アクセサ（ロックフリー・表示専用）
+    float getVisEnv(int b) const noexcept
+    {
+        return (b >= 0 && b < kNumBands) ? visEnv[(size_t)b].load(std::memory_order_relaxed) : 0.0f;
+    }
+    float getVisGain(int b) const noexcept
+    {
+        return (b >= 0 && b < kNumBands) ? visGain[(size_t)b].load(std::memory_order_relaxed) : 1.0f;
+    }
+    float getBandCentre(int b) const noexcept
+    {
+        return (b >= 0 && b < kNumBands) ? centre[(size_t)b] : 1000.0f;
+    }
+    bool isActive() const noexcept { return depth > 0.001f; }
 
 private:
     inline float bandpass(int b, int ch, float x) noexcept
@@ -386,4 +435,8 @@ private:
 
     float s1[kNumBands][2] = {};
     float s2[kNumBands][2] = {};
+
+    // ★ Ver2.0: GUI メーター用
+    std::array<std::atomic<float>, kNumBands> visEnv {};
+    std::array<std::atomic<float>, kNumBands> visGain {};
 };

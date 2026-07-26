@@ -151,13 +151,31 @@ void ArcDialLookAndFeel::drawRotarySlider(juce::Graphics& g, int x, int y, int w
     g.setColour(baseColour.withAlpha(0.15f));
     g.strokePath(p, juce::PathStrokeType(arcThickness + 5.0f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
 
-    // 4. ポインター
+    // 4. ポインター（中央の数値表示と干渉しないよう外周寄りに短く）
     juce::Path p2;
-    const auto pointerLength = radius * 0.4f;
+    const auto pointerLength = radius * 0.32f;
     p2.addRoundedRectangle(-1.5f, -radius + 1.5f, 3.0f, pointerLength, 1.5f);
     p2.applyTransform(juce::AffineTransform::rotation(angle).translated(centreX, centreY));
     g.setColour(WTColors::text);
     g.fillPath(p2);
+
+    // 4.5 ★Ver2.0: ノブ中央に現在値を常時表示。
+    //     テキストはパネル側のタイマーが "disp_text" プロパティへ書き込む。
+    {
+        const juce::String txt = props.getWithDefault("disp_text", juce::String()).toString();
+        if (txt.isNotEmpty() && radius > 12.0f)
+        {
+            const float boxW = radius * 1.5f;
+            const float boxH = juce::jmin(14.0f, radius * 0.55f);
+            const float fontH = juce::jlimit(8.0f, 11.0f, radius * 0.34f);
+
+            g.setFont(juce::Font(juce::FontOptions(fontH, juce::Font::bold)));
+            g.setColour(WTColors::text.withAlpha(0.92f));
+            g.drawText(txt,
+                       juce::Rectangle<float>(centreX - boxW * 0.5f, centreY - boxH * 0.5f, boxW, boxH),
+                       juce::Justification::centred, false);
+        }
+    }
 
     // 5. ライブ変調ドット
     if (modActive && props.contains("mod_live"))

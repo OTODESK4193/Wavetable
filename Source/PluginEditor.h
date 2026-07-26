@@ -13,6 +13,7 @@
 #include "GUI/GlowToggle.h"
 #include "GUI/DotScope.h"
 #include "GUI/FilterCurve.h" // ★Ver2.0
+#include "GUI/DynVisual.h"   // ★Ver2.0
 #include "GUI/Panels.h"
 #include "UI/WavetableBrowser.h"
 #include "UI/PresetBrowser.h"
@@ -55,6 +56,7 @@ private:
     // --- スコープ ---
     DotScopeComponent scope;
     FilterCurveComponent filterCurve; // ★Ver2.0 (FILTER タブ選択時に OUTPUT 欄へ表示)
+    DynVisualComponent   dynVisual;   // ★Ver2.0 (DYN タブ選択時に OUTPUT 欄へ表示)
 
     // --- タブ ---
     std::array<juce::TextButton, kNumTabs> tabButtons;

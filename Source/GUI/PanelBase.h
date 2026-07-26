@@ -85,7 +85,8 @@ protected:
         s.setSliderStyle(juce::Slider::RotaryHorizontalVerticalDrag);
         s.setTextBoxStyle(juce::Slider::NoTextBox, false, 0, 0);
         s.setColour(juce::Slider::rotarySliderFillColourId, accent ? accent() : WTColors::mint);
-        s.setPopupDisplayEnabled(true, true, this);
+        // ★Ver2.0: 値はノブ中央に常時表示するため、ドラッグ中のポップアップは使わない
+        s.setPopupDisplayEnabled(false, false, this);
         addAndMakeVisible(s);
 
         l.setText(text, juce::dontSendNotification);
@@ -152,7 +153,7 @@ private:
     struct KnobAccent { juce::Slider* slider; std::function<juce::Colour()> getter; };
     std::vector<KnobAccent> knobAccents;
 
-    // ★ Ver2.0: ノブ名 / 現在値の切り替え表示
+    // ★ Ver2.0: ラベルは常にパラメータ名。数値はノブ中央へ描画する（disp_text プロパティ経由）
     struct ValueLabel
     {
         juce::Slider* slider;
@@ -182,33 +183,24 @@ private:
 
         for (auto& vl : valueLabels)
         {
-            if (vl.slider == nullptr || vl.label == nullptr) continue;
+            if (vl.slider == nullptr) continue;
 
-            juce::String text;
+            auto& props = vl.slider->getProperties();
+            double shown = vl.slider->getValue();
 
-            if (vl.slider->isMouseOverOrDragging(true))
+            // 変調が掛かっているノブは、変調後の実効値を表示する
+            if ((bool)props.getWithDefault("mod_active", false) && props.contains("mod_live"))
             {
-                // 触っている間はパラメータ名を出す
-                text = vl.name;
-            }
-            else
-            {
-                const auto& props = vl.slider->getProperties();
-                double shown = vl.slider->getValue();
-
-                // 変調が掛かっているノブは、変調後の実効値を表示する
-                if ((bool)props.getWithDefault("mod_active", false) && props.contains("mod_live"))
-                {
-                    const float live = juce::jlimit(0.0f, 1.0f, (float)props.getWithDefault("mod_live", 0.0f));
-                    shown = vl.slider->getNormalisableRange().convertFrom0to1(live);
-                }
-                text = formatValue(*vl.slider, shown);
+                const float live = juce::jlimit(0.0f, 1.0f, (float)props.getWithDefault("mod_live", 0.0f));
+                shown = vl.slider->getNormalisableRange().convertFrom0to1(live);
             }
 
+            const juce::String text = formatValue(*vl.slider, shown);
             if (text != vl.lastText)
             {
                 vl.lastText = text;
-                vl.label->setText(text, juce::dontSendNotification);
+                props.set("disp_text", text);  // ノブ中央へ描画される
+                vl.slider->repaint();
             }
         }
     }

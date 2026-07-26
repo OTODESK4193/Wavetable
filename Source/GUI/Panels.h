@@ -51,6 +51,12 @@ private:
     ValueKnob subVolK, subPitchK;
     juce::Label subVolL, subPitchL;
 
+    // ★ Ver2.0: DISTORTION / AMP ENVELOPE を FILTER タブから移設（MAIN 3 行目）
+    ValueKnob driveK, shaperK, rateK, bitK;
+    juce::Label driveL, shaperL, rateL, bitL;
+    ValueKnob ampAK, ampDK, ampSK, ampRK;
+    juce::Label ampAL, ampDL, ampSL, ampRL;
+
     // PERFORMANCE
     ValueKnob gainK, mPitchK, polyK, velSensK, glideK, ceilK;
     juce::Label gainL, mPitchL, polyL, velSensL, glideL, ceilL;
@@ -73,13 +79,7 @@ public:
     void applyModRings(const float* minD, const float* maxD, const float* live);
 
 private:
-    // DISTORTION
-    ValueKnob driveK, shaperK, rateK, bitK;
-    juce::Label driveL, shaperL, rateL, bitL;
-
-    // AMP ENV
-    ValueKnob ampAK, ampDK, ampSK, ampRK;
-    juce::Label ampAL, ampDL, ampSL, ampRL;
+    // ★ Ver2.0: DISTORTION / AMP ENVELOPE は MAIN タブへ移設
 
     // ROUTING
     juce::ComboBox routingC; juce::Label routingL;

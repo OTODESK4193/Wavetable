@@ -762,6 +762,10 @@ public:
         soothe.process(buffer); // ★Ver2.0
     }
 
+    // ★ Ver2.0: GUI のダイナミクス表示用（読み出し専用）
+    const OttMultiband&    getOtt()    const noexcept { return ott; }
+    const SootheResonance& getSoothe() const noexcept { return soothe; }
+
 private:
     double currentSampleRate = 44100.0;
     std::atomic<LearnState> state{ LearnState::Idle };

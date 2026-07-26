@@ -83,6 +83,7 @@ target_sources(Wavetable PRIVATE
     Source/GUI/DotScope.h
     Source/GUI/DotScope.cpp
     Source/GUI/FilterCurve.h
+    Source/GUI/DynVisual.h
     Source/GUI/Panels.h
     Source/GUI/Panels.cpp
 

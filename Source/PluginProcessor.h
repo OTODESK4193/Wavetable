@@ -81,6 +81,7 @@ public:
     }
 
     ColorIREngine& getColorEngine() { return colorEngine; }
+    const ColorIREngine& getColorEngine() const { return colorEngine; }
 
     // ★ Ver2.0: GUI のノブ表示用「変調後ライブ値」（表示専用・ロックフリー）
     float getLiveDestMod(int dest) const noexcept { return voiceManager.getLiveDestMod(dest); }

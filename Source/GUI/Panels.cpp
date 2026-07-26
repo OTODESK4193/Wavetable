@@ -63,6 +63,18 @@ MainPanel::MainPanel(juce::AudioProcessorValueTreeState& vts) : WTPanel(vts)
     addKnob(subVolK,   subVolL,   "LEVEL", "sub_vol",   env);
     addKnob(subPitchK, subPitchL, "PITCH", "sub_pitch", env);
 
+    // ★ Ver2.0: DISTORTION / AMP ENVELOPE を FILTER タブから移設
+    auto fxCol = [] { return WTColors::accentFx; };
+    addKnob(driveK,  driveL,  "DRIVE",  "dist_drive", fxCol);
+    addKnob(shaperK, shaperL, "SHAPER", "shp_amt",    fxCol);
+    addKnob(rateK,   rateL,   "RATE",   "shp_rate",   fxCol);
+    addKnob(bitK,    bitL,    "BITS",   "shp_bit",    fxCol);
+
+    addKnob(ampAK, ampAL, "A", "a_atk", env);
+    addKnob(ampDK, ampDL, "D", "a_dec", env);
+    addKnob(ampSK, ampSL, "S", "a_sus", env);
+    addKnob(ampRK, ampRL, "R", "a_rel", env);
+
     addKnob(gainK,    gainL,    "GAIN",     "m_gain",     master);
     addKnob(mPitchK,  mPitchL,  "M.PITCH",  "m_pitch",    master);
     addKnob(polyK,    polyL,    "POLY",     "max_voices", master);
@@ -73,26 +85,36 @@ MainPanel::MainPanel(juce::AudioProcessorValueTreeState& vts) : WTPanel(vts)
     addToggle(limitOn,  "limit_on", master);
 
     // ★ Ver2.0: FX 個別バイパス（FX タブのカード ON と同一パラメータ）
-    auto fx = [] { return WTColors::accentFx; };
-    addToggle(fxChoOn, "fx_cho_on", fx);
-    addToggle(fxDlyOn, "fx_dly_on", fx);
-    addToggle(fxRevOn, "fx_rev_on", fx);
-    addToggle(fxAmpOn, "fx_amp_on", fx);
+    addToggle(fxChoOn, "fx_cho_on", fxCol);
+    addToggle(fxDlyOn, "fx_dly_on", fxCol);
+    addToggle(fxRevOn, "fx_rev_on", fxCol);
+    addToggle(fxAmpOn, "fx_amp_on", fxCol);
+}
+
+namespace
+{
+    // ★ Ver2.0: MAIN は 4 行編成。行ピッチ 110px（見出し 20px + セル 81px + 余白 9px）
+    constexpr int kMainHeadY[4] = { 6, 116, 226, 336 };
+    constexpr int kMainRowY[4]  = { 26, 136, 246, 356 };
 }
 
 void MainPanel::paint(juce::Graphics& g)
 {
-    drawSection(g, "WAVETABLE",   20,   6, 940, WTColors::accentOsc);
-    drawSection(g, "MORPH",       20, 124, 940, WTColors::accentOsc);
-    drawSection(g, "SUB OSC",     20, 242, 320, WTColors::accentEnv);
-    drawSection(g, "FX BYPASS",  360, 242, 140, WTColors::accentFx);
-    drawSection(g, "PERFORMANCE", 520, 242, 620, WTColors::accentMaster);
+    drawSection(g, "WAVETABLE",  20, kMainHeadY[0], 940, WTColors::accentOsc);
+    drawSection(g, "MORPH",      20, kMainHeadY[1], 940, WTColors::accentOsc);
+
+    drawSection(g, "DISTORTION & SHAPER", 20, kMainHeadY[2], 300, WTColors::accentFx);
+    drawSection(g, "AMP ENVELOPE",       390, kMainHeadY[2], 300, WTColors::accentEnv);
+    drawSection(g, "FX BYPASS",          760, kMainHeadY[2], 150, WTColors::accentFx);
+
+    drawSection(g, "SUB OSC",     20, kMainHeadY[3], 320, WTColors::accentEnv);
+    drawSection(g, "PERFORMANCE", 390, kMainHeadY[3], 750, WTColors::accentMaster);
 }
 
 void MainPanel::resized()
 {
-    // --- WAVETABLE (row1) ---
-    const int r1 = 30;
+    // --- Row 1: WAVETABLE ---
+    const int r1 = kMainRowY[0];
     oscOn.setBounds(20, r1 + 22, 62, 24);
 
     int x = 90;
@@ -106,11 +128,11 @@ void MainPanel::resized()
     placeKnob(detuneK, detuneL, x, r1); x += kKnobW;
     placeKnob(widthK,  widthL,  x, r1); x += kKnobW;
     placeKnob(fmAmtK,  fmAmtL,  x, r1); x += kKnobW;
-    placeCombo(fmWaveL, fmWaveC,  x, r1 - 4,  86);
-    placeCombo(detModeL, detModeC, x, r1 + 38, 86); // ★Ver2.0
+    placeCombo(fmWaveL,  fmWaveC,  x, r1 - 4,  86);
+    placeCombo(detModeL, detModeC, x, r1 + 38, 86);
 
-    // --- MORPH (row2) : [combo | AMT | SHIFT] × 3 ---
-    const int r2 = 148;
+    // --- Row 2: MORPH : [combo | AMT | SHIFT] × 3 ---
+    const int r2 = kMainRowY[1];
     for (int i = 0; i < 3; ++i)
     {
         const int gx = 20 + i * 306;
@@ -119,30 +141,42 @@ void MainPanel::resized()
         placeKnob(morphShiftK[(size_t)i], morphShiftL[(size_t)i], gx + 140 + kKnobW, r2);
     }
 
-    // --- SUB (row3) : ノブ間隔を kKnobW まで広げて窮屈さを解消 ---
-    const int r3 = 266;
-    subOn.setBounds(20, r3 + 22, 60, 24);
-    placeCombo(subWaveL, subWaveC, 90, r3 + 18, 82);
-    placeKnob(subVolK,   subVolL,   186, r3);
-    placeKnob(subPitchK, subPitchL, 186 + kKnobW, r3);
+    // --- Row 3: DISTORTION / AMP ENVELOPE / FX BYPASS ---
+    const int r3 = kMainRowY[2];
+    x = 20;
+    placeKnob(driveK,  driveL,  x, r3); x += kKnobW;
+    placeKnob(shaperK, shaperL, x, r3); x += kKnobW;
+    placeKnob(rateK,   rateL,   x, r3); x += kKnobW;
+    placeKnob(bitK,    bitL,    x, r3);
 
-    // --- FX BYPASS (row3) : 2 x 2。文字が読める最小幅まで縮小 ---
-    fxChoOn.setBounds(360, r3 + 8,  66, 24);
-    fxDlyOn.setBounds(360, r3 + 38, 66, 24);
-    fxRevOn.setBounds(432, r3 + 8,  66, 24);
-    fxAmpOn.setBounds(432, r3 + 38, 66, 24);
+    x = 390;
+    placeKnob(ampAK, ampAL, x, r3); x += kKnobW;
+    placeKnob(ampDK, ampDL, x, r3); x += kKnobW;
+    placeKnob(ampSK, ampSL, x, r3); x += kKnobW;
+    placeKnob(ampRK, ampRL, x, r3);
 
-    // --- PERFORMANCE (row3) ---
-    int px = 520;
-    placeKnob(gainK,    gainL,    px, r3); px += kKnobW;
-    placeKnob(mPitchK,  mPitchL,  px, r3); px += kKnobW;
-    placeKnob(polyK,    polyL,    px, r3); px += kKnobW;
-    placeKnob(velSensK, velSensL, px, r3); px += kKnobW;
-    placeKnob(glideK,   glideL,   px, r3); px += kKnobW;
-    placeKnob(ceilK,    ceilL,    px, r3); px += kKnobW;
+    fxChoOn.setBounds(760, r3 + 8,  66, 24);
+    fxDlyOn.setBounds(760, r3 + 38, 66, 24);
+    fxRevOn.setBounds(832, r3 + 8,  66, 24);
+    fxAmpOn.setBounds(832, r3 + 38, 66, 24);
 
-    legatoOn.setBounds(px + 6, r3 + 8,  88, 24);
-    limitOn .setBounds(px + 6, r3 + 38, 88, 24);
+    // --- Row 4: SUB OSC / PERFORMANCE ---
+    const int r4 = kMainRowY[3];
+    subOn.setBounds(20, r4 + 22, 60, 24);
+    placeCombo(subWaveL, subWaveC, 90, r4 + 18, 82);
+    placeKnob(subVolK,   subVolL,   186, r4);
+    placeKnob(subPitchK, subPitchL, 186 + kKnobW, r4);
+
+    int px = 390;
+    placeKnob(gainK,    gainL,    px, r4); px += kKnobW;
+    placeKnob(mPitchK,  mPitchL,  px, r4); px += kKnobW;
+    placeKnob(polyK,    polyL,    px, r4); px += kKnobW;
+    placeKnob(velSensK, velSensL, px, r4); px += kKnobW;
+    placeKnob(glideK,   glideL,   px, r4); px += kKnobW;
+    placeKnob(ceilK,    ceilL,    px, r4); px += kKnobW;
+
+    legatoOn.setBounds(px + 6, r4 + 8,  88, 24);
+    limitOn .setBounds(px + 6, r4 + 38, 88, 24);
 }
 
 void MainPanel::applyModRings(const float* mn, const float* mx, const float* lv)
@@ -160,6 +194,11 @@ void MainPanel::applyModRings(const float* mn, const float* mx, const float* lv)
     WTUI::applyModRing(mPitchK, mn[23], mx[23], lv[23]);
     WTUI::applyModRing(pDecayK, mn[24], mx[24], lv[24]);
     WTUI::applyModRing(pTimeK, mn[25], mx[25], lv[25]);
+    // ★ Ver2.0: FILTER タブから移設した DISTORTION 系
+    WTUI::applyModRing(driveK,  mn[15], mx[15], lv[15]);
+    WTUI::applyModRing(shaperK, mn[16], mx[16], lv[16]);
+    WTUI::applyModRing(rateK,   mn[17], mx[17], lv[17]);
+    WTUI::applyModRing(bitK,    mn[18], mx[18], lv[18]);
 }
 
 // ==========================================================================
@@ -169,18 +208,8 @@ FilterPanel::FilterPanel(juce::AudioProcessorValueTreeState& vts) : WTPanel(vts)
 {
     auto flt = [] { return WTColors::accentFilter; };
     auto env = [] { return WTColors::accentEnv; };
-    auto fx  = [] { return WTColors::accentFx; };
 
-    addKnob(driveK,  driveL,  "DRIVE",  "dist_drive", fx);
-    addKnob(shaperK, shaperL, "SHAPER", "shp_amt",    fx);
-    addKnob(rateK,   rateL,   "RATE",   "shp_rate",   fx);
-    addKnob(bitK,    bitL,    "BITS",   "shp_bit",    fx);
-
-    addKnob(ampAK, ampAL, "A", "a_atk", env);
-    addKnob(ampDK, ampDL, "D", "a_dec", env);
-    addKnob(ampSK, ampSL, "S", "a_sus", env);
-    addKnob(ampRK, ampRL, "R", "a_rel", env);
-
+    // ★ Ver2.0: DISTORTION / AMP ENVELOPE は MAIN タブへ移設した
     addCombo(routingC, routingL, "ROUTING", { "Serial", "Parallel" }, "flt_routing");
     addKnob(fltMixK, fltMixL, "MIX (B)", "flt_mix", flt);
 
@@ -217,50 +246,44 @@ FilterPanel::FilterPanel(juce::AudioProcessorValueTreeState& vts) : WTPanel(vts)
 
 void FilterPanel::paint(juce::Graphics& g)
 {
-    drawSection(g, "DISTORTION & SHAPER",  20,   6, 300, WTColors::accentFx);
-    drawSection(g, "AMP ENVELOPE",        390,   6, 300, WTColors::accentEnv);
-    drawSection(g, "ROUTING",             740,   6, 260, WTColors::accentFilter);
-    drawSection(g, "FILTER A",             20, 124, 940, WTColors::accentFilter);
-    drawSection(g, "FILTER B",             20, 248, 940, WTColors::accentFilter);
+    // ★ Ver2.0: DISTORTION / AMP ENVELOPE は MAIN タブへ移り、その分ゆったり配置できるようになった
+    drawSection(g, "ROUTING",   20,   6, 260, WTColors::accentFilter);
+    drawSection(g, "FILTER A",  20, 116, 940, WTColors::accentFilter);
+    drawSection(g, "FILTER B",  20, 252, 940, WTColors::accentFilter);
+
+    g.setColour(WTColors::textDim.withAlpha(0.7f));
+    g.setFont(juce::Font(juce::FontOptions(10.5f)));
+    g.drawText("VOWEL is used by the Vowel type, COMB MIX by Comb+. 24dB cascades LPF / HPF / BPF.",
+               320, 46, 700, 14, juce::Justification::centredLeft);
+    g.drawText("The response curve of both filters is shown in the OUTPUT area above.",
+               320, 62, 700, 14, juce::Justification::centredLeft);
 }
 
 void FilterPanel::resized()
 {
-    // --- 上段 ---
-    const int r1 = 30;
-    int x = 20;
-    placeKnob(driveK,  driveL,  x, r1); x += kKnobW;
-    placeKnob(shaperK, shaperL, x, r1); x += kKnobW;
-    placeKnob(rateK,   rateL,   x, r1); x += kKnobW;
-    placeKnob(bitK,    bitL,    x, r1);
-
-    x = 390;
-    placeKnob(ampAK, ampAL, x, r1); x += kKnobW;
-    placeKnob(ampDK, ampDL, x, r1); x += kKnobW;
-    placeKnob(ampSK, ampSL, x, r1); x += kKnobW;
-    placeKnob(ampRK, ampRL, x, r1);
-
-    placeCombo(routingL, routingC, 740, r1 + 18, 120);
-    placeKnob(fltMixK, fltMixL, 880, r1);
+    // --- ROUTING ---
+    const int r1 = 26;
+    placeCombo(routingL, routingC, 20, r1 + 18, 120);
+    placeKnob(fltMixK, fltMixL, 160, r1);
 
     // --- FILTER A / B バンド ---
-    const int bandY[2] = { 148, 272 };
+    const int bandY[2] = { 140, 276 };
     for (int i = 0; i < 2; ++i)
     {
         const size_t s = (size_t)i;
         const int y = bandY[i];
-        onBtn[s]->setBounds(20, y + 2, 56, 22);
-        placeCombo(typeL[s], typeC[s], 20, y + 28, 120);
-        slopeBtn[s]->setBounds(84, y + 2, 56, 22);
+        onBtn[s]->setBounds(20, y + 2, 58, 22);
+        slopeBtn[s]->setBounds(86, y + 2, 58, 22);
+        placeCombo(typeL[s], typeC[s], 20, y + 30, 124);
 
-        int kx = 160;
-        placeKnob(cutoffK[s], cutoffL[s], kx, y); kx += kKnobW;
-        placeKnob(resoK[s],   resoL[s],   kx, y); kx += kKnobW;
-        placeKnob(envAmtK[s], envAmtL[s], kx, y); kx += kKnobW;
+        int kx = 164;
+        placeKnob(cutoffK[s],  cutoffL[s],  kx, y); kx += kKnobW;
+        placeKnob(resoK[s],    resoL[s],    kx, y); kx += kKnobW;
+        placeKnob(envAmtK[s],  envAmtL[s],  kx, y); kx += kKnobW;
         placeKnob(vowelK[s],   vowelL[s],   kx, y); kx += kKnobW;
         placeKnob(combMixK[s], combMixL[s], kx, y);
 
-        kx = 590;
+        kx = 620;
         placeKnob(atkK[s], atkL[s], kx, y); kx += kKnobW;
         placeKnob(decK[s], decL[s], kx, y); kx += kKnobW;
         placeKnob(susK[s], susL[s], kx, y); kx += kKnobW;
@@ -274,11 +297,8 @@ void FilterPanel::applyModRings(const float* mn, const float* mx, const float* l
     WTUI::applyModRing(resoK[0], mn[10], mx[10], lv[10]);
     WTUI::applyModRing(cutoffK[1], mn[11], mx[11], lv[11]);
     WTUI::applyModRing(resoK[1], mn[12], mx[12], lv[12]);
-    WTUI::applyModRing(driveK, mn[15], mx[15], lv[15]);
-    WTUI::applyModRing(shaperK, mn[16], mx[16], lv[16]);
-    WTUI::applyModRing(rateK, mn[17], mx[17], lv[17]);
-    WTUI::applyModRing(bitK, mn[18], mx[18], lv[18]);
-    WTUI::applyModRing(vowelK[0], mn[27], mx[27], lv[27]); // ★Ver2.0
+    // ★ Ver2.0: DIST 系は MAIN タブへ移設
+    WTUI::applyModRing(vowelK[0], mn[27], mx[27], lv[27]);
     WTUI::applyModRing(vowelK[1], mn[28], mx[28], lv[28]);
 }
 
