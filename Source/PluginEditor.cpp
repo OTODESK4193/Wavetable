@@ -15,7 +15,7 @@ namespace
     constexpr int kTabStep = 100;
     constexpr int kPanelY  = 350;
 
-    const char* kTabNames[] = { "MAIN", "FILTER", "LFO", "MSEG", "ENV", "MATRIX", "FX", "COLOR", "CONFIG" };
+    const char* kTabNames[] = { "MAIN", "FILTER", "LFO", "MSEG", "ENV", "MATRIX", "FX", "COLOR", "DYN", "CONFIG" };
 
     juce::Colour tabAccent(int i)
     {
@@ -29,6 +29,7 @@ namespace
             case 5: return WTColors::accentMod;
             case 6: return WTColors::accentFx;
             case 7: return WTColors::accentColor;
+            case 8: return WTColors::accentFx;
             default: return WTColors::accentMaster;
         }
     }
@@ -46,6 +47,7 @@ WavetableAudioProcessorEditor::WavetableAudioProcessorEditor(WavetableAudioProce
       matrixPanel(p.getAPVTS()),
       fxPanel(p.getAPVTS()),
       colorPanel(p),
+      dynPanel(p.getAPVTS()),
       configPanel(p.getAPVTS()),
       browser(p.getAPVTS()),
       presetBrowser(juce::File::getSpecialLocation(juce::File::userDocumentsDirectory)
@@ -87,7 +89,7 @@ WavetableAudioProcessorEditor::WavetableAudioProcessorEditor(WavetableAudioProce
     addAndMakeVisible(mainPanel);
     for (auto* c : std::initializer_list<juce::Component*>{
              &filterPanel, &lfoPanel, &msegPanel, &envPanel,
-             &matrixPanel, &fxPanel, &colorPanel, &configPanel })
+             &matrixPanel, &fxPanel, &colorPanel, &dynPanel, &configPanel })
         addChildComponent(*c);
 
     setActiveTab(Tab::Main);
@@ -309,6 +311,7 @@ void WavetableAudioProcessorEditor::setActiveTab(Tab t)
     matrixPanel.setVisible(t == Tab::Matrix);
     fxPanel    .setVisible(t == Tab::Fx);
     colorPanel .setVisible(t == Tab::Color);
+    dynPanel   .setVisible(t == Tab::Dyn);
     configPanel.setVisible(t == Tab::Config);
 
     for (int i = 0; i < kNumTabs; ++i)
@@ -339,6 +342,7 @@ void WavetableAudioProcessorEditor::applyTheme(int themeIndex, bool showBanner)
     matrixPanel.refreshTheme();
     fxPanel.refreshTheme();
     colorPanel.refreshTheme();
+    dynPanel.refreshTheme();
     configPanel.refreshTheme();
 
     for (auto* b : { &presetBrowseBtn, &wtBrowseBtn, &prevWaveBtn, &nextWaveBtn, &rndWaveBtn })
@@ -405,21 +409,17 @@ void WavetableAudioProcessorEditor::timerCallback()
     float modMin[kNumDests] = { 0.0f };
     float modMax[kNumDests] = { 0.0f };
 
-    for (int slot = 0; slot < 10; ++slot)
+    for (int slot = 0; slot < WavetableAudioProcessor::kNumMatrixSlots; ++slot)
     {
-        const int srcIdx  = (int)apvts.getRawParameterValue("matrix_src_"  + juce::String(slot))->load();
-        const int destIdx = (int)apvts.getRawParameterValue("matrix_dest_" + juce::String(slot))->load();
-        const float amt   = apvts.getRawParameterValue("matrix_amt_" + juce::String(slot))->load();
+        const juce::String si = juce::String(slot);
+        const int srcIdx  = (int)apvts.getRawParameterValue("matrix_src_"  + si)->load();
+        const int destIdx = (int)apvts.getRawParameterValue("matrix_dest_" + si)->load();
+        const float amt   = apvts.getRawParameterValue("matrix_amt_" + si)->load();
 
         if (srcIdx > 0 && destIdx > 0 && destIdx < kNumDests)
         {
-            bool isBipolar = true;
-            if      (srcIdx >= 1 && srcIdx <= 3) isBipolar = apvts.getRawParameterValue("mod"  + juce::String(srcIdx)     + "_bipolar")->load() > 0.5f;
-            else if (srcIdx >= 4 && srcIdx <= 6) isBipolar = apvts.getRawParameterValue("lfo"  + juce::String(srcIdx - 3) + "_unipolar")->load() <= 0.5f;
-            else if (srcIdx >= 7 && srcIdx <= 8) isBipolar = apvts.getRawParameterValue("mseg" + juce::String(srcIdx - 6) + "_unipolar")->load() <= 0.5f;
-            else if (srcIdx == 9)                isBipolar = apvts.getRawParameterValue("cfg_vel_bipolar")->load()     > 0.5f;
-            else if (srcIdx == 10)               isBipolar = apvts.getRawParameterValue("cfg_velgate_bipolar")->load() > 0.5f;
-            else if (srcIdx == 11)               isBipolar = apvts.getRawParameterValue("cfg_trigran_bipolar")->load() > 0.5f;
+            // ★ Ver2.0: 極性はレーン毎に持つ
+            const bool isBipolar = apvts.getRawParameterValue("matrix_bip_" + si)->load() > 0.5f;
 
             float minDelta = 0.0f, maxDelta = 0.0f;
             if (isBipolar)
@@ -504,6 +504,7 @@ void WavetableAudioProcessorEditor::resized()
     matrixPanel.setBounds(panelBounds);
     fxPanel    .setBounds(panelBounds);
     colorPanel .setBounds(panelBounds);
+    dynPanel   .setBounds(panelBounds);
     configPanel.setBounds(panelBounds);
 
     // オーバーレイはパネル領域に重ねる（タブは常にクリック可能なまま残す）

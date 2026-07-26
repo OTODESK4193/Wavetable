@@ -36,9 +36,6 @@ WavetableAudioProcessor::WavetableAudioProcessor()
     pVelGateN = apvts.getRawParameterValue("cfg_velgate_n");
     pVelGateSmooth = apvts.getRawParameterValue("cfg_velgate_smooth");
     pTrigRanSmooth = apvts.getRawParameterValue("cfg_trigran_smooth");
-    pVelBip = apvts.getRawParameterValue("cfg_vel_bipolar");
-    pVelGateBip = apvts.getRawParameterValue("cfg_velgate_bipolar");
-    pTrigRanBip = apvts.getRawParameterValue("cfg_trigran_bipolar");
 
     // ★④ FX パラメータ
     pChoOn = apvts.getRawParameterValue("fx_cho_on"); pChoMix = apvts.getRawParameterValue("fx_cho_mix"); pChoDepth = apvts.getRawParameterValue("fx_cho_depth"); pChoSpeed = apvts.getRawParameterValue("fx_cho_speed");
@@ -56,9 +53,21 @@ WavetableAudioProcessor::WavetableAudioProcessor()
     pColorMix = apvts.getRawParameterValue("color_mix"); pColorIrVol = apvts.getRawParameterValue("color_ir_vol");
     pColorPreHp = apvts.getRawParameterValue("color_pre_hp"); pColorPostHp = apvts.getRawParameterValue("color_post_hp");
     pColorAtk = apvts.getRawParameterValue("color_atk"); pColorDec = apvts.getRawParameterValue("color_dec");
+    pColorTilt = apvts.getRawParameterValue("color_tilt"); pColorSpread = apvts.getRawParameterValue("color_spread");
 
     pOttDepth = apvts.getRawParameterValue("ott_depth"); pOttTime = apvts.getRawParameterValue("ott_time");
     pOttUp = apvts.getRawParameterValue("ott_up"); pOttDown = apvts.getRawParameterValue("ott_down"); pOttGain = apvts.getRawParameterValue("ott_gain");
+    pOttGate = apvts.getRawParameterValue("ott_gate");
+    pOttXLo = apvts.getRawParameterValue("ott_xlo"); pOttXHi = apvts.getRawParameterValue("ott_xhi");
+    {
+        const char* bandId[3] = { "lo", "mid", "hi" };
+        for (int b = 0; b < 3; ++b) {
+            pOttBandUp[(size_t)b]   = apvts.getRawParameterValue(juce::String("ott_up_") + bandId[b]);
+            pOttBandDn[(size_t)b]   = apvts.getRawParameterValue(juce::String("ott_dn_") + bandId[b]);
+            pOttBandGain[(size_t)b] = apvts.getRawParameterValue(juce::String("ott_g_") + bandId[b]);
+        }
+    }
+    pSootheDepth = apvts.getRawParameterValue("soothe_depth");
     pSootheSelectivity = apvts.getRawParameterValue("soothe_sel"); pSootheSharpness = apvts.getRawParameterValue("soothe_shp"); pSootheFocus = apvts.getRawParameterValue("soothe_foc");
 
     pArpWave = apvts.getRawParameterValue("arp_wave"); pArpMode = apvts.getRawParameterValue("arp_mode");
@@ -73,14 +82,12 @@ WavetableAudioProcessor::WavetableAudioProcessor()
         pModAtk[i] = apvts.getRawParameterValue(ms + "atk"); pModDec[i] = apvts.getRawParameterValue(ms + "dec");
         pModSus[i] = apvts.getRawParameterValue(ms + "sus"); pModRel[i] = apvts.getRawParameterValue(ms + "rel");
         pModAmt[i] = apvts.getRawParameterValue(ms + "amt");
-        pModBipolar[i] = apvts.getRawParameterValue(ms + "bipolar");
 
         juce::String ls = "lfo" + juce::String(i + 1) + "_";
         pLfoOn[i] = apvts.getRawParameterValue(ls + "on");
         pLfoWave[i] = apvts.getRawParameterValue(ls + "wave"); pLfoSync[i] = apvts.getRawParameterValue(ls + "sync");
         pLfoRate[i] = apvts.getRawParameterValue(ls + "rate"); pLfoBeat[i] = apvts.getRawParameterValue(ls + "beat");
         pLfoAmt[i] = apvts.getRawParameterValue(ls + "amt"); pLfoTrig[i] = apvts.getRawParameterValue(ls + "trig");
-        pLfoUnipolar[i] = apvts.getRawParameterValue(ls + "unipolar");
     }
 
     for (int i = 0; i < 2; ++i) {
@@ -91,15 +98,16 @@ WavetableAudioProcessor::WavetableAudioProcessor()
         pMsegBeat[i] = apvts.getRawParameterValue(msegId + "beat");
         pMsegAmt[i] = apvts.getRawParameterValue(msegId + "amt");
         pMsegTrig[i] = apvts.getRawParameterValue(msegId + "trig");
-        pMsegUnipolar[i] = apvts.getRawParameterValue(msegId + "unipolar");
     }
 
     pMaxVoices = apvts.getRawParameterValue("max_voices");
 
-    for (int i = 0; i < 10; ++i) {
-        pMatrixSrc[i] = apvts.getRawParameterValue("matrix_src_" + juce::String(i));
-        pMatrixDest[i] = apvts.getRawParameterValue("matrix_dest_" + juce::String(i));
-        pMatrixAmt[i] = apvts.getRawParameterValue("matrix_amt_" + juce::String(i));
+    for (int i = 0; i < kNumMatrixSlots; ++i) {
+        const juce::String si = juce::String(i);
+        pMatrixSrc[i]  = apvts.getRawParameterValue("matrix_src_" + si);
+        pMatrixDest[i] = apvts.getRawParameterValue("matrix_dest_" + si);
+        pMatrixAmt[i]  = apvts.getRawParameterValue("matrix_amt_" + si);
+        pMatrixBip[i]  = apvts.getRawParameterValue("matrix_bip_" + si);
     }
 
     VoiceParams vp;
@@ -113,7 +121,6 @@ WavetableAudioProcessor::WavetableAudioProcessor()
     vp.pMasterPitch = pMasterPitch; // ★①マスターピッチ
     vp.pVelSens = pVelSens;         // ★Velocity感度
     vp.pFmRatio = pFmRatio; vp.pVelSmooth = pVelSmooth; vp.pVelGateN = pVelGateN; vp.pVelGateSmooth = pVelGateSmooth; vp.pTrigRanSmooth = pTrigRanSmooth;
-    vp.pVelBip = pVelBip; vp.pVelGateBip = pVelGateBip; vp.pTrigRanBip = pTrigRanBip;
     vp.pFltAType = pFltAType; vp.pFltACutoff = pFltACutoff; vp.pFltAReso = pFltAReso;
     vp.pFltBType = pFltBType; vp.pFltBCutoff = pFltBCutoff; vp.pFltBReso = pFltBReso;
     vp.pFltAFormant = pFltAFormant; vp.pFltACombMix = pFltACombMix; vp.pFltASlope = pFltASlope;
@@ -128,18 +135,17 @@ WavetableAudioProcessor::WavetableAudioProcessor()
     for (int i = 0; i < 3; ++i) {
         vp.pModOn[i] = pModOn[i]; vp.pModAtk[i] = pModAtk[i]; vp.pModDec[i] = pModDec[i];
         vp.pModSus[i] = pModSus[i]; vp.pModRel[i] = pModRel[i]; vp.pModAmt[i] = pModAmt[i];
-        vp.pModBipolar[i] = pModBipolar[i];
         vp.pLfoOn[i] = pLfoOn[i]; vp.pLfoWave[i] = pLfoWave[i]; vp.pLfoSync[i] = pLfoSync[i];
         vp.pLfoRate[i] = pLfoRate[i]; vp.pLfoBeat[i] = pLfoBeat[i]; vp.pLfoAmt[i] = pLfoAmt[i];
-        vp.pLfoTrig[i] = pLfoTrig[i]; vp.pLfoUnipolar[i] = pLfoUnipolar[i];
+        vp.pLfoTrig[i] = pLfoTrig[i];
     }
     for (int i = 0; i < 2; ++i) {
         vp.pMsegOn[i] = pMsegOn[i]; vp.pMsegSync[i] = pMsegSync[i]; vp.pMsegRate[i] = pMsegRate[i];
         vp.pMsegBeat[i] = pMsegBeat[i]; vp.pMsegAmt[i] = pMsegAmt[i]; vp.pMsegTrig[i] = pMsegTrig[i];
-        vp.pMsegUnipolar[i] = pMsegUnipolar[i];
     }
-    for (int i = 0; i < 10; ++i) {
-        vp.pMatrixSrc[i] = pMatrixSrc[i]; vp.pMatrixDest[i] = pMatrixDest[i]; vp.pMatrixAmt[i] = pMatrixAmt[i];
+    for (int i = 0; i < kNumMatrixSlots; ++i) {
+        vp.pMatrixSrc[i] = pMatrixSrc[i]; vp.pMatrixDest[i] = pMatrixDest[i];
+        vp.pMatrixAmt[i] = pMatrixAmt[i]; vp.pMatrixBip[i] = pMatrixBip[i];
     }
 
     voiceManager.init(vp);
@@ -183,9 +189,7 @@ juce::AudioProcessorValueTreeState::ParameterLayout WavetableAudioProcessor::cre
     params.push_back(std::make_unique<juce::AudioParameterInt>("cfg_velgate_n", "Vel>n Threshold", 1, 127, 120));
     params.push_back(std::make_unique<juce::AudioParameterFloat>("cfg_velgate_smooth", "Vel>n Smooth", 0.0f, 1.0f, 0.2f));
     params.push_back(std::make_unique<juce::AudioParameterFloat>("cfg_trigran_smooth", "Trig.Ran Smooth", 0.0f, 1.0f, 0.2f));
-    params.push_back(std::make_unique<juce::AudioParameterBool>("cfg_vel_bipolar", "Vel Bipolar", false));       // ★Uni/Bip
-    params.push_back(std::make_unique<juce::AudioParameterBool>("cfg_velgate_bipolar", "Vel>n Bipolar", false));
-    params.push_back(std::make_unique<juce::AudioParameterBool>("cfg_trigran_bipolar", "Trig.Ran Bipolar", false));
+    // ★ Ver2.0: 極性(Uni/Bip)は MATRIX のレーン毎設定へ移動したため、ソース側の極性パラメータは廃止
     params.push_back(std::make_unique<juce::AudioParameterInt>("osc_morph_a_mode", "Morph A", 0, 13, 0));
     params.push_back(std::make_unique<juce::AudioParameterFloat>("osc_morph_a_amt", "Amount A", -1.0f, 1.0f, 0.0f));
     params.push_back(std::make_unique<juce::AudioParameterFloat>("osc_morph_a_shift", "Shift A", -1.0f, 1.0f, 0.0f));
@@ -283,7 +287,10 @@ juce::AudioProcessorValueTreeState::ParameterLayout WavetableAudioProcessor::cre
     params.push_back(std::make_unique<juce::AudioParameterFloat>("f_b_rel", "Flt B Rel", attRange, 0.3f));
 
     params.push_back(std::make_unique<juce::AudioParameterBool>("color_on", "Color On", false));
-    params.push_back(std::make_unique<juce::AudioParameterInt>("color_type", "IR Type", 0, 4, 0));
+    // ★ Ver2.0: 5=Metallic Bar / 6=Glass Shimmer / 7=Ring Sparkle を追加
+    params.push_back(std::make_unique<juce::AudioParameterInt>("color_type", "IR Type", 0, 7, 0));
+    params.push_back(std::make_unique<juce::AudioParameterFloat>("color_tilt", "IR Tilt", -1.0f, 1.0f, 0.0f));
+    params.push_back(std::make_unique<juce::AudioParameterFloat>("color_spread", "IR Spread", 0.0f, 2.0f, 1.0f));
     params.push_back(std::make_unique<juce::AudioParameterFloat>("color_mix", "Color Mix", 0.0f, 1.0f, 0.5f));
     params.push_back(std::make_unique<juce::AudioParameterFloat>("color_ir_vol", "IR Vol", -24.0f, 24.0f, 0.0f));
     params.push_back(std::make_unique<juce::AudioParameterFloat>("color_pre_hp", "Pre HPF", 20.0f, 2000.0f, 150.0f));
@@ -291,15 +298,37 @@ juce::AudioProcessorValueTreeState::ParameterLayout WavetableAudioProcessor::cre
     params.push_back(std::make_unique<juce::AudioParameterFloat>("color_atk", "IR Attack", 2.0f, 100.0f, 5.0f));
     params.push_back(std::make_unique<juce::AudioParameterFloat>("color_dec", "IR Decay", 10.0f, 500.0f, 100.0f));
 
+    // ★ Ver2.0: NextGenKick2 相当の 3 バンド OTT へ刷新
     params.push_back(std::make_unique<juce::AudioParameterFloat>("ott_depth", "OTT Depth", 0.0f, 1.0f, 0.5f));
     params.push_back(std::make_unique<juce::AudioParameterFloat>("ott_time", "OTT Time", 0.0f, 1.0f, 0.5f));
-    params.push_back(std::make_unique<juce::AudioParameterFloat>("ott_up", "Upward %", 0.0f, 1.0f, 0.5f));
-    params.push_back(std::make_unique<juce::AudioParameterFloat>("ott_down", "Downward %", 0.0f, 1.0f, 0.5f));
-    params.push_back(std::make_unique<juce::AudioParameterFloat>("ott_gain", "Out Gain", -12.0f, 24.0f, 0.0f));
+    params.push_back(std::make_unique<juce::AudioParameterFloat>("ott_up", "OTT Upward", 0.0f, 1.0f, 0.5f));
+    params.push_back(std::make_unique<juce::AudioParameterFloat>("ott_down", "OTT Downward", 0.0f, 1.0f, 0.5f));
+    params.push_back(std::make_unique<juce::AudioParameterFloat>("ott_gain", "OTT Out Gain", -12.0f, 24.0f, 0.0f));
+    params.push_back(std::make_unique<juce::AudioParameterFloat>("ott_gate", "OTT Gate Floor", -70.0f, -20.0f, -45.0f));
 
-    params.push_back(std::make_unique<juce::AudioParameterFloat>("soothe_sel", "Selectivity", 0.0f, 1.0f, 0.5f));
-    params.push_back(std::make_unique<juce::AudioParameterFloat>("soothe_shp", "Sharpness", 0.0f, 1.0f, 0.5f));
-    params.push_back(std::make_unique<juce::AudioParameterFloat>("soothe_foc", "Focus", -1.0f, 1.0f, 0.0f));
+    auto xLoRange = juce::NormalisableRange<float>(40.0f, 1000.0f, 1.0f, 0.4f);
+    auto xHiRange = juce::NormalisableRange<float>(1000.0f, 15000.0f, 1.0f, 0.4f);
+    params.push_back(std::make_unique<juce::AudioParameterFloat>("ott_xlo", "OTT X-Over Lo", xLoRange, 140.0f));
+    params.push_back(std::make_unique<juce::AudioParameterFloat>("ott_xhi", "OTT X-Over Hi", xHiRange, 3800.0f));
+
+    const char* bandId[3] = { "lo", "mid", "hi" };
+    const char* bandNm[3] = { "Low", "Mid", "High" };
+    const float defUp[3]  = { 0.60f, 0.40f, 0.15f };
+    const float defDn[3]  = { 0.75f, 0.70f, 0.60f };
+    for (int b = 0; b < 3; ++b) {
+        params.push_back(std::make_unique<juce::AudioParameterFloat>(juce::String("ott_up_") + bandId[b],
+            juce::String("OTT ") + bandNm[b] + " Up", 0.0f, 1.0f, defUp[b]));
+        params.push_back(std::make_unique<juce::AudioParameterFloat>(juce::String("ott_dn_") + bandId[b],
+            juce::String("OTT ") + bandNm[b] + " Down", 0.0f, 1.0f, defDn[b]));
+        params.push_back(std::make_unique<juce::AudioParameterFloat>(juce::String("ott_g_") + bandId[b],
+            juce::String("OTT ") + bandNm[b] + " Gain", -24.0f, 24.0f, 0.0f));
+    }
+
+    // ★ Ver2.0: Soothe を実装（従来はパラメータのみで DSP 未実装だった）
+    params.push_back(std::make_unique<juce::AudioParameterFloat>("soothe_depth", "Soothe Depth", 0.0f, 1.0f, 0.0f));
+    params.push_back(std::make_unique<juce::AudioParameterFloat>("soothe_sel", "Soothe Selectivity", 0.0f, 1.0f, 0.5f));
+    params.push_back(std::make_unique<juce::AudioParameterFloat>("soothe_shp", "Soothe Sharpness", 0.0f, 1.0f, 0.5f));
+    params.push_back(std::make_unique<juce::AudioParameterFloat>("soothe_foc", "Soothe Focus", -1.0f, 1.0f, 0.0f));
 
     auto speedRange = juce::NormalisableRange<float>(1.0f, 100.0f, 0.1f, 0.3f);
     params.push_back(std::make_unique<juce::AudioParameterInt>("arp_wave", "Arp Wave", 0, 4, 2));
@@ -317,7 +346,6 @@ juce::AudioProcessorValueTreeState::ParameterLayout WavetableAudioProcessor::cre
         params.push_back(std::make_unique<juce::AudioParameterFloat>(pfx + "sus", nm + "Sus", 0.0f, 1.0f, 0.5f));
         params.push_back(std::make_unique<juce::AudioParameterFloat>(pfx + "rel", nm + "Rel", attRange, 0.3f));
         params.push_back(std::make_unique<juce::AudioParameterFloat>(pfx + "amt", nm + "Amt", 0.0f, 1.0f, 1.0f));
-        params.push_back(std::make_unique<juce::AudioParameterBool>(pfx + "bipolar", nm + "Bipolar", false));
     }
 
     auto lfoHzRange = juce::NormalisableRange<float>(0.01f, 50.0f, 0.01f, 0.3f);
@@ -331,7 +359,6 @@ juce::AudioProcessorValueTreeState::ParameterLayout WavetableAudioProcessor::cre
         params.push_back(std::make_unique<juce::AudioParameterInt>(pfx + "beat", nm + "Beat", 0, 8, 2));
         params.push_back(std::make_unique<juce::AudioParameterFloat>(pfx + "amt", nm + "Amt", 0.0f, 1.0f, 1.0f));
         params.push_back(std::make_unique<juce::AudioParameterInt>(pfx + "trig", nm + "Trig", 0, 2, 0));
-        params.push_back(std::make_unique<juce::AudioParameterBool>(pfx + "unipolar", nm + "Unipolar", false));
     }
 
     for (int i = 1; i <= 2; ++i) {
@@ -343,14 +370,16 @@ juce::AudioProcessorValueTreeState::ParameterLayout WavetableAudioProcessor::cre
         params.push_back(std::make_unique<juce::AudioParameterInt>(pfx + "beat", nm + "Beat", 0, 8, 2));
         params.push_back(std::make_unique<juce::AudioParameterFloat>(pfx + "amt", nm + "Amt", 0.0f, 1.0f, 1.0f));
         params.push_back(std::make_unique<juce::AudioParameterInt>(pfx + "trig", nm + "Trig", 0, 2, 0));
-        params.push_back(std::make_unique<juce::AudioParameterBool>(pfx + "unipolar", nm + "Unipolar", false));
     }
 
-    for (int i = 0; i < 10; ++i) {
+    // ★ Ver2.0: 18 レーンへ拡張。極性(Uni/Bip)はレーン毎に独立。
+    for (int i = 0; i < kNumMatrixSlots; ++i) {
         juce::String sIdx = juce::String(i);
-        params.push_back(std::make_unique<juce::AudioParameterInt>("matrix_src_" + sIdx, "Src", 0, 11, 0));   // ★+Velocity/Vel>n/Trig.Ran
-        params.push_back(std::make_unique<juce::AudioParameterInt>("matrix_dest_" + sIdx, "Dest", 0, 28, 0)); // ★+M.Pitch/P.Decay/P.Time/FM Ratio/FltA Vowel/FltB Vowel
-        params.push_back(std::make_unique<juce::AudioParameterFloat>("matrix_amt_" + sIdx, "Amt", -1.0f, 1.0f, 0.0f));
+        juce::String nm = "Slot " + juce::String(i + 1) + " ";
+        params.push_back(std::make_unique<juce::AudioParameterInt>("matrix_src_" + sIdx, nm + "Src", 0, 11, 0));
+        params.push_back(std::make_unique<juce::AudioParameterInt>("matrix_dest_" + sIdx, nm + "Dest", 0, 28, 0));
+        params.push_back(std::make_unique<juce::AudioParameterFloat>("matrix_amt_" + sIdx, nm + "Amt", -1.0f, 1.0f, 0.0f));
+        params.push_back(std::make_unique<juce::AudioParameterBool>("matrix_bip_" + sIdx, nm + "Bipolar", true));
     }
 
     params.push_back(std::make_unique<juce::AudioParameterInt>("max_voices", "Max Voices", 1, 24, 12));
@@ -420,6 +449,9 @@ void WavetableAudioProcessor::setStateInformation(const void* data, int sizeInBy
             float dec = pColorDec->load(std::memory_order_relaxed);
             int type = (int)pColorType->load(std::memory_order_relaxed);
 
+            // ★ Ver2.0: 生成前に音色整形パラメータを反映
+            colorEngine.setToneShaping(pColorTilt->load(std::memory_order_relaxed),
+                                       pColorSpread->load(std::memory_order_relaxed));
             colorEngine.finishLearningAndGenerate(atk, dec, type);
         }
         else {
@@ -632,8 +664,26 @@ void WavetableAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, juc
         if ((int)arpEnvScratch.size() < numSamples) arpEnvScratch.assign((size_t)numSamples, 1.0f);
         colorEngine.processArp(buffer, arpNotesScratch, arpEnvScratch.data());
 
-        colorEngine.setOttParameters(pOttDepth->load(), pOttTime->load(), pOttUp->load(), pOttDown->load(), pOttGain->load());
-        colorEngine.setSootheParameters(pOttDepth->load(), pOttTime->load(), pSootheSelectivity->load(), pSootheSharpness->load(), pSootheFocus->load());
+        // ★ Ver2.0: 3 バンド OTT
+        OttMultiband::Params op;
+        op.depth       = pOttDepth->load();
+        op.time        = pOttTime->load();
+        op.masterUp    = pOttUp->load();
+        op.masterDown  = pOttDown->load();
+        op.outGainDb   = pOttGain->load();
+        op.gateFloorDb = pOttGate->load();
+        op.xoverLo     = pOttXLo->load();
+        op.xoverHi     = pOttXHi->load();
+        for (int b = 0; b < 3; ++b) {
+            op.bandUp[b]     = pOttBandUp[(size_t)b]->load();
+            op.bandDown[b]   = pOttBandDn[(size_t)b]->load();
+            op.bandGainDb[b] = pOttBandGain[(size_t)b]->load();
+        }
+        colorEngine.setOttParameters(op);
+
+        // ★ Ver2.0: Soothe（実装済み）
+        colorEngine.setSootheParameters(pSootheDepth->load(), pSootheSelectivity->load(),
+                                        pSootheSharpness->load(), pSootheFocus->load());
         colorEngine.processDynamics(buffer);
     }
     else {

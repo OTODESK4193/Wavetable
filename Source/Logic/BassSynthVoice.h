@@ -42,9 +42,6 @@ struct VoiceParams {
     std::atomic<float>* pVelGateN = nullptr;     // ★Vel>n 閾値(1..127)
     std::atomic<float>* pVelGateSmooth = nullptr;// ★Vel>n スムーズ
     std::atomic<float>* pTrigRanSmooth = nullptr;// ★Trig.Ran スムーズ
-    std::atomic<float>* pVelBip = nullptr;       // ★Vel Uni/Bip
-    std::atomic<float>* pVelGateBip = nullptr;   // ★Vel>n Uni/Bip
-    std::atomic<float>* pTrigRanBip = nullptr;   // ★Trig.Ran Uni/Bip
 
     std::atomic<float>* pFltAType = nullptr;
     std::atomic<float>* pFltACutoff = nullptr;
@@ -82,15 +79,16 @@ struct VoiceParams {
     std::atomic<float>* pShpBit = nullptr;
 
     std::array<std::atomic<float>*, 3> pModOn, pModAtk, pModDec, pModSus, pModRel, pModAmt;
-    std::array<std::atomic<float>*, 3> pModBipolar;
     std::array<std::atomic<float>*, 3> pLfoOn, pLfoWave, pLfoSync, pLfoRate, pLfoBeat, pLfoAmt, pLfoTrig;
-    std::array<std::atomic<float>*, 3> pLfoUnipolar;
     std::array<std::atomic<float>*, 2> pMsegOn, pMsegSync, pMsegRate, pMsegBeat, pMsegAmt, pMsegTrig;
-    std::array<std::atomic<float>*, 2> pMsegUnipolar;
 
-    std::array<std::atomic<float>*, 10> pMatrixSrc;
-    std::array<std::atomic<float>*, 10> pMatrixDest;
-    std::array<std::atomic<float>*, 10> pMatrixAmt;
+    // ★ Ver2.0: 18 レーン + レーン毎の極性
+    static constexpr int kNumMatrixSlots = 18;
+    std::array<std::atomic<float>*, kNumMatrixSlots> pMatrixSrc;
+    std::array<std::atomic<float>*, kNumMatrixSlots> pMatrixDest;
+    std::array<std::atomic<float>*, kNumMatrixSlots> pMatrixAmt;
+    std::array<std::atomic<float>*, kNumMatrixSlots> pMatrixBip;
+
     std::atomic<float>* pColorMix = nullptr;
     std::atomic<float>* pGlide = nullptr;
 };
@@ -100,8 +98,19 @@ class BassSynthVoice
 public:
     // 変調宛先の総数 (0=None .. 28=FltB Vowel)
     static constexpr int kNumDests = 29;
+    // 変調ソースの総数 (0=None, 1-3=ModEnv, 4-6=LFO, 7-8=MSEG, 9=Vel, 10=Vel>n, 11=Trig.Ran)
+    static constexpr int kNumSources = 12;
     // tempEnvBuffer で使用するレーン数
     static constexpr int kNumEnvLanes = 19;
+
+    // ソースが本来バイポーラ(-1..1)かどうか。レーン毎の極性変換に使う。
+    static constexpr bool kSrcIsNativelyBipolar[kNumSources] = {
+        false,               // 0 None
+        false, false, false, // 1-3 Mod Env  (0..1)
+        true,  true,  true,  // 4-6 LFO      (-1..1)
+        true,  true,         // 7-8 MSEG     (-1..1)
+        false, false, false  // 9-11 Vel / Vel>n / Trig.Ran (0..1)
+    };
 
     BassSynthVoice() = default;
 
@@ -388,7 +397,7 @@ public:
         int   lfoWave_[3], lfoBeat_[3], lfoTrig_[3];
         bool  lfoSync_[3];
         float lfoAmt_[3];
-        bool  modOn_[3], modBip_[3], lfoOn_[3], lfoUni_[3];
+        bool  modOn_[3], lfoOn_[3];
         for (int m = 0; m < 3; ++m) {
             lfoWave_[m] = (int)p.pLfoWave[m]->load(std::memory_order_relaxed);
             lfoSync_[m] = p.pLfoSync[m]->load(std::memory_order_relaxed) > 0.5f;
@@ -396,21 +405,30 @@ public:
             lfoAmt_[m]  = p.pLfoAmt[m]->load(std::memory_order_relaxed);
             lfoTrig_[m] = (int)p.pLfoTrig[m]->load(std::memory_order_relaxed);
             modOn_[m]   = p.pModOn[m]->load(std::memory_order_relaxed) > 0.5f;
-            modBip_[m]  = p.pModBipolar[m]->load(std::memory_order_relaxed) > 0.5f;
             lfoOn_[m]   = p.pLfoOn[m]->load(std::memory_order_relaxed) > 0.5f;
-            lfoUni_[m]  = p.pLfoUnipolar[m]->load(std::memory_order_relaxed) > 0.5f;
         }
-        bool msegOn_[2], msegUni_[2];
+        bool msegOn_[2];
         for (int k = 0; k < 2; ++k) {
-            msegOn_[k]  = p.pMsegOn[k]->load(std::memory_order_relaxed) > 0.5f;
-            msegUni_[k] = p.pMsegUnipolar[k]->load(std::memory_order_relaxed) > 0.5f;
+            msegOn_[k] = p.pMsegOn[k]->load(std::memory_order_relaxed) > 0.5f;
         }
-        int   matSrc_[10], matDest_[10];
-        float matAmt_[10];
-        for (int s = 0; s < 10; ++s) {
-            matSrc_[s]  = (int)p.pMatrixSrc[s]->load(std::memory_order_relaxed);
-            matDest_[s] = (int)p.pMatrixDest[s]->load(std::memory_order_relaxed);
-            matAmt_[s]  = p.pMatrixAmt[s]->load(std::memory_order_relaxed);
+
+        // ★ Ver2.0: 18 レーン。極性はレーン毎に持つ。
+        //   使用中のレーンだけを詰めて持ち、毎サンプルのループを短くする（未使用レーンのコストをゼロに）
+        int   matSrc_[VoiceParams::kNumMatrixSlots], matDest_[VoiceParams::kNumMatrixSlots];
+        float matAmt_[VoiceParams::kNumMatrixSlots];
+        bool  matBip_[VoiceParams::kNumMatrixSlots];
+        int   numActiveLanes = 0;
+        for (int s = 0; s < VoiceParams::kNumMatrixSlots; ++s) {
+            const int  src  = (int)p.pMatrixSrc[s]->load(std::memory_order_relaxed);
+            const int  dst  = (int)p.pMatrixDest[s]->load(std::memory_order_relaxed);
+            const float amt = p.pMatrixAmt[s]->load(std::memory_order_relaxed);
+            if (src <= 0 || src >= kNumSources || dst <= 0 || dst >= kNumDests) continue;
+
+            matSrc_[numActiveLanes]  = src;
+            matDest_[numActiveLanes] = dst;
+            matAmt_[numActiveLanes]  = amt;
+            matBip_[numActiveLanes]  = p.pMatrixBip[s]->load(std::memory_order_relaxed) > 0.5f;
+            ++numActiveLanes;
         }
         int   fltAType_   = (int)p.pFltAType->load(std::memory_order_relaxed);
         int   fltBType_   = (int)p.pFltBType->load(std::memory_order_relaxed);
@@ -430,15 +448,12 @@ public:
         float trigRanAlpha_ = smoothToAlpha(p.pTrigRanSmooth->load(std::memory_order_relaxed));
         float velGateThr_   = juce::jlimit(0.0f, 1.0f, p.pVelGateN->load(std::memory_order_relaxed) / 127.0f);
         float fmRatioBase_  = p.pFmRatio->load(std::memory_order_relaxed); // ★FM比率(ベース)。destMods[26]で変調
-        // Velソース(生Velocity), Vel>n(閾値以上をランプ), Trig.Ran(ノート毎乱数) は値が一定なので事前計算
-        bool velBip_     = p.pVelBip->load(std::memory_order_relaxed) > 0.5f;
-        bool velGateBip_ = p.pVelGateBip->load(std::memory_order_relaxed) > 0.5f;
-        bool trigRanBip_ = p.pTrigRanBip->load(std::memory_order_relaxed) > 0.5f;
-        float srcVelocity_ = velBip_ ? (currentVelocity * 2.0f - 1.0f) : currentVelocity;
+        // ★ Ver2.0: ソースは「自然な形（ENV/Vel系=0..1、LFO/MSEG=-1..1）」のまま保持し、
+        //   極性変換は MATRIX のレーン毎に行う。
+        float srcVelocity_ = currentVelocity;
         float velGateRamp_ = (currentVelocity >= velGateThr_) ? (currentVelocity - velGateThr_) / std::max(1.0e-4f, 1.0f - velGateThr_) : 0.0f;
-        // Vel>nは「閾値未満は0(無効)」を維持。Bipolar時は発動後のランプを-1..1に拡張。
-        float srcVelGate_  = (velGateRamp_ <= 0.0f) ? 0.0f : (velGateBip_ ? (velGateRamp_ * 2.0f - 1.0f) : velGateRamp_);
-        float srcTrigRan_  = trigRanBip_ ? (trigRandomValue * 2.0f - 1.0f) : trigRandomValue;
+        float srcVelGate_  = velGateRamp_; // 閾値未満は 0（＝無効）のまま
+        float srcTrigRan_  = trigRandomValue;
 
         // ★ Ver2.0 CPU: AudioBuffer::setSample/getSample を生ポインタ書き込みに置き換え
         float* env[kNumEnvLanes];
@@ -471,19 +486,19 @@ public:
                 lfos[m].setParameters(lfoWave_[m], lfoSync_[m], r, lfoBeat_[m], lfoAmt_[m], lfoTrig_[m]);
             }
 
-            // モジュレーション極性の適用
-            float rawSources[12] = {
+            // ★ Ver2.0: ソースは自然形のまま。ENV/Vel系は 0..1、LFO/MSEG は -1..1。
+            float rawSources[kNumSources] = {
                 0.0f,
-                (modOn_[0] ? (modBip_[0] ? modEnvs[0].getNextSample() * 2.0f - 1.0f : modEnvs[0].getNextSample()) : 0.0f),
-                (modOn_[1] ? (modBip_[1] ? modEnvs[1].getNextSample() * 2.0f - 1.0f : modEnvs[1].getNextSample()) : 0.0f),
-                (modOn_[2] ? (modBip_[2] ? modEnvs[2].getNextSample() * 2.0f - 1.0f : modEnvs[2].getNextSample()) : 0.0f),
-                (lfoOn_[0] ? (lfoUni_[0] ? (lfos[0].getNextSample(bpm) + 1.0f) * 0.5f : lfos[0].getNextSample(bpm)) : 0.0f),
-                (lfoOn_[1] ? (lfoUni_[1] ? (lfos[1].getNextSample(bpm) + 1.0f) * 0.5f : lfos[1].getNextSample(bpm)) : 0.0f),
-                (lfoOn_[2] ? (lfoUni_[2] ? (lfos[2].getNextSample(bpm) + 1.0f) * 0.5f : lfos[2].getNextSample(bpm)) : 0.0f),
-                (msegOn_[0] ? (msegUni_[0] ? (msegs[0].getNextSample(bpm) + 1.0f) * 0.5f : msegs[0].getNextSample(bpm)) : 0.0f),
-                (msegOn_[1] ? (msegUni_[1] ? (msegs[1].getNextSample(bpm) + 1.0f) * 0.5f : msegs[1].getNextSample(bpm)) : 0.0f),
-                srcVelocity_, // 9: Velocity (Unipolar)
-                srcVelGate_,  // 10: Vel>n (閾値以上をランプ)
+                (modOn_[0] ? modEnvs[0].getNextSample() : 0.0f),
+                (modOn_[1] ? modEnvs[1].getNextSample() : 0.0f),
+                (modOn_[2] ? modEnvs[2].getNextSample() : 0.0f),
+                (lfoOn_[0] ? lfos[0].getNextSample(bpm) : 0.0f),
+                (lfoOn_[1] ? lfos[1].getNextSample(bpm) : 0.0f),
+                (lfoOn_[2] ? lfos[2].getNextSample(bpm) : 0.0f),
+                (msegOn_[0] ? msegs[0].getNextSample(bpm) : 0.0f),
+                (msegOn_[1] ? msegs[1].getNextSample(bpm) : 0.0f),
+                srcVelocity_, // 9: Velocity
+                srcVelGate_,  // 10: Vel>n (閾値以上をランプ、未満は 0)
                 srcTrigRan_   // 11: Trig.Ran
             };
 
@@ -496,13 +511,24 @@ public:
             modSourceStates[11] = trigRanAlpha_ * modSourceStates[11] + (1.0f - trigRanAlpha_) * rawSources[11];
 
             std::fill(std::begin(destMods), std::end(destMods), 0.0f);
-            for (int slot = 0; slot < 10; ++slot) {
-                int srcIdx = matSrc_[slot];
-                int destIdx = matDest_[slot];
+            for (int lane = 0; lane < numActiveLanes; ++lane) {
+                const int srcIdx = matSrc_[lane];
+                float v = modSourceStates[srcIdx];
 
-                if (srcIdx > 0 && srcIdx < 12 && destIdx > 0 && destIdx < kNumDests) {
-                    destMods[destIdx] += modSourceStates[srcIdx] * matAmt_[slot];
+                // ★ レーン毎の極性変換
+                if (matBip_[lane]) {
+                    // Bipolar 出力を要求: 元が 0..1 のソースは -1..1 へ広げる
+                    if (!kSrcIsNativelyBipolar[srcIdx]) {
+                        // Vel>n は「閾値未満 = 完全に無効」を維持したいので 0 のときは 0 のまま
+                        if (!(srcIdx == 10 && v <= 0.0f)) v = v * 2.0f - 1.0f;
+                    }
                 }
+                else {
+                    // Unipolar 出力を要求: 元が -1..1 のソースは 0..1 へ畳む
+                    if (kSrcIsNativelyBipolar[srcIdx]) v = (v + 1.0f) * 0.5f;
+                }
+
+                destMods[matDest_[lane]] += v * matAmt_[lane];
             }
 
             float modPos = juce::jlimit(0.0f, 1.0f, smoothedWtPos.getNextValue() + destMods[1]);
@@ -685,7 +711,7 @@ private:
     juce::SmoothedValue<float> smoothedMasterPitch, smoothedDetune, smoothedWidth, smoothedSubPitch;
     std::array<juce::SmoothedValue<float>, 3> smoothedLfoRates;
 
-    std::array<float, 12> modSourceStates = { 0.0f }; // ★+Velocity/Vel>n/Trig.Ran
+    std::array<float, kNumSources> modSourceStates = { 0.0f }; // ★+Velocity/Vel>n/Trig.Ran
     float trigRandomValue = 0.0f;                      // ★Trig.Ran: ノート毎の乱数
     int currentModeA = 0, currentModeB = 0, currentModeC = 0;
 };

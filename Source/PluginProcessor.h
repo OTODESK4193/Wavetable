@@ -23,6 +23,8 @@ class WavetableAudioProcessor : public juce::AudioProcessor
 public:
     // ★ Ver2.0: FX スロット数 (0=Chorus 1=Delay 2=Reverb 3=Amp)
     static constexpr int kNumFxSlots = 4;
+    // ★ Ver2.0: 変調マトリクスのレーン数 (10 -> 18)
+    static constexpr int kNumMatrixSlots = 18;
 
     WavetableAudioProcessor();
     ~WavetableAudioProcessor() override;
@@ -169,7 +171,6 @@ private:
     std::atomic<float>* pMasterPitch = nullptr; // ★①マスターピッチ
     std::atomic<float>* pVelSens = nullptr;      // ★Velocity感度
     std::atomic<float>* pFmRatio = nullptr; std::atomic<float>* pVelSmooth = nullptr; std::atomic<float>* pVelGateN = nullptr; std::atomic<float>* pVelGateSmooth = nullptr; std::atomic<float>* pTrigRanSmooth = nullptr; // ★Config系
-    std::atomic<float>* pVelBip = nullptr; std::atomic<float>* pVelGateBip = nullptr; std::atomic<float>* pTrigRanBip = nullptr; // ★Uni/Bip
     std::atomic<float>* pAAtk = nullptr; std::atomic<float>* pADec = nullptr; std::atomic<float>* pASus = nullptr; std::atomic<float>* pARel = nullptr;
     std::atomic<float>* pFAtkA = nullptr; std::atomic<float>* pFDecA = nullptr; std::atomic<float>* pFSusA = nullptr; std::atomic<float>* pFRelA = nullptr;
     std::atomic<float>* pFAtkB = nullptr; std::atomic<float>* pFDecB = nullptr; std::atomic<float>* pFSusB = nullptr; std::atomic<float>* pFRelB = nullptr;
@@ -178,9 +179,15 @@ private:
     std::atomic<float>* pColorMix = nullptr; std::atomic<float>* pColorIrVol = nullptr;
     std::atomic<float>* pColorPreHp = nullptr; std::atomic<float>* pColorPostHp = nullptr;
     std::atomic<float>* pColorAtk = nullptr; std::atomic<float>* pColorDec = nullptr;
+    std::atomic<float>* pColorTilt = nullptr; std::atomic<float>* pColorSpread = nullptr; // ★Ver2.0
     std::atomic<float>* pOttDepth = nullptr; std::atomic<float>* pOttTime = nullptr;
     std::atomic<float>* pOttUp = nullptr; std::atomic<float>* pOttDown = nullptr;
     std::atomic<float>* pOttGain = nullptr;
+    // ★ Ver2.0 OTT 追加パラメータ
+    std::atomic<float>* pOttGate = nullptr; std::atomic<float>* pOttXLo = nullptr; std::atomic<float>* pOttXHi = nullptr;
+    std::array<std::atomic<float>*, 3> pOttBandUp{}, pOttBandDn{}, pOttBandGain{};
+
+    std::atomic<float>* pSootheDepth = nullptr; // ★Ver2.0
     std::atomic<float>* pSootheSelectivity = nullptr; std::atomic<float>* pSootheSharpness = nullptr; std::atomic<float>* pSootheFocus = nullptr;
     std::atomic<float>* pArpWave = nullptr; std::atomic<float>* pArpMode = nullptr;
     std::atomic<float>* pArpSpeed = nullptr; std::atomic<float>* pArpPitch = nullptr;
@@ -198,15 +205,13 @@ private:
     std::atomic<float>* pMaxVoices = nullptr;
 
     std::array<std::atomic<float>*, 3> pModOn, pModAtk, pModDec, pModSus, pModRel, pModAmt;
-    std::array<std::atomic<float>*, 3> pModBipolar;
     std::array<std::atomic<float>*, 3> pLfoOn, pLfoWave, pLfoSync, pLfoRate, pLfoBeat, pLfoAmt, pLfoTrig;
-    std::array<std::atomic<float>*, 3> pLfoUnipolar;
     std::array<std::atomic<float>*, 2> pMsegOn, pMsegSync, pMsegRate, pMsegBeat, pMsegAmt, pMsegTrig;
-    std::array<std::atomic<float>*, 2> pMsegUnipolar;
 
-    std::array<std::atomic<float>*, 10> pMatrixSrc;
-    std::array<std::atomic<float>*, 10> pMatrixDest;
-    std::array<std::atomic<float>*, 10> pMatrixAmt;
+    std::array<std::atomic<float>*, kNumMatrixSlots> pMatrixSrc;
+    std::array<std::atomic<float>*, kNumMatrixSlots> pMatrixDest;
+    std::array<std::atomic<float>*, kNumMatrixSlots> pMatrixAmt;
+    std::array<std::atomic<float>*, kNumMatrixSlots> pMatrixBip; // ★Ver2.0 レーン毎の極性
 
     juce::SmoothedValue<float> smoothedGain;
 

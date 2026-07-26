@@ -27,8 +27,8 @@ public:
     void resized() override;
 
 private:
-    enum class Tab { Main, Filter, Lfo, Mseg, Env, Matrix, Fx, Color, Config };
-    static constexpr int kNumTabs = 9;
+    enum class Tab { Main, Filter, Lfo, Mseg, Env, Matrix, Fx, Color, Dyn, Config };
+    static constexpr int kNumTabs = 10;
 
     void timerCallback() override;
     void setActiveTab(Tab t);
@@ -67,6 +67,7 @@ private:
     MatrixPanel matrixPanel;
     FxPanel     fxPanel;
     ColorPanel  colorPanel;
+    DynPanel    dynPanel;   // ★Ver2.0
     ConfigPanel configPanel;
 
     // --- オーバーレイ ---

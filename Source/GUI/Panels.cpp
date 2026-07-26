@@ -272,12 +272,11 @@ LfoPanel::LfoPanel(juce::AudioProcessorValueTreeState& vts) : WTPanel(vts)
         auto& u = lfos[(size_t)i];
         const juce::String pfx = "lfo" + juce::String(i + 1) + "_";
 
+        // ★ Ver2.0: Uni/Bip は MATRIX のレーン毎設定へ移設したためここからは削除
         u.onBtn   = std::make_unique<GlowToggle>("ON");
         u.syncBtn = std::make_unique<GlowToggle>("SYNC");
-        u.uniBtn  = std::make_unique<GlowToggle>("UNI");
-        addToggle(*u.onBtn,   pfx + "on",       mod);
-        addToggle(*u.syncBtn, pfx + "sync",     mod);
-        addToggle(*u.uniBtn,  pfx + "unipolar", mod);
+        addToggle(*u.onBtn,   pfx + "on",   mod);
+        addToggle(*u.syncBtn, pfx + "sync", mod);
 
         addCombo(u.wave, u.waveL, "WAVE", kLfoWav, pfx + "wave");
         addCombo(u.trig, u.trigL, "TRIG", kTrigs,  pfx + "trig");
@@ -310,8 +309,7 @@ void LfoPanel::resized()
         u.onBtn->setBounds(110, y + 16, 70, 24);
         placeCombo(u.waveL, u.wave, 200, y + 10, 100);
         placeCombo(u.trigL, u.trig, 312, y + 10, 100);
-        u.syncBtn->setBounds(424, y + 16, 76, 24);
-        u.uniBtn ->setBounds(424, y + 48, 76, 24);
+        u.syncBtn->setBounds(424, y + 32, 76, 24);
         placeCombo(u.beatL, u.beat, 512, y + 10, 100);
         placeKnob(u.rate, u.rateL, 630, y + 18);
         placeKnob(u.amt,  u.amtL,  630 + kKnobW, y + 18);
@@ -466,12 +464,11 @@ MsegPanel::MsegPanel(WavetableAudioProcessor& p, juce::AudioProcessorValueTreeSt
         auto& u = msegs[(size_t)i];
         const juce::String pfx = "mseg" + juce::String(i + 1) + "_";
 
+        // ★ Ver2.0: Uni/Bip は MATRIX のレーン毎設定へ移設
         u.onBtn   = std::make_unique<GlowToggle>("ON");
         u.syncBtn = std::make_unique<GlowToggle>("SYNC");
-        u.uniBtn  = std::make_unique<GlowToggle>("UNI");
-        addToggle(*u.onBtn,   pfx + "on",       mod);
-        addToggle(*u.syncBtn, pfx + "sync",     mod);
-        addToggle(*u.uniBtn,  pfx + "unipolar", mod);
+        addToggle(*u.onBtn,   pfx + "on",   mod);
+        addToggle(*u.syncBtn, pfx + "sync", mod);
 
         addCombo(u.trig, u.trigL, "TRIG", kTrigs, pfx + "trig");
         addCombo(u.beat, u.beatL, "BEAT", kBeats, pfx + "beat");
@@ -517,8 +514,7 @@ void MsegPanel::resized()
         u.editor->setBounds(110, y + 20, 420, 126);
         u.onBtn->setBounds(548, y + 20, 70, 24);
         placeCombo(u.trigL, u.trig, 636, y + 14, 100);
-        u.syncBtn->setBounds(748, y + 20, 70, 24);
-        u.uniBtn ->setBounds(748, y + 52, 70, 24);
+        u.syncBtn->setBounds(748, y + 36, 70, 24);
         placeCombo(u.beatL, u.beat, 830, y + 14, 100);
         placeKnob(u.rate, u.rateL, 948, y + 22);
         placeKnob(u.amt,  u.amtL,  948 + kKnobW, y + 22);
@@ -537,10 +533,9 @@ EnvPanel::EnvPanel(juce::AudioProcessorValueTreeState& vts) : WTPanel(vts)
         auto& u = envs[(size_t)i];
         const juce::String pfx = "mod" + juce::String(i + 1) + "_";
 
-        u.onBtn  = std::make_unique<GlowToggle>("ON");
-        u.bipBtn = std::make_unique<GlowToggle>("BIP");
-        addToggle(*u.onBtn,  pfx + "on",      env);
-        addToggle(*u.bipBtn, pfx + "bipolar", env);
+        // ★ Ver2.0: Uni/Bip は MATRIX のレーン毎設定へ移設
+        u.onBtn = std::make_unique<GlowToggle>("ON");
+        addToggle(*u.onBtn, pfx + "on", env);
 
         addKnob(u.a,   u.aL,   "A",      pfx + "atk", env);
         addKnob(u.d,   u.dL,   "D",      pfx + "dec", env);
@@ -569,8 +564,7 @@ void EnvPanel::resized()
         auto& u = envs[(size_t)i];
         const int y = 10 + i * 135;
 
-        u.onBtn ->setBounds(140, y + 16, 62, 24);
-        u.bipBtn->setBounds(140, y + 48, 62, 24);
+        u.onBtn->setBounds(140, y + 32, 62, 24);
 
         int x = 230;
         placeKnob(u.a, u.aL, x, y + 18); x += kKnobW;
@@ -606,14 +600,14 @@ MatrixPanel::MatrixPanel(juce::AudioProcessorValueTreeState& vts) : WTPanel(vts)
     const auto sources = sourceNames();
     const auto dests   = destNames();
 
-    for (int i = 0; i < 10; ++i)
+    for (int i = 0; i < kNumLanes; ++i)
     {
         auto& s = slots[(size_t)i];
         const juce::String idx = juce::String(i);
 
         s.idxL.setText(juce::String(i + 1), juce::dontSendNotification);
         s.idxL.setJustificationType(juce::Justification::centredRight);
-        s.idxL.setFont(juce::Font(juce::FontOptions(10.5f, juce::Font::bold)));
+        s.idxL.setFont(juce::Font(juce::FontOptions(10.0f, juce::Font::bold)));
         s.idxL.setColour(juce::Label::textColourId, WTColors::textDim);
         addAndMakeVisible(s.idxL);
 
@@ -631,6 +625,10 @@ MatrixPanel::MatrixPanel(juce::AudioProcessorValueTreeState& vts) : WTPanel(vts)
         s.amt.setColour(juce::Slider::trackColourId, WTColors::accentMod);
         addAndMakeVisible(s.amt);
 
+        // ★ Ver2.0: 極性はレーン毎（LFO/MSEG/ENV タブから移設）
+        s.bip = std::make_unique<GlowToggle>("BIP");
+        addToggle(*s.bip, "matrix_bip_" + idx, [] { return WTColors::accentMod; });
+
         comboAtts.push_back(std::make_unique<juce::AudioProcessorValueTreeState::ComboBoxAttachment>(apvts, "matrix_src_" + idx, s.src));
         comboAtts.push_back(std::make_unique<juce::AudioProcessorValueTreeState::ComboBoxAttachment>(apvts, "matrix_dest_" + idx, s.dest));
         sliderAtts.push_back(std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment>(apvts, "matrix_amt_" + idx, s.amt));
@@ -642,18 +640,19 @@ void MatrixPanel::paint(juce::Graphics& g)
     for (int col = 0; col < 2; ++col)
     {
         const int x = 20 + col * 580;
-        drawSection(g, "SOURCE",      x + 26,  6, 140, WTColors::accentMod);
-        drawSection(g, "AMOUNT",      x + 176, 6, 190, WTColors::accentMod);
+        drawSection(g, "SOURCE",      x + 22,  6, 118, WTColors::accentMod);
+        drawSection(g, "POL",         x + 146, 6, 52,  WTColors::accentMod);
+        drawSection(g, "AMOUNT",      x + 206, 6, 160, WTColors::accentMod);
         drawSection(g, "DESTINATION", x + 376, 6, 170, WTColors::accentMod);
     }
 
-    for (int i = 0; i < 10; ++i)
+    for (int i = 0; i < kNumLanes; ++i)
     {
-        const int col = i / 5, row = i % 5;
-        if (i % 2 == 0)
+        const int col = i / 9, row = i % 9;
+        if (row % 2 == 0)
         {
             g.setColour(WTColors::text.withAlpha(0.03f));
-            g.fillRoundedRectangle((float)(16 + col * 580), (float)(30 + row * 46), 552.0f, 40.0f, 6.0f);
+            g.fillRoundedRectangle((float)(16 + col * 580), (float)(28 + row * 30), 552.0f, 26.0f, 5.0f);
         }
     }
 }
@@ -670,17 +669,18 @@ void MatrixPanel::refreshTheme()
 
 void MatrixPanel::resized()
 {
-    for (int i = 0; i < 10; ++i)
+    for (int i = 0; i < kNumLanes; ++i)
     {
         auto& s = slots[(size_t)i];
-        const int col = i / 5, row = i % 5;
+        const int col = i / 9, row = i % 9;
         const int x = 20 + col * 580;
-        const int y = 37 + row * 46;
+        const int y = 30 + row * 30;
 
-        s.idxL.setBounds(x - 2, y, 20, 26);
-        s.src .setBounds(x + 26, y, 140, 26);
-        s.amt .setBounds(x + 176, y + 3, 190, 20);
-        s.dest.setBounds(x + 376, y, 170, 26);
+        s.idxL.setBounds(x - 4, y, 20, 22);
+        s.src  .setBounds(x + 22, y, 118, 22);
+        s.bip->setBounds(x + 146, y, 52, 22);
+        s.amt  .setBounds(x + 206, y + 1, 160, 20);
+        s.dest .setBounds(x + 376, y, 170, 22);
     }
 }
 
@@ -860,7 +860,6 @@ ColorPanel::ColorPanel(WavetableAudioProcessor& p)
 {
     auto col    = [] { return WTColors::accentColor; };
     auto master = [] { return WTColors::accentMaster; };
-    auto fx     = [] { return WTColors::accentFx; };
 
     colorOn = std::make_unique<GlowToggle>("COLOR ON");
     addToggle(*colorOn, "color_on", col);
@@ -881,8 +880,10 @@ ColorPanel::ColorPanel(WavetableAudioProcessor& p)
     chordLabel.setFont(juce::Font(juce::FontOptions(20.0f, juce::Font::bold)));
     chordLabel.setColour(juce::Label::textColourId, WTColors::accentColor);
 
+    // ★ Ver2.0: 5..7 に煌びやか / メタリック系を追加
     addCombo(typeC, typeL, "IR TYPE",
-             { "Crystal Saw", "Shimmer PWM", "Harmonic Bell", "Stacked Shimmer", "Crystal Pluck" },
+             { "Crystal Saw", "Shimmer PWM", "Harmonic Bell", "Stacked Shimmer", "Crystal Pluck",
+               "Metallic Bar", "Glass Shimmer", "Ring Sparkle" },
              "color_type");
 
     addKnob(mixK,    mixL,    "MIX",      "color_mix",     col);
@@ -892,15 +893,9 @@ ColorPanel::ColorPanel(WavetableAudioProcessor& p)
     addKnob(atkK,    atkL,    "ATTACK",   "color_atk",     col);
     addKnob(decK,    decL,    "DECAY",    "color_dec",     col);
 
-    addKnob(ottDepthK, ottDepthL, "DEPTH",    "ott_depth", fx);
-    addKnob(ottTimeK,  ottTimeL,  "SPEED",    "ott_time",  fx);
-    addKnob(ottUpK,    ottUpL,    "UPWARD",   "ott_up",    fx);
-    addKnob(ottDownK,  ottDownL,  "DOWNWARD", "ott_down",  fx);
-    addKnob(ottGainK,  ottGainL,  "OUT GAIN", "ott_gain",  fx);
-
-    addKnob(sootheSelK, sootheSelL, "SELECT", "soothe_sel", fx);
-    addKnob(sootheShpK, sootheShpL, "SHARP",  "soothe_shp", fx);
-    addKnob(sootheFocK, sootheFocL, "FOCUS",  "soothe_foc", fx);
+    // ★ Ver2.0: TILT = 明暗、SPREAD = ステレオ幅
+    addKnob(tiltK,   tiltL,   "TILT",     "color_tilt",    col);
+    addKnob(spreadK, spreadL, "SPREAD",   "color_spread",  col);
 
     addCombo(arpWaveC,  arpWaveL,  "ARP WAVE", { "Sine", "Saw", "Square", "Pulse 25%", "Pulse 12.5%" }, "arp_wave");
     addCombo(arpModeC,  arpModeL,  "MODE",     { "Up", "Down", "Up/Down", "Random" },                   "arp_mode");
@@ -912,19 +907,30 @@ ColorPanel::ColorPanel(WavetableAudioProcessor& p)
 
     auto regenIR = [this]
     {
-        if (processor.getColorEngine().getLearnState() == ColorIREngine::LearnState::Active)
-            processor.getColorEngine().finishLearningAndGenerate(atkK.getValue(), decK.getValue(), typeC.getSelectedId() - 1);
+        auto& eng = processor.getColorEngine();
+        // ★ Ver2.0: TILT / SPREAD は IR 生成時に焼き込むため、生成前に必ず反映させる
+        eng.setToneShaping((float)tiltK.getValue(), (float)spreadK.getValue());
+        if (eng.getLearnState() == ColorIREngine::LearnState::Active)
+            eng.finishLearningAndGenerate((float)atkK.getValue(), (float)decK.getValue(), typeC.getSelectedId() - 1);
     };
     atkK.onValueChange = regenIR;
     decK.onValueChange = regenIR;
+    tiltK.onValueChange = regenIR;
+    spreadK.onValueChange = regenIR;
     typeC.onChange = regenIR;
 }
 
 void ColorPanel::paint(juce::Graphics& g)
 {
-    drawSection(g, "1.  COLOR IR GENERATOR",       20,   6, 620, WTColors::accentColor);
-    drawSection(g, "2.  DYNAMICS (OTT & SOOTHE)", 680,   6, 460, WTColors::accentFx);
-    drawSection(g, "3.  SPARKLE ARP & MASTER",     20, 214, 620, WTColors::accentMaster);
+    drawSection(g, "1.  COLOR IR GENERATOR",   20,   6, 940, WTColors::accentColor);
+    drawSection(g, "2.  SPARKLE ARP & MASTER", 20, 214, 620, WTColors::accentMaster);
+
+    g.setColour(WTColors::textDim.withAlpha(0.7f));
+    g.setFont(juce::Font(juce::FontOptions(10.5f)));
+    g.drawText("TILT: + = brighter / metallic,  - = darker.  SPREAD: stereo width of the generated IR.",
+               20, 178, 700, 14, juce::Justification::centredLeft);
+    g.drawText("OTT / Soothe moved to the DYN tab.",
+               680, 226, 460, 14, juce::Justification::centredLeft);
 }
 
 void ColorPanel::resized()
@@ -936,25 +942,15 @@ void ColorPanel::resized()
     placeCombo(typeL, typeC, 20, 70, 130);
 
     int x = 170;
-    const int ky = 106;
+    const int ky = 92;
     placeKnob(mixK,    mixL,    x, ky); x += kKnobW;
     placeKnob(irVolK,  irVolL,  x, ky); x += kKnobW;
     placeKnob(preHpK,  preHpL,  x, ky); x += kKnobW;
     placeKnob(postHpK, postHpL, x, ky); x += kKnobW;
     placeKnob(atkK,    atkL,    x, ky); x += kKnobW;
-    placeKnob(decK,    decL,    x, ky);
-
-    x = 680;
-    placeKnob(ottDepthK, ottDepthL, x, 30); x += kKnobW;
-    placeKnob(ottTimeK,  ottTimeL,  x, 30); x += kKnobW;
-    placeKnob(ottUpK,    ottUpL,    x, 30); x += kKnobW;
-    placeKnob(ottDownK,  ottDownL,  x, 30); x += kKnobW;
-    placeKnob(ottGainK,  ottGainL,  x, 30);
-
-    x = 680;
-    placeKnob(sootheSelK, sootheSelL, x, 122); x += kKnobW;
-    placeKnob(sootheShpK, sootheShpL, x, 122); x += kKnobW;
-    placeKnob(sootheFocK, sootheFocL, x, 122);
+    placeKnob(decK,    decL,    x, ky); x += kKnobW;
+    placeKnob(tiltK,   tiltL,   x, ky); x += kKnobW;
+    placeKnob(spreadK, spreadL, x, ky);
 
     placeCombo(arpWaveL,  arpWaveC,  20,  238, 120);
     placeCombo(arpModeL,  arpModeC,  150, 238, 120);
@@ -963,6 +959,96 @@ void ColorPanel::resized()
     placeKnob(arpSpeedK,   arpSpeedL,   20,  296);
     placeKnob(arpLevelK,   arpLevelL,   98,  296);
     placeKnob(masterGainK, masterGainL, 200, 296);
+}
+
+// ==========================================================================
+// DynPanel  ★Ver2.0
+// ==========================================================================
+DynPanel::DynPanel(juce::AudioProcessorValueTreeState& vts) : WTPanel(vts)
+{
+    auto fx  = [] { return WTColors::accentFx; };
+    auto col = [] { return WTColors::accentColor; };
+
+    addKnob(ottDepthK, ottDepthL, "DEPTH",    "ott_depth", fx);
+    addKnob(ottTimeK,  ottTimeL,  "TIME",     "ott_time",  fx);
+    addKnob(ottUpK,    ottUpL,    "UPWARD",   "ott_up",    fx);
+    addKnob(ottDownK,  ottDownL,  "DOWNWARD", "ott_down",  fx);
+    addKnob(ottGateK,  ottGateL,  "GATE",     "ott_gate",  fx);
+    addKnob(ottGainK,  ottGainL,  "OUT GAIN", "ott_gain",  fx);
+
+    addKnob(xLoK, xLoL, "LO / MID",  "ott_xlo", fx);
+    addKnob(xHiK, xHiL, "MID / HI",  "ott_xhi", fx);
+
+    const char* bandId[3] = { "lo", "mid", "hi" };
+    for (int b = 0; b < 3; ++b)
+    {
+        const size_t s = (size_t)b;
+        addKnob(bandUpK[s],   bandUpL[s],   "UP",   juce::String("ott_up_") + bandId[b], fx);
+        addKnob(bandDnK[s],   bandDnL[s],   "DOWN", juce::String("ott_dn_") + bandId[b], fx);
+        addKnob(bandGainK[s], bandGainL[s], "GAIN", juce::String("ott_g_") + bandId[b],  fx);
+    }
+
+    addKnob(sootheDepthK, sootheDepthL, "DEPTH",  "soothe_depth", col);
+    addKnob(sootheSelK,   sootheSelL,   "SELECT", "soothe_sel",   col);
+    addKnob(sootheShpK,   sootheShpL,   "SHARP",  "soothe_shp",   col);
+    addKnob(sootheFocK,   sootheFocL,   "FOCUS",  "soothe_foc",   col);
+}
+
+void DynPanel::paint(juce::Graphics& g)
+{
+    drawSection(g, "OTT  —  GLOBAL",   20,   6, 460, WTColors::accentFx);
+    drawSection(g, "CROSSOVER",       520,   6, 150, WTColors::accentFx);
+    drawSection(g, "OTT  —  BANDS",    20, 124, 940, WTColors::accentFx);
+    drawSection(g, "SOOTHE  (RESONANCE SUPPRESSION)", 20, 250, 620, WTColors::accentColor);
+
+    // バンド名
+    const char* bandNames[3] = { "LOW", "MID", "HIGH" };
+    const int bandX[3] = { 20, 360, 700 };
+    g.setFont(juce::Font(juce::FontOptions(11.0f, juce::Font::bold)));
+    for (int b = 0; b < 3; ++b)
+    {
+        g.setColour(WTColors::accentFx.withAlpha(0.85f));
+        g.drawText(bandNames[b], bandX[b], 168, 60, 18, juce::Justification::centredLeft);
+    }
+
+    g.setColour(WTColors::textDim.withAlpha(0.7f));
+    g.setFont(juce::Font(juce::FontOptions(10.5f)));
+    g.drawText("UPWARD / DOWNWARD are master amounts; the per-band knobs scale them.",
+               20, 100, 640, 14, juce::Justification::centredLeft);
+    g.drawText("SOOTHE ducks bands that stick out of the local spectral average. DEPTH 0 = bypass.",
+               20, 372, 640, 14, juce::Justification::centredLeft);
+    g.drawText("FOCUS: - = low band emphasis / + = high band emphasis.",
+               20, 386, 640, 14, juce::Justification::centredLeft);
+}
+
+void DynPanel::resized()
+{
+    int x = 20;
+    placeKnob(ottDepthK, ottDepthL, x, 30); x += kKnobW;
+    placeKnob(ottTimeK,  ottTimeL,  x, 30); x += kKnobW;
+    placeKnob(ottUpK,    ottUpL,    x, 30); x += kKnobW;
+    placeKnob(ottDownK,  ottDownL,  x, 30); x += kKnobW;
+    placeKnob(ottGateK,  ottGateL,  x, 30); x += kKnobW;
+    placeKnob(ottGainK,  ottGainL,  x, 30);
+
+    placeKnob(xLoK, xLoL, 520, 30);
+    placeKnob(xHiK, xHiL, 598, 30);
+
+    const int bandX[3] = { 20, 360, 700 };
+    for (int b = 0; b < 3; ++b)
+    {
+        const size_t s = (size_t)b;
+        int bx = bandX[b] + 70;
+        placeKnob(bandUpK[s],   bandUpL[s],   bx, 156); bx += kKnobW;
+        placeKnob(bandDnK[s],   bandDnL[s],   bx, 156); bx += kKnobW;
+        placeKnob(bandGainK[s], bandGainL[s], bx, 156);
+    }
+
+    x = 20;
+    placeKnob(sootheDepthK, sootheDepthL, x, 274); x += kKnobW;
+    placeKnob(sootheSelK,   sootheSelL,   x, 274); x += kKnobW;
+    placeKnob(sootheShpK,   sootheShpL,   x, 274); x += kKnobW;
+    placeKnob(sootheFocK,   sootheFocL,   x, 274);
 }
 
 void ColorPanel::updateState(ColorIREngine::LearnState state, const juce::String& chordText, bool blinkFlag)
@@ -1016,13 +1102,7 @@ ConfigPanel::ConfigPanel(juce::AudioProcessorValueTreeState& vts) : WTPanel(vts)
     addKnob(trigRanSmoothK, trigRanSmoothL, "SMOOTH", "cfg_trigran_smooth",  mod);
     addKnob(fmRatioK,       fmRatioL,       "RATIO",  "osc_fm_ratio",        osc);
 
-    velBip      = std::make_unique<GlowToggle>("BIP");
-    velGateBip  = std::make_unique<GlowToggle>("BIP");
-    trigRanBip  = std::make_unique<GlowToggle>("BIP");
-    addToggle(*velBip,     "cfg_vel_bipolar",     mod);
-    addToggle(*velGateBip, "cfg_velgate_bipolar", mod);
-    addToggle(*trigRanBip, "cfg_trigran_bipolar", mod);
-
+    // ★ Ver2.0: Uni/Bip は MATRIX のレーン毎設定へ移設したため CONFIG からは削除
     addCombo(themeC, themeL, "COLOR THEME", WTColors::getThemeNames(), "colorTheme");
 }
 
@@ -1045,14 +1125,11 @@ void ConfigPanel::paint(juce::Graphics& g)
 void ConfigPanel::resized()
 {
     placeKnob(velSmoothK, velSmoothL, 20, 30);
-    velBip->setBounds(110, 52, 66, 24);
 
     placeKnob(velGateNK,      velGateNL,      290, 30);
     placeKnob(velGateSmoothK, velGateSmoothL, 290 + kKnobW, 30);
-    velGateBip->setBounds(460, 52, 66, 24);
 
     placeKnob(trigRanSmoothK, trigRanSmoothL, 630, 30);
-    trigRanBip->setBounds(720, 52, 66, 24);
 
     placeKnob(fmRatioK, fmRatioL, 900, 30);
 

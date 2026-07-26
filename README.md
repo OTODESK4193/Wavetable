@@ -37,9 +37,10 @@ JUCE は `C:/JUCE`（CMakeLists.txt の `JUCE_DIR`）を参照します。
 | LFO | LFO 1–3 |
 | MSEG | MSEG 1–2（ダブルクリックで点の追加削除、Alt+ドラッグでカーブ） |
 | ENV | Mod Envelope 1–3 |
-| MATRIX | 変調マトリクス 10 スロット（2列表示） |
+| MATRIX | 変調マトリクス 18 レーン（2列表示、レーン毎に Uni/Bip） |
 | FX | Chorus / Delay / Reverb / Amp（▲▼で順序入れ替え） |
-| COLOR | Color IR / OTT・Soothe / Sparkle Arp |
+| COLOR | Color IR ジェネレータ（8タイプ）+ Sparkle Arp |
+| DYN | 3バンド OTT + Soothe（レゾナンス抑制） |
 | CONFIG | Velocity・Vel>n・Trig.Ran 設定、FM Ratio、カラーテーマ |
 
 ## カラーテーマ
@@ -129,7 +130,73 @@ Detune / Width / Sub Pitch は `recalculate()` を伴い重いため「スムー
 | Sparkle Arp | 加算合成の `sin()` 40 回/サンプルをチェビシェフ漸化式へ（`sin`/`cos` 各 1 回に） |
 | 出力バッファ | `processBlock` と `renderNextBlock` の二重クリアを解消 |
 
-### 未実装として確認された点
+---
 
-`ColorIREngine::setSootheParameters()` は値を保持するだけで DSP が存在しない。
-COLOR タブの Select / Sharp / Focus は現在音に影響しない（BassSynth 時代からの未完成部分）。Phase 2 で対応予定。
+## Ver 2.0 — Phase 2 の変更（モジュレーション / ダイナミクス / IR）
+
+### MATRIX を 18 レーンに拡張、極性はレーン毎に独立
+
+変調ソースは「自然な形」（Mod Env / Velocity 系 = 0..1、LFO / MSEG = −1..1）のまま保持し、
+極性の変換は各レーンで行うようになった。同じ LFO 1 を、あるレーンではバイポーラ、
+別のレーンではユニポーラとして同時に使える。
+
+これに伴い LFO / MSEG / ENV / CONFIG タブの UNI・BIP ボタンは廃止
+（`lfo*_unipolar` / `mseg*_unipolar` / `mod*_bipolar` / `cfg_*_bipolar` パラメータも削除）。
+
+CPU 面では、未設定レーンを事前に除外してから毎サンプルのループを回すため、
+18 レーンに増えても実際に使っているレーン数ぶんのコストしか掛からない。
+
+### OTT を NextGenKick2 相当へ刷新
+
+| ノブ | 内容 |
+|---|---|
+| DEPTH | Dry/Wet |
+| TIME | エンベロープ時定数 ×0.15 〜 ×4.0 |
+| UPWARD / DOWNWARD | マスター量（各バンドの値に乗算） |
+| GATE | ノイズゲート閾値 −70 〜 −20 dBFS。弱音でのフロアノイズ増幅を抑える |
+| OUT GAIN | 出力ゲイン |
+| LO/MID・MID/HI | クロスオーバー周波数（可変） |
+| LOW / MID / HIGH × UP・DOWN・GAIN | バンド個別の 9 ノブ |
+
+クロスオーバーは Linkwitz-Riley + オールパス位相補正（従来実装を踏襲）。
+
+> **NextGenKick2 からの修正点**
+> NGK2 の Upward 側は `pow(ratio, (1/0.5) - 1)` = `pow(ratio, +1)` となっており、
+> しきい値以下（ratio < 1）で必ずゲインが 1 未満になるため、実際には「引き上げ」ではなく
+> 「引き下げ（ダウンワード・エキスパンダ）」として動作していた。+18dB クランプ（7.94）も
+> 到達不能なデッドコードだった。本実装では Downward と同じ規約 `gain = (env/T)^(1/R − 1)` に揃え、
+> R = 2（1:2 アップワード）→ 指数 −0.5 として正しく引き上げるようにしている。
+
+### Soothe を新規実装
+
+BassSynth 時代からパラメータだけ存在して DSP が無かった箇所を実装。
+
+1. 12 バンドのバンドパス（200Hz から 0.5 オクターブ刻み）で信号を解析
+2. 各バンドのエンベロープと全バンド平均（＝スペクトルの地の高さ）を比較
+3. 平均から突出したバンドだけを減衰
+4. 減算方式で本線へ適用（`out = in − Σ bandpass × (1 − gain)`）
+
+DEPTH 0 で完全バイパス（フィルタバンクも回さない）。
+SELECT = 反応する突出量の閾値、SHARP = 解析バンドの Q（2〜14）、FOCUS = 低域寄り／高域寄り。
+
+### IR タイプを 8 種に拡張＋音色整形ノブ
+
+煌びやか・メタリック方向の 3 タイプを追加:
+
+| # | タイプ | アルゴリズム |
+|---|---|---|
+| 5 | **Metallic Bar** | 自由振動する金属棒の理論モード比（1 : 2.756 : 5.404 : 8.933 : 13.34 : 18.64）。整数倍音でないため鐘・金属の質感。高次モードほど速く減衰させ、打撃直後だけ金属的に輝く |
+| 6 | **Glass Shimmer** | 基音は速く減衰し、+1oct / +2oct / 上方倍音が遅れて立ち上がる。時間とともに開いていくきらめき |
+| 7 | **Ring Sparkle** | 非整数比（3.7倍）のリングモジュレーション。和音の音程差そのものが輝きになるため、学習したコードごとに違う色が出る |
+
+さらに全タイプ共通で:
+
+- **TILT**（−1 〜 +1）: IR 全体の明暗。+ 側で高域が持ち上がり煌びやかに、− 側で丸く太くなる
+- **SPREAD**（0 〜 2）: 生成される IR のステレオ幅
+
+TILT / SPREAD / ATTACK / DECAY / IR TYPE を動かすと IR が自動的に再生成される。
+
+### タブ構成の変更
+
+COLOR タブが手狭になったため **DYN タブを新設**し、OTT と Soothe を移動。
+COLOR は IR ジェネレータと Sparkle Arp に集約した。

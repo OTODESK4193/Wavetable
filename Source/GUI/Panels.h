@@ -107,7 +107,7 @@ public:
 private:
     struct LfoUI
     {
-        std::unique_ptr<GlowToggle> onBtn, syncBtn, uniBtn;
+        std::unique_ptr<GlowToggle> onBtn, syncBtn;
         juce::ComboBox wave, trig, beat;
         juce::Label    waveL, trigL, beatL;
         ValueKnob      rate, amt;
@@ -159,7 +159,7 @@ private:
 
     struct MsegUI
     {
-        std::unique_ptr<GlowToggle> onBtn, syncBtn, uniBtn;
+        std::unique_ptr<GlowToggle> onBtn, syncBtn;
         juce::ComboBox trig, beat;
         juce::Label    trigL, beatL;
         ValueKnob      rate, amt;
@@ -183,7 +183,7 @@ public:
 private:
     struct EnvUI
     {
-        std::unique_ptr<GlowToggle> onBtn, bipBtn;
+        std::unique_ptr<GlowToggle> onBtn;
         ValueKnob   a, d, s, r, amt;
         juce::Label aL, dL, sL, rL, amtL;
     };
@@ -206,13 +206,16 @@ public:
     static juce::StringArray destNames();
 
 private:
+    static constexpr int kNumLanes = 18; // ★Ver2.0
+
     struct SlotUI
     {
         juce::ComboBox src, dest;
         juce::Slider   amt;
         juce::Label    idxL;
+        std::unique_ptr<GlowToggle> bip; // ★Ver2.0 レーン毎の Uni/Bip
     };
-    std::array<SlotUI, 10> slots;
+    std::array<SlotUI, kNumLanes> slots;
 };
 
 // ==========================================
@@ -286,16 +289,43 @@ private:
     ValueKnob mixK, irVolK, preHpK, postHpK, atkK, decK;
     juce::Label mixL, irVolL, preHpL, postHpL, atkL, decL;
 
-    ValueKnob ottDepthK, ottTimeK, ottUpK, ottDownK, ottGainK;
-    juce::Label ottDepthL, ottTimeL, ottUpL, ottDownL, ottGainL;
-
-    ValueKnob sootheSelK, sootheShpK, sootheFocK;
-    juce::Label sootheSelL, sootheShpL, sootheFocL;
+    // ★ Ver2.0: IR の音色整形
+    ValueKnob tiltK, spreadK;
+    juce::Label tiltL, spreadL;
 
     juce::ComboBox arpWaveC, arpModeC, arpPitchC;
     juce::Label arpWaveL, arpModeL, arpPitchL;
     ValueKnob arpSpeedK, arpLevelK, masterGainK;
     juce::Label arpSpeedL, arpLevelL, masterGainL;
+};
+
+// ==========================================
+// DYN : OTT (3バンド) + Soothe  ★Ver2.0 で COLOR から分離
+// ==========================================
+class DynPanel : public WTPanel
+{
+public:
+    explicit DynPanel(juce::AudioProcessorValueTreeState& vts);
+
+    void paint(juce::Graphics& g) override;
+    void resized() override;
+
+private:
+    // OTT グローバル
+    ValueKnob ottDepthK, ottTimeK, ottUpK, ottDownK, ottGateK, ottGainK;
+    juce::Label ottDepthL, ottTimeL, ottUpL, ottDownL, ottGateL, ottGainL;
+
+    // クロスオーバー
+    ValueKnob xLoK, xHiK;
+    juce::Label xLoL, xHiL;
+
+    // 3 バンド個別 (Low / Mid / High)
+    std::array<ValueKnob, 3>   bandUpK, bandDnK, bandGainK;
+    std::array<juce::Label, 3> bandUpL, bandDnL, bandGainL;
+
+    // Soothe
+    ValueKnob sootheDepthK, sootheSelK, sootheShpK, sootheFocK;
+    juce::Label sootheDepthL, sootheSelL, sootheShpL, sootheFocL;
 };
 
 // ==========================================
@@ -313,8 +343,6 @@ public:
 private:
     ValueKnob velSmoothK, velGateNK, velGateSmoothK, trigRanSmoothK, fmRatioK;
     juce::Label velSmoothL, velGateNL, velGateSmoothL, trigRanSmoothL, fmRatioL;
-
-    std::unique_ptr<GlowToggle> velBip, velGateBip, trigRanBip;
 
     juce::ComboBox themeC; juce::Label themeL;
 };

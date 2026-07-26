@@ -9,10 +9,12 @@
 #include <mutex>
 #include <algorithm>
 #include <cmath>
+#include "DynamicsEngine.h" // ★Ver2.0: OttMultiband / SootheResonance
 
 // ==============================================================================
-// True OTT Module
+// True OTT Module (★Ver2.0 で OttMultiband へ置き換え済み。参考用に残置・未使用)
 // ==============================================================================
+#if 0
 class TrueOTT
 {
 public:
@@ -119,6 +121,7 @@ private:
         return envState;
     }
 };
+#endif // TrueOTT (旧実装)
 
 // ==============================================================================
 // Sparkle Arp Module
@@ -311,7 +314,8 @@ public:
         convEngineA.prepare(spec); convEngineB.prepare(spec);
         preFilterL.prepare(spec); preFilterR.prepare(spec);
         postFilterL.prepare(spec); postFilterR.prepare(spec);
-        trueOtt.prepare(spec);
+        ott.prepare(spec);          // ★Ver2.0
+        soothe.prepare(sampleRate); // ★Ver2.0
         sparkleArp.prepare(sampleRate);
         wetBufferA.setSize(2, samplesPerBlock); wetBufferB.setSize(2, samplesPerBlock);
     }
@@ -367,9 +371,13 @@ public:
         const int myJobId = ++irGenJobId;
         const double sr = currentSampleRate;
 
+        // ★ Ver2.0: TILT / SPREAD は生成時に確定させる（生成中に変わらないよう値をコピー）
+        const float tiltAmt = tiltParam.load();
+        const float spreadAmt = spreadParam.load();
+
         threadPool.removeAllJobs(true, 10); // ★ 修正: 専用プールから安全にキル
 
-        threadPool.addJob([this, optimizedNotes, attackMs, decayMs, irType, sr, myJobId]() { // ★ 専用プールを利用
+        threadPool.addJob([this, optimizedNotes, attackMs, decayMs, irType, sr, myJobId, tiltAmt, spreadAmt]() {
             if (myJobId != irGenJobId.load()) return;
 
             float actualDecayMs = std::max(100.0f, decayMs);
@@ -399,7 +407,7 @@ public:
                 if (irType == 0) {
                     for (size_t n = 0; n < optimizedNotes.size(); ++n) {
                         float phL = phases[n];
-                        float phR = phases[n] + getPhaseOffset(n, 1); phR -= static_cast<int>(phR);
+                        float phR = phases[n] + getPhaseOffset(n, 1, spreadAmt); phR -= static_cast<int>(phR);
 
                         float sawL = 2.0f * phL - 1.0f;
                         float sawR = 2.0f * phR - 1.0f;
@@ -422,7 +430,7 @@ public:
                     float duty = 0.5f - 0.2f * timeRatio;
                     for (size_t n = 0; n < optimizedNotes.size(); ++n) {
                         float phL = phases[n];
-                        float phR = phases[n] + getPhaseOffset(n, 1); phR -= static_cast<int>(phR);
+                        float phR = phases[n] + getPhaseOffset(n, 1, spreadAmt); phR -= static_cast<int>(phR);
 
                         float pwmL = (phL < duty) ? 1.0f : -1.0f;
                         float pwmR = (phR < duty) ? 1.0f : -1.0f;
@@ -446,7 +454,7 @@ public:
                     float modDepth = 1.5f * (1.0f - timeRatio * 0.7f);
                     for (size_t n = 0; n < optimizedNotes.size(); ++n) {
                         float phL = phases[n];
-                        float phR = phases[n] + getPhaseOffset(n, 1); phR -= static_cast<int>(phR);
+                        float phR = phases[n] + getPhaseOffset(n, 1, spreadAmt); phR -= static_cast<int>(phR);
                         float pPiL = phL * juce::MathConstants<float>::twoPi;
                         float pPiR = phR * juce::MathConstants<float>::twoPi;
 
@@ -467,7 +475,7 @@ public:
                 else if (irType == 3) {
                     for (size_t n = 0; n < optimizedNotes.size(); ++n) {
                         float phL = phases[n];
-                        float phR = phases[n] + getPhaseOffset(n, 1); phR -= static_cast<int>(phR);
+                        float phR = phases[n] + getPhaseOffset(n, 1, spreadAmt); phR -= static_cast<int>(phR);
                         float pPiL = phL * juce::MathConstants<float>::twoPi;
                         float pPiR = phR * juce::MathConstants<float>::twoPi;
 
@@ -499,7 +507,7 @@ public:
                 else if (irType == 4) {
                     for (size_t n = 0; n < optimizedNotes.size(); ++n) {
                         float phL = phases[n];
-                        float phR = phases[n] + getPhaseOffset(n, 1); phR -= static_cast<int>(phR);
+                        float phR = phases[n] + getPhaseOffset(n, 1, spreadAmt); phR -= static_cast<int>(phR);
                         float pPiL = phL * juce::MathConstants<float>::twoPi;
                         float pPiR = phR * juce::MathConstants<float>::twoPi;
 
@@ -520,6 +528,98 @@ public:
                     sampleL *= norm * 0.6f;
                     sampleR *= norm * 0.6f;
                 }
+                // ==================================================================
+                // ★ Ver2.0: 煌びやか / メタリック系アルゴリズムを追加
+                // ==================================================================
+                else if (irType == 5) {
+                    // --- Metallic Bar: 金属棒の非整数倍音モード（強いメタリック感）---
+                    // 自由振動する棒の理論モード比。整数倍音でないため「鐘・金属」の質感になる。
+                    static const float barModes[6]   = { 1.0f, 2.756f, 5.404f, 8.933f, 13.34f, 18.64f };
+                    static const float barAmps[6]    = { 1.0f, 0.62f,  0.40f,  0.26f,  0.16f,  0.10f  };
+                    // 高次モードほど速く減衰させると、打撃直後だけ金属的に輝く
+                    for (size_t n = 0; n < optimizedNotes.size(); ++n) {
+                        float phL = phases[n];
+                        float phR = phases[n] + getPhaseOffset(n, 1, spreadAmt); phR -= static_cast<int>(phR);
+                        float pPiL = phL * juce::MathConstants<float>::twoPi;
+                        float pPiR = phR * juce::MathConstants<float>::twoPi;
+
+                        float vL = 0.0f, vR = 0.0f;
+                        for (int m = 0; m < 6; ++m) {
+                            const float md = std::exp(-timeRatio * (1.2f + (float)m * 2.4f));
+                            const float a = barAmps[m] * md;
+                            vL += std::sin(pPiL * barModes[m]) * a;
+                            vR += std::sin(pPiR * barModes[m]) * a;
+                        }
+                        sampleL += vL;
+                        sampleR += vR;
+                        phases[n] += incs[n]; if (phases[n] >= 1.0f) phases[n] -= 1.0f;
+                    }
+                    sampleL *= norm * 0.62f;
+                    sampleR *= norm * 0.62f;
+                }
+                else if (irType == 6) {
+                    // --- Glass Shimmer: 上方倍音が時間とともに立ち上がる「きらめき」---
+                    // 基音は速く減衰し、+1oct / +2oct / +2oct+5th が遅れて開いてくる。
+                    for (size_t n = 0; n < optimizedNotes.size(); ++n) {
+                        float phL = phases[n];
+                        float phR = phases[n] + getPhaseOffset(n, 1, spreadAmt); phR -= static_cast<int>(phR);
+                        float pPiL = phL * juce::MathConstants<float>::twoPi;
+                        float pPiR = phR * juce::MathConstants<float>::twoPi;
+
+                        // 基音: 速く減衰
+                        const float baseAmp = std::exp(-timeRatio * 5.0f);
+                        // 上方成分: 遅れて立ち上がり、ゆっくり減衰
+                        const float riseAmp = (1.0f - std::exp(-timeRatio * 6.0f)) * std::exp(-timeRatio * 1.4f);
+
+                        float vL = std::sin(pPiL) * baseAmp;
+                        float vR = std::sin(pPiR) * baseAmp;
+
+                        vL += (std::sin(pPiL * 2.0f) * 0.55f
+                             + std::sin(pPiL * 3.0f) * 0.34f
+                             + std::sin(pPiL * 4.0f) * 0.42f
+                             + std::sin(pPiL * 6.0f) * 0.22f
+                             + std::sin(pPiL * 8.0f) * 0.16f) * riseAmp;
+                        vR += (std::sin(pPiR * 2.0f) * 0.55f
+                             + std::sin(pPiR * 3.0f) * 0.34f
+                             + std::sin(pPiR * 4.0f) * 0.42f
+                             + std::sin(pPiR * 6.0f) * 0.22f
+                             + std::sin(pPiR * 8.0f) * 0.16f) * riseAmp;
+
+                        sampleL += vL;
+                        sampleR += vR;
+                        phases[n] += incs[n]; if (phases[n] >= 1.0f) phases[n] -= 1.0f;
+                    }
+                    sampleL *= norm * 0.58f;
+                    sampleR *= norm * 0.58f;
+                }
+                else if (irType == 7) {
+                    // --- Ring Sparkle: リングモジュレーションで和音同士の和音/差音を作る ---
+                    // 学習した和音の音程差そのものが非整数の輝きになるため、
+                    // コードごとに違うメタリックな色が出る。
+                    for (size_t n = 0; n < optimizedNotes.size(); ++n) {
+                        float phL = phases[n];
+                        float phR = phases[n] + getPhaseOffset(n, 1, spreadAmt); phR -= static_cast<int>(phR);
+                        float pPiL = phL * juce::MathConstants<float>::twoPi;
+                        float pPiR = phR * juce::MathConstants<float>::twoPi;
+
+                        // キャリア (基音 + 2倍) × モジュレータ (3.7 倍 = 非整数)
+                        const float carL = std::sin(pPiL) + std::sin(pPiL * 2.0f) * 0.5f;
+                        const float carR = std::sin(pPiR) + std::sin(pPiR * 2.0f) * 0.5f;
+                        const float modL = std::sin(pPiL * 3.7f);
+                        const float modR = std::sin(pPiR * 3.7f);
+
+                        // リング成分は時間とともに増え、最後に消える
+                        const float ringAmt = std::min(1.0f, timeRatio * 3.0f) * std::exp(-timeRatio * 2.0f);
+                        const float dryAmt = std::exp(-timeRatio * 4.0f);
+
+                        sampleL += carL * dryAmt + (carL * modL) * ringAmt * 1.3f;
+                        sampleR += carR * dryAmt + (carR * modR) * ringAmt * 1.3f;
+
+                        phases[n] += incs[n]; if (phases[n] >= 1.0f) phases[n] -= 1.0f;
+                    }
+                    sampleL *= norm * 0.6f;
+                    sampleR *= norm * 0.6f;
+                }
 
                 float clippedL = std::tanh(sampleL * 4.0f);
                 float clippedR = std::tanh(sampleR * 4.0f);
@@ -532,6 +632,31 @@ public:
                 outR[i] = clippedR * atkFade * decFade * 0.025f;
             }
 
+            // ★ Ver2.0: TILT — IR 全体の明暗を 1 次シェルビングで傾ける。
+            //   +1 で高域が持ち上がり「煌びやか」に、-1 で丸く太くなる。
+            if (std::abs(tiltAmt) > 0.01f)
+            {
+                const float cutoffHz = 900.0f;
+                const float a = std::exp(-2.0f * juce::MathConstants<float>::pi * cutoffHz / (float)sr);
+                float lpL = 0.0f, lpR = 0.0f;
+                const float t = juce::jlimit(-1.0f, 1.0f, tiltAmt);
+                // t>0: 高域(=入力-LP)を強調 / t<0: 低域(=LP)を強調
+                const float hiGain = 1.0f + juce::jmax(0.0f, t) * 2.2f;
+                const float loGain = 1.0f + juce::jmax(0.0f, -t) * 1.6f;
+                const float hiCut  = 1.0f - juce::jmax(0.0f, -t) * 0.55f;
+                const float loCut  = 1.0f - juce::jmax(0.0f, t) * 0.45f;
+
+                for (int i = 0; i < numSamples; ++i)
+                {
+                    lpL = a * lpL + (1.0f - a) * outL[i];
+                    lpR = a * lpR + (1.0f - a) * outR[i];
+                    const float hiL = outL[i] - lpL;
+                    const float hiR = outR[i] - lpR;
+                    outL[i] = lpL * loGain * loCut + hiL * hiGain * hiCut;
+                    outR[i] = lpR * loGain * loCut + hiR * hiGain * hiCut;
+                }
+            }
+
             if (activeEngineIsA.load()) convEngineB.loadImpulseResponse(std::move(tempIR), sr, juce::dsp::Convolution::Stereo::yes, juce::dsp::Convolution::Trim::no, juce::dsp::Convolution::Normalise::no);
             else convEngineA.loadImpulseResponse(std::move(tempIR), sr, juce::dsp::Convolution::Stereo::yes, juce::dsp::Convolution::Trim::no, juce::dsp::Convolution::Normalise::no);
 
@@ -540,11 +665,20 @@ public:
             });
     }
 
-    void setOttParameters(float depth, float time, float up, float down, float gainDb) { trueOtt.setParameters(depth, time, up, down, gainDb); }
+    // ★ Ver2.0: IR の音色整形。値を変えたら IR を作り直す必要があるため、
+    //   GUI 側は Attack/Decay/Type と同じく変更時に finishLearningAndGenerate を呼ぶ。
+    void setToneShaping(float tilt, float spread) noexcept
+    {
+        tiltParam.store(juce::jlimit(-1.0f, 1.0f, tilt));
+        spreadParam.store(juce::jlimit(0.0f, 2.0f, spread));
+    }
 
-    void setSootheParameters(float depth, float time, float selectivity, float sharpness, float focus) {
-        sootheDepth = depth; sootheTime = time;
-        sootheSelectivity = selectivity; sootheSharpness = sharpness; sootheFocus = focus;
+    // ★ Ver2.0: NextGenKick2 相当の 3 バンド OTT
+    void setOttParameters(const OttMultiband::Params& p) { ott.setParameters(p); }
+
+    // ★ Ver2.0: 実装済みのレゾナンス抑制へ接続（従来は値を保持するだけで音に影響しなかった）
+    void setSootheParameters(float depth, float selectivity, float sharpness, float focus) {
+        soothe.setParameters(depth, selectivity, sharpness, focus);
     }
 
     void setArpParameters(int wave, int mode, float speedHz, int pitch, float level) { sparkleArp.setParameters(wave, mode, speedHz, pitch, level); }
@@ -623,7 +757,8 @@ public:
     }
 
     void processDynamics(juce::AudioBuffer<float>& buffer) {
-        trueOtt.process(buffer);
+        ott.process(buffer);
+        soothe.process(buffer); // ★Ver2.0
     }
 
 private:
@@ -638,19 +773,22 @@ private:
 
     juce::AudioBuffer<float> wetBufferA, wetBufferB;
     juce::dsp::StateVariableTPTFilter<float> preFilterL, preFilterR, postFilterL, postFilterR;
-    TrueOTT trueOtt;
+    OttMultiband ott;        // ★Ver2.0
+    SootheResonance soothe;  // ★Ver2.0
     SparkleArp sparkleArp;
+
+    // ★ Ver2.0: IR 生成時の音色整形パラメータ
+    std::atomic<float> tiltParam{ 0.0f };
+    std::atomic<float> spreadParam{ 1.0f };
 
     std::atomic<bool> activeEngineIsA{ true };
     float fadeVolA = 1.0f, fadeVolB = 0.0f, fadeTargetA = 1.0f, fadeTargetB = 0.0f, mix = 0.0f;
     float irVolumeLinear = 1.0f;
 
-    float sootheDepth = 0.0f, sootheTime = 0.0f;
-    float sootheSelectivity = 0.5f, sootheSharpness = 0.5f, sootheFocus = 0.0f;
-
-    static inline float getPhaseOffset(size_t noteIndex, int channel)
+    // ★ Ver2.0: SPREAD ノブでステレオの広がり量を可変に（0 = モノラル寄り、1 = 従来の約2倍）
+    static inline float getPhaseOffset(size_t noteIndex, int channel, float spreadAmt)
     {
-        const float spread = 0.07f;
+        const float spread = 0.07f * juce::jlimit(0.0f, 2.0f, spreadAmt);
         float base = static_cast<float>(noteIndex) * spread;
         return (channel == 0) ? base : (1.0f - base);
     }
