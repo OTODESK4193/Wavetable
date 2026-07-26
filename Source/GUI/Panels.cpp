@@ -774,6 +774,23 @@ FxPanel::FxPanel(juce::AudioProcessorValueTreeState& vts) : WTPanel(vts)
         addAndMakeVisible(downBtn[e]);
         upBtn[e].onClick   = [this, e] { moveEffect(e, -1); };
         downBtn[e].onClick = [this, e] { moveEffect(e, +1); };
+
+        // ★ Ver2.0: プリセットボタン（LIFT-X の CURVES ボタンと同じ操作感）
+        presetBtn[e].setButtonText("PRESET");
+        addAndMakeVisible(presetBtn[e]);
+        presetBtn[e].onClick = [this, e]
+        {
+            static const char* titles[kNumFx] = { "CHORUS", "DELAY", "REVERB", "AMP" };
+            const std::vector<FxPresets::Preset>* list = nullptr;
+            switch (e)
+            {
+                case 0: list = &FxPresets::chorus(); break;
+                case 1: list = &FxPresets::delay();  break;
+                case 2: list = &FxPresets::reverb(); break;
+                default: list = &FxPresets::amp();   break;
+            }
+            FxPresets::showMenu(&presetBtn[e], apvts, *list, titles[e]);
+        };
     }
 
     readOrder();
@@ -833,6 +850,7 @@ void FxPanel::layoutCard(int effectId, int y)
 {
     const int w = getWidth();
     cardOn[effectId]->setBounds(120, y + 12, 70, 24);
+    presetBtn[effectId].setBounds(w - 190, y + 42, 84, 22); // ★Ver2.0
     upBtn[effectId]  .setBounds(w - 96, y + 12, 32, 24);
     downBtn[effectId].setBounds(w - 58, y + 12, 32, 24);
 
@@ -1031,6 +1049,19 @@ DynPanel::DynPanel(juce::AudioProcessorValueTreeState& vts) : WTPanel(vts)
     addKnob(sootheSelK,   sootheSelL,   "SELECT", "soothe_sel",   col);
     addKnob(sootheShpK,   sootheShpL,   "SHARP",  "soothe_shp",   col);
     addKnob(sootheFocK,   sootheFocL,   "FOCUS",  "soothe_foc",   col);
+
+    // ★ Ver2.0: プリセット（LIFT-X の CURVES ボタンと同じ操作感）
+    addAndMakeVisible(ottPresetBtn);
+    ottPresetBtn.onClick = [this]
+    {
+        FxPresets::showMenu(&ottPresetBtn, apvts, FxPresets::ott(), "OTT");
+    };
+
+    addAndMakeVisible(soothePresetBtn);
+    soothePresetBtn.onClick = [this]
+    {
+        FxPresets::showMenu(&soothePresetBtn, apvts, FxPresets::soothe(), "SOOTHE");
+    };
 }
 
 void DynPanel::paint(juce::Graphics& g)
@@ -1075,6 +1106,10 @@ void DynPanel::resized()
 
     placeKnob(xLoK, xLoL, 520, r1);
     placeKnob(xHiK, xHiL, 598, r1);
+
+    // ★ Ver2.0: プリセットボタン
+    ottPresetBtn.setBounds(700, r1 + 16, 90, 24);
+    soothePresetBtn.setBounds(360, 262, 90, 24);
 
     // Row 2: バンド個別 (ラベル下端 = 156 + 66 + 15 = 237)
     const int r2 = 156;
@@ -1167,6 +1202,21 @@ ConfigPanel::ConfigPanel(juce::AudioProcessorValueTreeState& vts) : WTPanel(vts)
     addCombo(themeC, themeL, "COLOR THEME", WTColors::getThemeNames(), "colorTheme");
 }
 
+// ★ Ver2.0: 選択中の Key + Scale の構成音を表示する
+void ConfigPanel::panelTimerTick()
+{
+    const int key  = juce::jlimit(0, 11, (int)apvts.getRawParameterValue("scale_key")->load());
+    const int type = juce::jlimit(0, ScaleQuantizer::numScales() - 1,
+                                  (int)apvts.getRawParameterValue("scale_type")->load());
+
+    if (key == lastScaleKey && type == lastScaleType) return;
+
+    lastScaleKey = key;
+    lastScaleType = type;
+    scaleNotesText = ScaleQuantizer::getNoteNames(key, type);
+    repaint(20, 190, 900, 34);
+}
+
 void ConfigPanel::paint(juce::Graphics& g)
 {
     drawSection(g, "VELOCITY",  20,   6, 230, WTColors::accentMod);
@@ -1176,17 +1226,26 @@ void ConfigPanel::paint(juce::Graphics& g)
     drawSection(g, "MASTER PITCH  /  SCALE QUANTIZE", 20, 132, 620, WTColors::accentMaster);
     drawSection(g, "APPEARANCE", 700, 132, 400, WTColors::accentMaster);
 
+    // ★ Ver2.0: 選択中スケールの構成音
+    g.setColour(WTColors::textDim.withAlpha(0.8f));
+    g.setFont(juce::Font(juce::FontOptions(10.0f, juce::Font::bold)));
+    g.drawText("NOTES", 20, 194, 60, 14, juce::Justification::centredLeft);
+
+    g.setColour(WTColors::accentMaster);
+    g.setFont(juce::Font(juce::FontOptions(15.0f, juce::Font::bold)));
+    g.drawText(scaleNotesText, 20, 208, 620, 20, juce::Justification::centredLeft);
+
     g.setColour(WTColors::textDim.withAlpha(0.75f));
     g.setFont(juce::Font(juce::FontOptions(10.5f)));
-    g.drawText("Snaps M.PITCH (MAIN tab, -24..+24 st) to the nearest note of the selected key and scale.",
-               20, 226, 620, 16, juce::Justification::centredLeft);
+    g.drawText("Snaps the played MIDI note + M.PITCH (-24..+24 st) to the nearest note above.",
+               20, 236, 620, 16, juce::Justification::centredLeft);
     g.drawText("Modulation routed to PRF: M.Pitch is quantised as well, giving stepped pitch runs.",
-               20, 242, 620, 16, juce::Justification::centredLeft);
+               20, 252, 620, 16, juce::Justification::centredLeft);
 
     g.drawText("Theme changes are display-only and never affect audio processing.",
-               700, 226, 460, 16, juce::Justification::centredLeft);
+               700, 236, 460, 16, juce::Justification::centredLeft);
     g.drawText("Reopen the plugin window if some elements keep the previous colours.",
-               700, 242, 460, 16, juce::Justification::centredLeft);
+               700, 252, 460, 16, juce::Justification::centredLeft);
 }
 
 void ConfigPanel::resized()

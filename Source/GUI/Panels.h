@@ -12,6 +12,7 @@
 
 #include "../PluginProcessor.h"
 #include "../Logic/ScaleQuantizer.h" // ★Ver2.0
+#include "FxPresets.h"               // ★Ver2.0
 #include "PanelBase.h"
 #include "ColorPalette.h"
 #include "ValueKnob.h"
@@ -263,6 +264,7 @@ private:
 
     std::array<GlowToggle*, kNumFx> cardOn {};
     juce::TextButton upBtn[kNumFx], downBtn[kNumFx];
+    juce::TextButton presetBtn[kNumFx]; // ★Ver2.0 プリセット
 
     static constexpr int kCardH = 104;
     int curOrder[kNumFx] = { 0, 1, 2, 3 };
@@ -332,6 +334,10 @@ private:
     // Soothe
     ValueKnob sootheDepthK, sootheSelK, sootheShpK, sootheFocK;
     juce::Label sootheDepthL, sootheSelL, sootheShpL, sootheFocL;
+
+    // ★ Ver2.0: プリセット
+    juce::TextButton ottPresetBtn { "PRESET" };
+    juce::TextButton soothePresetBtn { "PRESET" };
 };
 
 // ==========================================
@@ -351,9 +357,12 @@ private:
     juce::Label velSmoothL, velGateNL, velGateSmoothL, trigRanSmoothL, fmRatioL;
 
     // ★ Ver2.0: Master Pitch のスケール量子化 (LIFT-X 移植)
+    void panelTimerTick() override; // 構成音表示の更新
     std::unique_ptr<GlowToggle> scaleOn;
     juce::ComboBox scaleKeyC, scaleTypeC;
     juce::Label scaleKeyL, scaleTypeL;
+    juce::String scaleNotesText;
+    int lastScaleKey = -1, lastScaleType = -1;
 
     juce::ComboBox themeC; juce::Label themeL;
 };

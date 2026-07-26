@@ -16,6 +16,7 @@
 // ==========================================
 #pragma once
 
+#include <JuceHeader.h> // ★Ver2.0: getNoteNames() で juce::String を使う
 #include <array>
 #include <cmath>
 
@@ -134,6 +135,24 @@ namespace ScaleQuantizer
         static const char* names[12] = { "C", "C#", "D", "D#", "E", "F",
                                          "F#", "G", "G#", "A", "A#", "B" };
         return names[((root % 12) + 12) % 12];
+    }
+
+    // ------------------------------------------------------------
+    // ★ Ver2.0 追加: Key + Scale の構成音名を "C, D, E, ..." の形で返す（GUI 表示用）。
+    // ------------------------------------------------------------
+    inline juce::String getNoteNames(int rootNote, int scaleIndex)
+    {
+        const auto& scales = getScales();
+        if (scaleIndex < 0 || scaleIndex >= (int)scales.size()) return {};
+
+        const auto& s = scales[(size_t)scaleIndex];
+        const int root = ((rootNote % 12) + 12) % 12;
+
+        juce::StringArray names;
+        for (int i = 0; i < s.size; ++i)
+            names.add(keyName(root + s.degrees[(size_t)i]));
+
+        return names.joinIntoString(" ");
     }
 
     // ------------------------------------------------------------

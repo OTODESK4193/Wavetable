@@ -11,6 +11,18 @@ namespace
     constexpr float kDotSpacingY = 6.0f;   // ドットの縦間隔
     constexpr float kDotRadius   = 2.2f;   // 波形ドット半径
     constexpr float kPeakDecay   = 0.72f;  // ピーク保持の減衰係数（60Hz）
+
+    // ★ Ver2.0: OUTPUT の表示スケール。
+    //   下限を -54dB とし、0dBFS でちょうど枠の上端に届くようにする。
+    //   これで -20dB 付近の実用音量でも高さ 63% 程度になり、しっかり見える。
+    constexpr float kScopeFloorDb = -54.0f;
+
+    inline float linearToNorm(float lin) noexcept
+    {
+        if (lin <= 1.0e-6f) return 0.0f;
+        const float db = juce::Decibels::gainToDecibels(lin, kScopeFloorDb);
+        return juce::jlimit(0.0f, 1.0f, (db - kScopeFloorDb) / -kScopeFloorDb);
+    }
 }
 
 DotScopeComponent::DotScopeComponent(float* outDataPtr) : outputData(outDataPtr)
@@ -152,7 +164,11 @@ void DotScopeComponent::drawOutputDots(juce::Graphics& g, juce::Rectangle<float>
         float peak = 0.0f;
         for (int b = binStart; b <= binEnd; ++b)
             peak = juce::jmax(peak, std::abs(outputData[b]));
-        peak = juce::jlimit(0.0f, 1.2f, peak);
+
+        // ★ Ver2.0: リニアのままだと -20dB(=0.1) で高さが 10% しかなく、
+        //   実用音量帯でほとんど描画されなかった。dB スケールへ変換する。
+        //   kScopeFloorDb .. 0dB を 0..1 にマップし、0dB でちょうど枠いっぱいになる。
+        peak = juce::jlimit(0.0f, 1.0f, linearToNorm(peak));
 
         // ピークホールド＋減衰（カクつきを抑え、Granular 風の残像感を出す）
         float& held = colPeak[(size_t)col];

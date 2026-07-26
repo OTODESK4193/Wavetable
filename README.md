@@ -370,3 +370,70 @@ DYN タブを選ぶと OUTPUT 欄が 2 等分され、左右にダイナミク�
 
 > なお **WT PITCH / SUB PITCH は量子化の対象外**。これらはオシレータ単位の固定インターバル
 > （第 2 オシレータのチューニングに相当）として、量子化後のピッチに対して加算される。
+
+---
+
+## Ver 2.0 — 仕上げ
+
+### Reverb が長くならなかった問題（重要な修正）
+
+原因は残響長の正規化係数だった。
+
+```cpp
+// 旧
+const float combInGain = 0.15f;
+const float wetMakeup  = (1.0f - combFb) * 3.0f;
+```
+
+`combFb` は DECAY 0..1 で 0.70..0.985 に変化する。DECAY 全開では
+`wetMakeup = (1 − 0.985) × 3 = 0.045` となり、`combInGain` と合わせて実質 **−43dB**。
+つまり **DECAY を上げるほどウェットが小さくなり、長い残響がほぼ聴こえなくなっていた**。
+
+この式は「定常入力に対するコムのゲイン `1/(1−fb)`」を打ち消すためのものだが、
+リバーブの実体はインパルス応答（減衰する尾）なので、過剰補正になっていた。
+
+```cpp
+// 新
+const float combInGain = 0.25f;
+const float wetMakeup  = 1.0f / (1.0f + combFb * 1.2f); // 約 0.46..0.54（ほぼ一定）
+```
+
+さらに **SIZE がコムの遅延長に効いていなかった**（拡散オールパスの feedback にしか
+掛かっておらず、部屋の大きさが変わらなかった）ため、コム長を可変にした。
+バッファを最大長で確保し、読み出し位置を `基準長 × (0.4 〜 1.6)` で動かしている。
+
+これで SIZE / DECAY 全開時は 20 秒以上の残響が得られる。
+
+### OUTPUT（Dynamic Stream）の表示スケール
+
+リニア振幅をそのまま高さにしていたため、−20dB（＝0.1）では高さが 10% しかなく、
+実用音量帯でほとんど描画されなかった。**−54dB 〜 0dBFS を 0..1 にマップする dB スケール**へ変更。
+
+- −20dB → 高さ 63%
+- −6dB  → 高さ 89%
+- 0dBFS → 枠の上端ちょうど（振り切れない）
+
+### スケールの構成音表示
+
+CONFIG タブの KEY / SCALE を変えると、その下に構成音が `C D E F G A B` のように表示される。
+`ScaleQuantizer::getNoteNames()` を追加し、パネルのタイマーで変更を検出して更新している
+（変わったときだけ再描画するので負荷はほぼゼロ）。
+
+### FX / OTT / SOOTHE の汎用プリセット
+
+LIFT-X の CurveEditor "CURVES" ボタンと同じ操作感で、**PRESET ボタン → ポップアップメニュー**から
+関連パラメータを一括適用できるようにした。APVTS の `setValueNotifyingHost()` で書き換えるので、
+ホストのオートメーションや Undo とも整合する。
+
+| 対象 | プリセット |
+|---|---|
+| CHORUS | Subtle Width / Classic / Lush Ensemble / Slow Drift / Vibrato / Off |
+| DELAY | Slapback / Short Tight / Eighth Note / Ping-Pong / Dub Echo / Ambient Wash / Off |
+| REVERB | Tight Room / Plate / Hall / Cathedral / Infinite Wash / Off |
+| AMP | Stack Clean / Stack Crunch / Modern Tight / Modern Heavy / Vintage Warm / Parallel Grit / Off |
+| OTT | Gentle Glue / Classic OTT / Aggressive / Bass Focus / Air Lift / Clean Up Only / Bypass |
+| SOOTHE | Light Polish / De-Harsh / Tame Low Mids / Surgical / Heavy Smooth / Bypass |
+
+プリセットに含まれないパラメータは触らない設計なので、
+「Mix だけ自分の値を残したい」といった使い方もできる。
+全 40 個のパラメータ ID とその値がレンジ内に収まっていることは機械検証済み。
