@@ -20,6 +20,12 @@ public:
     // ウェーブテーブルの単一サイクル波形（512点にリサンプルして保持）
     void updateStaticWave(const float* data, int size);
 
+    // ★ Ver2.0: OUTPUT カードの矩形（ローカル座標）。フィルターカーブを重ねる位置に使う。
+    juce::Rectangle<int> getOutputAreaBounds() const;
+
+    // ★ Ver2.0: OUTPUT を隠してフィルターカーブに譲る
+    void setOutputVisible(bool shouldBeVisible);
+
 private:
     void timerCallback() override;
     void paint(juce::Graphics& g) override;
@@ -34,6 +40,7 @@ private:
     std::array<float, kMaxCols>   colPeak {};   // 減衰保持されたカラムピーク
 
     float* outputData = nullptr;
+    bool   outputVisible = true; // ★Ver2.0
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(DotScopeComponent)
 };

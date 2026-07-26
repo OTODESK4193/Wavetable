@@ -1,0 +1,191 @@
+// ==========================================
+// File: FilterCurve.h
+// FILTER タブ選択時に OUTPUT 欄へ重ねて表示するフィルター応答カーブ。
+//   - FILTER A / B の周波数特性をノブと同期して描画
+//   - 特性の計算は DualFilterEngine::getMagnitudeForFrequency() を共有するため、
+//     実際に鳴っている音と必ず一致する（GUI 用の別式を持たない）
+//   - 変調（Matrix）が掛かっている場合は変調後のカットオフで描く
+// ==========================================
+#pragma once
+
+#include <JuceHeader.h>
+#include <array>
+#include <cmath>
+
+#include "../PluginProcessor.h"
+#include "../DSP/DualFilterEngine.h"
+#include "ColorPalette.h"
+
+class FilterCurveComponent : public juce::Component,
+                             private juce::Timer
+{
+public:
+    explicit FilterCurveComponent(WavetableAudioProcessor& p) : proc(p)
+    {
+        setInterceptsMouseClicks(false, false);
+        startTimerHz(30);
+    }
+
+    ~FilterCurveComponent() override { stopTimer(); }
+
+    // 変調後のカットオフを反映させるため、エディタ側から毎フレーム渡してもらう
+    void setModulatedCutoff(float cutoffA, float cutoffB) noexcept
+    {
+        modCutoffA = cutoffA;
+        modCutoffB = cutoffB;
+    }
+
+    void paint(juce::Graphics& g) override
+    {
+        const auto bounds = getLocalBounds().toFloat();
+        if (bounds.getWidth() < 40.0f || bounds.getHeight() < 40.0f) return;
+
+        auto area = bounds.reduced(14.0f, 14.0f);
+        area.removeFromTop(16.0f); // ラベル分の余白
+
+        drawGrid(g, area);
+
+        auto& apvts = proc.getAPVTS();
+        const double sr = proc.getSampleRate() > 1000.0 ? proc.getSampleRate() : 44100.0;
+
+        auto readParams = [&](bool isA)
+        {
+            DualFilterEngine::CurveParams cp;
+            const char* pre = isA ? "flt_a_" : "flt_b_";
+            cp.type    = (int)apvts.getRawParameterValue(juce::String(pre) + "type")->load();
+            cp.cutoff  = isA ? modCutoffA : modCutoffB;
+            cp.res     = apvts.getRawParameterValue(juce::String(pre) + "res")->load();
+            cp.formant = apvts.getRawParameterValue(juce::String(pre) + "formant")->load();
+            cp.combMix = apvts.getRawParameterValue(juce::String(pre) + "combmix")->load();
+            cp.slope24 = apvts.getRawParameterValue(juce::String(pre) + "slope")->load() > 0.5f;
+            cp.sampleRate = sr;
+            return cp;
+        };
+
+        const bool onA = apvts.getRawParameterValue("flt_a_on")->load() > 0.5f;
+        const bool onB = apvts.getRawParameterValue("flt_b_on")->load() > 0.5f;
+
+        if (onA) drawCurve(g, area, readParams(true),  WTColors::accentFilter, "A");
+        if (onB) drawCurve(g, area, readParams(false), WTColors::accentOsc,    "B");
+
+        // 凡例
+        g.setFont(juce::Font(juce::FontOptions(10.0f, juce::Font::bold)));
+        int lx = (int)area.getRight() - 92;
+        if (onA)
+        {
+            g.setColour(WTColors::accentFilter);
+            g.drawText("FILTER A", lx, (int)area.getY() + 2, 88, 13, juce::Justification::centredRight);
+        }
+        if (onB)
+        {
+            g.setColour(WTColors::accentOsc);
+            g.drawText("FILTER B", lx, (int)area.getY() + 16, 88, 13, juce::Justification::centredRight);
+        }
+        if (!onA && !onB)
+        {
+            g.setColour(WTColors::textDim.withAlpha(0.6f));
+            g.setFont(juce::Font(juce::FontOptions(14.0f, juce::Font::bold)));
+            g.drawText("BOTH FILTERS BYPASSED", area, juce::Justification::centred);
+        }
+    }
+
+private:
+    void timerCallback() override { repaint(); }
+
+    static constexpr float kDbTop = 24.0f;
+    static constexpr float kDbBottom = -48.0f;
+
+    static float freqToX(float f, juce::Rectangle<float> r) noexcept
+    {
+        // 20Hz .. 20kHz を 3 ディケードで対数配置
+        const float t = std::log10(juce::jlimit(20.0f, 20000.0f, f) / 20.0f) / 3.0f;
+        return r.getX() + t * r.getWidth();
+    }
+
+    static float dbToY(float db, juce::Rectangle<float> r) noexcept
+    {
+        return juce::jmap(juce::jlimit(kDbBottom, kDbTop, db), kDbTop, kDbBottom, r.getY(), r.getBottom());
+    }
+
+    void drawGrid(juce::Graphics& g, juce::Rectangle<float> r)
+    {
+        // 0dB ライン
+        g.setColour(WTColors::text.withAlpha(0.16f));
+        const float y0 = dbToY(0.0f, r);
+        g.drawHorizontalLine((int)y0, r.getX(), r.getRight());
+
+        g.setFont(juce::Font(juce::FontOptions(9.0f)));
+        g.setColour(WTColors::textDim.withAlpha(0.8f));
+        g.drawText("0dB", (int)r.getX() + 2, (int)y0 - 11, 32, 10, juce::Justification::left);
+
+        static const float dbLines[] = { 12.0f, -12.0f, -24.0f, -36.0f };
+        for (float db : dbLines)
+        {
+            const float y = dbToY(db, r);
+            g.setColour(WTColors::grid);
+            g.drawHorizontalLine((int)y, r.getX(), r.getRight());
+            g.setColour(WTColors::textDim.withAlpha(0.5f));
+            g.drawText(juce::String((int)db), (int)r.getX() + 2, (int)y - 11, 32, 10, juce::Justification::left);
+        }
+
+        static const float freqs[] = { 100.0f, 500.0f, 1000.0f, 5000.0f, 10000.0f };
+        static const char* labels[] = { "100", "500", "1k", "5k", "10k" };
+        for (int i = 0; i < 5; ++i)
+        {
+            const float x = freqToX(freqs[i], r);
+            g.setColour(WTColors::grid);
+            g.drawVerticalLine((int)x, r.getY(), r.getBottom());
+            g.setColour(WTColors::textDim.withAlpha(0.6f));
+            g.drawText(labels[i], (int)x + 2, (int)r.getBottom() - 12, 40, 10, juce::Justification::left);
+        }
+    }
+
+    void drawCurve(juce::Graphics& g, juce::Rectangle<float> r,
+                   const DualFilterEngine::CurveParams& cp,
+                   juce::Colour colour, const char* /*tag*/)
+    {
+        const int numPoints = juce::jlimit(64, 384, (int)r.getWidth());
+
+        juce::Path curve;
+        for (int i = 0; i < numPoints; ++i)
+        {
+            const float t = (float)i / (float)(numPoints - 1);
+            const float freq = 20.0f * std::pow(1000.0f, t);
+            const float mag = DualFilterEngine::getMagnitudeForFrequency(freq, cp);
+            const float db = juce::Decibels::gainToDecibels(juce::jmax(1.0e-6f, mag), -120.0f);
+            const float x = r.getX() + t * r.getWidth();
+            const float y = dbToY(db, r);
+
+            if (i == 0) curve.startNewSubPath(x, y);
+            else        curve.lineTo(x, y);
+        }
+
+        // 下部グラデーション
+        juce::Path fill = curve;
+        fill.lineTo(r.getRight(), r.getBottom());
+        fill.lineTo(r.getX(), r.getBottom());
+        fill.closeSubPath();
+
+        juce::ColourGradient grad(colour.withAlpha(0.28f), 0.0f, r.getY(),
+                                  colour.withAlpha(0.02f), 0.0f, r.getBottom(), false);
+        g.setGradientFill(grad);
+        g.fillPath(fill);
+
+        // グロー + 本線
+        g.setColour(colour.withAlpha(0.20f));
+        g.strokePath(curve, juce::PathStrokeType(5.0f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+        g.setColour(colour);
+        g.strokePath(curve, juce::PathStrokeType(1.8f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+
+        // カットオフ位置のマーカー
+        const float cx = freqToX(cp.cutoff, r);
+        g.setColour(colour.withAlpha(0.45f));
+        g.drawVerticalLine((int)cx, r.getY(), r.getBottom());
+    }
+
+    WavetableAudioProcessor& proc;
+    float modCutoffA = 20000.0f;
+    float modCutoffB = 20000.0f;
+
+    JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(FilterCurveComponent)
+};

@@ -82,6 +82,9 @@ public:
 
     ColorIREngine& getColorEngine() { return colorEngine; }
 
+    // ★ Ver2.0: GUI のノブ表示用「変調後ライブ値」（表示専用・ロックフリー）
+    float getLiveDestMod(int dest) const noexcept { return voiceManager.getLiveDestMod(dest); }
+
     std::vector<int> getActiveMidiNotes() {
         std::lock_guard<std::mutex> lock(midiNotesMutex);
         return activeMidiNotes;
@@ -171,6 +174,7 @@ private:
     std::atomic<float>* pDrive = nullptr; std::atomic<float>* pShpAmt = nullptr; std::atomic<float>* pShpRate = nullptr; std::atomic<float>* pShpBit = nullptr;
     std::atomic<float>* pGain = nullptr; std::atomic<float>* pGlide = nullptr; std::atomic<float>* pLegato = nullptr;
     std::atomic<float>* pMasterPitch = nullptr; // ★①マスターピッチ
+    std::atomic<float>* pScaleOn = nullptr; std::atomic<float>* pScaleKey = nullptr; std::atomic<float>* pScaleType = nullptr; // ★Ver2.0
     std::atomic<float>* pVelSens = nullptr;      // ★Velocity感度
     std::atomic<float>* pFmRatio = nullptr; std::atomic<float>* pVelSmooth = nullptr; std::atomic<float>* pVelGateN = nullptr; std::atomic<float>* pVelGateSmooth = nullptr; std::atomic<float>* pTrigRanSmooth = nullptr; // ★Config系
     std::atomic<float>* pAAtk = nullptr; std::atomic<float>* pADec = nullptr; std::atomic<float>* pASus = nullptr; std::atomic<float>* pARel = nullptr;

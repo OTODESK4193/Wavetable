@@ -7,6 +7,7 @@
 #include "AdsrEnvelope.h"
 #include "Lfo.h"
 #include "Mseg.h"
+#include "ScaleQuantizer.h" // ★Ver2.0 (LIFT-X より完全移植)
 
 struct VoiceParams {
     std::atomic<float>* pOscOn = nullptr;
@@ -37,6 +38,9 @@ struct VoiceParams {
     std::atomic<float>* pSubVol = nullptr;
     std::atomic<float>* pSubPitch = nullptr;
     std::atomic<float>* pMasterPitch = nullptr; // ★①マスターピッチ(半音)
+    std::atomic<float>* pScaleOn = nullptr;     // ★Ver2.0 スケール量子化
+    std::atomic<float>* pScaleKey = nullptr;
+    std::atomic<float>* pScaleType = nullptr;
     std::atomic<float>* pVelSens = nullptr;      // ★Velocity感度(0=無効, 1=フル)
     std::atomic<float>* pFmRatio = nullptr;      // ★FM比率
     std::atomic<float>* pVelSmooth = nullptr;    // ★Velソース スムーズ
@@ -442,6 +446,12 @@ public:
         const bool fltAOn_ = p.pFltAOn->load(std::memory_order_relaxed) > 0.5f; // ★Ver2.0
         const bool fltBOn_ = p.pFltBOn->load(std::memory_order_relaxed) > 0.5f;
         dualFilter.setEnabled(fltAOn_, fltBOn_);
+
+        // ★ Ver2.0: Master Pitch のスケール量子化 (LIFT-X 移植)
+        const bool scaleOn_  = p.pScaleOn->load(std::memory_order_relaxed) > 0.5f;
+        const int  scaleKey_ = juce::jlimit(0, 11, (int)p.pScaleKey->load(std::memory_order_relaxed));
+        const int  scaleType_ = juce::jlimit(0, ScaleQuantizer::numScales() - 1,
+                                             (int)p.pScaleType->load(std::memory_order_relaxed));
         // ★Velocity感度: sens=0で常にフル音量、sens=1で音量がVelocityに比例
         float velGain_ = 1.0f - p.pVelSens->load(std::memory_order_relaxed) * (1.0f - currentVelocity);
 
@@ -586,7 +596,29 @@ public:
                 currentFrequency = targetFrequency;
             }
             // ★①マスターピッチ(スムージング付き) + ★MasterPitch宛先(destMods[23], ±12半音=±1oct相当)
-            float cf = currentFrequency * std::exp2(smoothedMasterPitch.getNextValue() * 0.0833333f + destMods[23]);
+            const float semiOffset = smoothedMasterPitch.getNextValue() + destMods[23] * 12.0f;
+            float cf;
+
+            if (scaleOn_)
+            {
+                // ★ Ver2.0: 絶対ピッチ(MIDIノート番号スケール)へ変換してスケールへスナップ。
+                //   出力は階段状になるため、16 サンプルに 1 回の更新で十分（log2 と探索を 1/16 に）。
+                if (--scaleQuantCounter <= 0)
+                {
+                    const float baseHz = juce::jmax(1.0f, currentFrequency);
+                    const float noteF = 69.0f + 12.0f * std::log2(baseHz * (1.0f / 440.0f)) + semiOffset;
+                    const float snapped = ScaleQuantizer::quantize(noteF, scaleKey_, scaleType_);
+                    quantizedFreq = 440.0f * std::exp2((snapped - 69.0f) * 0.0833333f);
+                    scaleQuantCounter = 16;
+                }
+                cf = quantizedFreq;
+            }
+            else
+            {
+                cf = currentFrequency * std::exp2(semiOffset * 0.0833333f);
+                scaleQuantCounter = 0; // 次に ON にした瞬間すぐ反映されるように
+            }
+
             if (cf < 1.0f) cf = 1.0f;
             oscillator.setFrequency(cf);
 
@@ -670,6 +702,9 @@ public:
             outR[i] += sR * aVal * velGain_;
         }
 
+        // ★ Ver2.0: GUI 表示用にブロック最後の変調量を保存（オーディオ処理には影響しない）
+        for (int d = 0; d < kNumDests; ++d) lastDestMods[(size_t)d] = destMods[d];
+
         // エンベロープが完全にリリースし切ったら非アクティブ化
         if (!ampEnv.isActive()) {
             isActive = false;
@@ -679,6 +714,9 @@ public:
     void generateSingleCycle(std::array<float, 512>& buffer) {
         oscillator.generateSingleCycle(buffer);
     }
+
+    // ★ Ver2.0: GUI の「変調後ライブ値」表示用。ブロック最後の変調量を返す。
+    const float* getLastDestMods() const noexcept { return lastDestMods.data(); }
 
 private:
     VoiceParams p;
@@ -721,4 +759,11 @@ private:
     std::array<float, kNumSources> modSourceStates = { 0.0f }; // ★+Velocity/Vel>n/Trig.Ran
     float trigRandomValue = 0.0f;                      // ★Trig.Ran: ノート毎の乱数
     int currentModeA = 0, currentModeB = 0, currentModeC = 0;
+
+    // ★ Ver2.0: スケール量子化のキャッシュ（16 サンプルに 1 回だけ再計算）
+    float quantizedFreq = 440.0f;
+    int   scaleQuantCounter = 0;
+
+    // ★ Ver2.0: GUI 表示用の変調量スナップショット
+    std::array<float, kNumDests> lastDestMods = { 0.0f };
 };

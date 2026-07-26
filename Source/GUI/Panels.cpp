@@ -84,9 +84,9 @@ void MainPanel::paint(juce::Graphics& g)
 {
     drawSection(g, "WAVETABLE",   20,   6, 940, WTColors::accentOsc);
     drawSection(g, "MORPH",       20, 124, 940, WTColors::accentOsc);
-    drawSection(g, "SUB OSC",     20, 242, 250, WTColors::accentEnv);
-    drawSection(g, "FX BYPASS",  290, 242, 190, WTColors::accentFx);
-    drawSection(g, "PERFORMANCE", 500, 242, 640, WTColors::accentMaster);
+    drawSection(g, "SUB OSC",     20, 242, 320, WTColors::accentEnv);
+    drawSection(g, "FX BYPASS",  360, 242, 140, WTColors::accentFx);
+    drawSection(g, "PERFORMANCE", 520, 242, 620, WTColors::accentMaster);
 }
 
 void MainPanel::resized()
@@ -119,21 +119,21 @@ void MainPanel::resized()
         placeKnob(morphShiftK[(size_t)i], morphShiftL[(size_t)i], gx + 140 + kKnobW, r2);
     }
 
-    // --- SUB (row3) ---
+    // --- SUB (row3) : ノブ間隔を kKnobW まで広げて窮屈さを解消 ---
     const int r3 = 266;
-    subOn.setBounds(20, r3 + 22, 56, 24);
-    placeCombo(subWaveL, subWaveC, 84, r3 + 18, 70);
-    placeKnob(subVolK,   subVolL,   162, r3);
-    placeKnob(subPitchK, subPitchL, 162 + 62, r3);
+    subOn.setBounds(20, r3 + 22, 60, 24);
+    placeCombo(subWaveL, subWaveC, 90, r3 + 18, 82);
+    placeKnob(subVolK,   subVolL,   186, r3);
+    placeKnob(subPitchK, subPitchL, 186 + kKnobW, r3);
 
-    // --- FX BYPASS (row3) : 2 x 2 ---
-    fxChoOn.setBounds(290, r3 + 8,  92, 24);
-    fxDlyOn.setBounds(290, r3 + 38, 92, 24);
-    fxRevOn.setBounds(388, r3 + 8,  92, 24);
-    fxAmpOn.setBounds(388, r3 + 38, 92, 24);
+    // --- FX BYPASS (row3) : 2 x 2。文字が読める最小幅まで縮小 ---
+    fxChoOn.setBounds(360, r3 + 8,  66, 24);
+    fxDlyOn.setBounds(360, r3 + 38, 66, 24);
+    fxRevOn.setBounds(432, r3 + 8,  66, 24);
+    fxAmpOn.setBounds(432, r3 + 38, 66, 24);
 
     // --- PERFORMANCE (row3) ---
-    int px = 500;
+    int px = 520;
     placeKnob(gainK,    gainL,    px, r3); px += kKnobW;
     placeKnob(mPitchK,  mPitchL,  px, r3); px += kKnobW;
     placeKnob(polyK,    polyL,    px, r3); px += kKnobW;
@@ -145,21 +145,21 @@ void MainPanel::resized()
     limitOn .setBounds(px + 6, r3 + 38, 88, 24);
 }
 
-void MainPanel::applyModRings(const float* mn, const float* mx)
+void MainPanel::applyModRings(const float* mn, const float* mx, const float* lv)
 {
-    WTUI::applyModRing(posK,    mn[1],  mx[1]);
-    WTUI::applyModRing(fmAmtK,  mn[2],  mx[2]);
-    WTUI::applyModRing(morphAmtK[0],   mn[3], mx[3]);
-    WTUI::applyModRing(morphShiftK[0], mn[4], mx[4]);
-    WTUI::applyModRing(morphAmtK[1],   mn[5], mx[5]);
-    WTUI::applyModRing(morphShiftK[1], mn[6], mx[6]);
-    WTUI::applyModRing(morphAmtK[2],   mn[7], mx[7]);
-    WTUI::applyModRing(morphShiftK[2], mn[8], mx[8]);
-    WTUI::applyModRing(gainK,   mn[13], mx[13]);
-    WTUI::applyModRing(pitchK,  mn[14], mx[14]);
-    WTUI::applyModRing(mPitchK, mn[23], mx[23]);
-    WTUI::applyModRing(pDecayK, mn[24], mx[24]);
-    WTUI::applyModRing(pTimeK,  mn[25], mx[25]);
+    WTUI::applyModRing(posK, mn[1], mx[1], lv[1]);
+    WTUI::applyModRing(fmAmtK, mn[2], mx[2], lv[2]);
+    WTUI::applyModRing(morphAmtK[0], mn[3], mx[3], lv[3]);
+    WTUI::applyModRing(morphShiftK[0], mn[4], mx[4], lv[4]);
+    WTUI::applyModRing(morphAmtK[1], mn[5], mx[5], lv[5]);
+    WTUI::applyModRing(morphShiftK[1], mn[6], mx[6], lv[6]);
+    WTUI::applyModRing(morphAmtK[2], mn[7], mx[7], lv[7]);
+    WTUI::applyModRing(morphShiftK[2], mn[8], mx[8], lv[8]);
+    WTUI::applyModRing(gainK, mn[13], mx[13], lv[13]);
+    WTUI::applyModRing(pitchK, mn[14], mx[14], lv[14]);
+    WTUI::applyModRing(mPitchK, mn[23], mx[23], lv[23]);
+    WTUI::applyModRing(pDecayK, mn[24], mx[24], lv[24]);
+    WTUI::applyModRing(pTimeK, mn[25], mx[25], lv[25]);
 }
 
 // ==========================================================================
@@ -268,18 +268,18 @@ void FilterPanel::resized()
     }
 }
 
-void FilterPanel::applyModRings(const float* mn, const float* mx)
+void FilterPanel::applyModRings(const float* mn, const float* mx, const float* lv)
 {
-    WTUI::applyModRing(cutoffK[0], mn[9],  mx[9]);
-    WTUI::applyModRing(resoK[0],   mn[10], mx[10]);
-    WTUI::applyModRing(cutoffK[1], mn[11], mx[11]);
-    WTUI::applyModRing(resoK[1],   mn[12], mx[12]);
-    WTUI::applyModRing(driveK,  mn[15], mx[15]);
-    WTUI::applyModRing(shaperK, mn[16], mx[16]);
-    WTUI::applyModRing(rateK,   mn[17], mx[17]);
-    WTUI::applyModRing(bitK,    mn[18], mx[18]);
-    WTUI::applyModRing(vowelK[0], mn[27], mx[27]); // ★Ver2.0
-    WTUI::applyModRing(vowelK[1], mn[28], mx[28]);
+    WTUI::applyModRing(cutoffK[0], mn[9], mx[9], lv[9]);
+    WTUI::applyModRing(resoK[0], mn[10], mx[10], lv[10]);
+    WTUI::applyModRing(cutoffK[1], mn[11], mx[11], lv[11]);
+    WTUI::applyModRing(resoK[1], mn[12], mx[12], lv[12]);
+    WTUI::applyModRing(driveK, mn[15], mx[15], lv[15]);
+    WTUI::applyModRing(shaperK, mn[16], mx[16], lv[16]);
+    WTUI::applyModRing(rateK, mn[17], mx[17], lv[17]);
+    WTUI::applyModRing(bitK, mn[18], mx[18], lv[18]);
+    WTUI::applyModRing(vowelK[0], mn[27], mx[27], lv[27]); // ★Ver2.0
+    WTUI::applyModRing(vowelK[1], mn[28], mx[28], lv[28]);
 }
 
 // ==========================================================================
@@ -338,10 +338,10 @@ void LfoPanel::resized()
     }
 }
 
-void LfoPanel::applyModRings(const float* mn, const float* mx)
+void LfoPanel::applyModRings(const float* mn, const float* mx, const float* lv)
 {
     for (int i = 0; i < 3; ++i)
-        WTUI::applyModRing(lfos[(size_t)i].rate, mn[20 + i], mx[20 + i]);
+        WTUI::applyModRing(lfos[(size_t)i].rate, mn[20 + i], mx[20 + i], lv[20 + i]);
 }
 
 // ==========================================================================
@@ -757,10 +757,8 @@ FxPanel::FxPanel(juce::AudioProcessorValueTreeState& vts) : WTPanel(vts)
     }
 
     readOrder();
-    startTimerHz(8); // プリセット読込等での外部からの順序変更を反映
+    // 順序の外部変更（プリセット読込等）は WTPanel のタイマーフックで拾う
 }
-
-FxPanel::~FxPanel() { stopTimer(); }
 
 void FxPanel::readOrder()
 {
@@ -793,7 +791,7 @@ void FxPanel::moveEffect(int effectId, int dir)
     repaint();
 }
 
-void FxPanel::timerCallback()
+void FxPanel::panelTimerTick()
 {
     int prev[kNumFx];
     for (int s = 0; s < kNumFx; ++s) prev[s] = curOrder[s];
@@ -1101,9 +1099,9 @@ void ColorPanel::updateState(ColorIREngine::LearnState state, const juce::String
     }
 }
 
-void ColorPanel::applyModRings(const float* mn, const float* mx)
+void ColorPanel::applyModRings(const float* mn, const float* mx, const float* lv)
 {
-    WTUI::applyModRing(mixK, mn[19], mx[19]);
+    WTUI::applyModRing(mixK, mn[19], mx[19], lv[19]);
 }
 
 void ColorPanel::refreshTheme()
@@ -1131,6 +1129,21 @@ ConfigPanel::ConfigPanel(juce::AudioProcessorValueTreeState& vts) : WTPanel(vts)
     addKnob(fmRatioK,       fmRatioL,       "RATIO",  "osc_fm_ratio",        osc);
 
     // ★ Ver2.0: Uni/Bip は MATRIX のレーン毎設定へ移設したため CONFIG からは削除
+
+    // ★ Ver2.0: Master Pitch のスケール量子化 (LIFT-X の ScaleQuantizer を完全移植)
+    auto master = [] { return WTColors::accentMaster; };
+    scaleOn = std::make_unique<GlowToggle>("SCALE QUANTIZE");
+    addToggle(*scaleOn, "scale_on", master);
+
+    addCombo(scaleKeyC, scaleKeyL, "KEY",
+             { "C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B" }, "scale_key");
+
+    {
+        juce::StringArray scaleNames;
+        for (const auto& s : ScaleQuantizer::getScales()) scaleNames.add(s.name);
+        addCombo(scaleTypeC, scaleTypeL, "SCALE", scaleNames, "scale_type");
+    }
+
     addCombo(themeC, themeL, "COLOR THEME", WTColors::getThemeNames(), "colorTheme");
 }
 
@@ -1140,14 +1153,20 @@ void ConfigPanel::paint(juce::Graphics& g)
     drawSection(g, "VEL > N",  290,   6, 300, WTColors::accentMod);
     drawSection(g, "TRIG.RAN", 630,   6, 230, WTColors::accentMod);
     drawSection(g, "FM",       900,   6, 160, WTColors::accentOsc);
-    drawSection(g, "APPEARANCE", 20, 170, 400, WTColors::accentMaster);
+    drawSection(g, "MASTER PITCH  /  SCALE QUANTIZE", 20, 132, 620, WTColors::accentMaster);
+    drawSection(g, "APPEARANCE", 700, 132, 400, WTColors::accentMaster);
 
     g.setColour(WTColors::textDim.withAlpha(0.75f));
     g.setFont(juce::Font(juce::FontOptions(10.5f)));
+    g.drawText("Snaps M.PITCH (MAIN tab, -24..+24 st) to the nearest note of the selected key and scale.",
+               20, 226, 620, 16, juce::Justification::centredLeft);
+    g.drawText("Modulation routed to PRF: M.Pitch is quantised as well, giving stepped pitch runs.",
+               20, 242, 620, 16, juce::Justification::centredLeft);
+
     g.drawText("Theme changes are display-only and never affect audio processing.",
-               20, 258, 520, 16, juce::Justification::centredLeft);
+               700, 226, 460, 16, juce::Justification::centredLeft);
     g.drawText("Reopen the plugin window if some elements keep the previous colours.",
-               20, 274, 520, 16, juce::Justification::centredLeft);
+               700, 242, 460, 16, juce::Justification::centredLeft);
 }
 
 void ConfigPanel::resized()
@@ -1161,10 +1180,15 @@ void ConfigPanel::resized()
 
     placeKnob(fmRatioK, fmRatioL, 900, 30);
 
-    placeCombo(themeL, themeC, 20, 194, 200);
+    // ★ Ver2.0: スケール量子化
+    scaleOn->setBounds(20, 158, 150, 26);
+    placeCombo(scaleKeyL,  scaleKeyC,  186, 152, 80);
+    placeCombo(scaleTypeL, scaleTypeC, 282, 152, 220);
+
+    placeCombo(themeL, themeC, 700, 152, 200);
 }
 
-void ConfigPanel::applyModRings(const float* mn, const float* mx)
+void ConfigPanel::applyModRings(const float* mn, const float* mx, const float* lv)
 {
-    WTUI::applyModRing(fmRatioK, mn[26], mx[26]);
+    WTUI::applyModRing(fmRatioK, mn[26], mx[26], lv[26]);
 }

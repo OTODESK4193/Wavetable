@@ -32,6 +32,22 @@ void DotScopeComponent::updateStaticWave(const float* data, int size)
 
 void DotScopeComponent::timerCallback() { repaint(); }
 
+// ★ Ver2.0: paint() と同じ分割ルールで OUTPUT カードの矩形を返す
+juce::Rectangle<int> DotScopeComponent::getOutputAreaBounds() const
+{
+    auto area = getLocalBounds().toFloat();
+    area.removeFromLeft(area.getWidth() * 0.34f - 5.0f);
+    area.removeFromLeft(10.0f);
+    return area.toNearestInt();
+}
+
+void DotScopeComponent::setOutputVisible(bool shouldBeVisible)
+{
+    if (outputVisible == shouldBeVisible) return;
+    outputVisible = shouldBeVisible;
+    repaint();
+}
+
 // ------------------------------------------
 void DotScopeComponent::paint(juce::Graphics& g)
 {
@@ -53,17 +69,22 @@ void DotScopeComponent::paint(juce::Graphics& g)
     };
 
     drawCard(left);
-    drawCard(right);
-
     drawSourceLine(g, left.reduced(14.0f, 14.0f));
-    drawOutputDots(g, right.reduced(14.0f, 14.0f));
 
-    // ラベル
     g.setFont(juce::Font(juce::FontOptions(10.0f, juce::Font::bold)));
     g.setColour(WTColors::textDim);
     g.drawText("SOURCE   /   WAVETABLE SHAPE",
                (int)left.getX() + 14, (int)left.getY() + 8, (int)left.getWidth() - 28, 14,
                juce::Justification::topLeft);
+
+    // ★ Ver2.0: FILTER タブ選択中は OUTPUT を描かず、フィルターカーブに譲る
+    if (!outputVisible) return;
+
+    drawCard(right);
+    drawOutputDots(g, right.reduced(14.0f, 14.0f));
+
+    g.setFont(juce::Font(juce::FontOptions(10.0f, juce::Font::bold)));
+    g.setColour(WTColors::textDim);
     g.drawText("OUTPUT   /   DYNAMIC STREAM",
                (int)right.getX() + 14, (int)right.getY() + 8, (int)right.getWidth() - 28, 14,
                juce::Justification::topLeft);

@@ -3,6 +3,7 @@
 // ==============================================================================
 #include "PluginProcessor.h"
 #include "PluginEditor.h"
+#include "Logic/ScaleQuantizer.h" // ★Ver2.0 (LIFT-X より完全移植)
 
 WavetableAudioProcessor::WavetableAudioProcessor()
     : AudioProcessor(BusesProperties().withOutput("Output", juce::AudioChannelSet::stereo(), true)),
@@ -32,6 +33,9 @@ WavetableAudioProcessor::WavetableAudioProcessor()
     pDrive = apvts.getRawParameterValue("dist_drive"); pShpAmt = apvts.getRawParameterValue("shp_amt"); pShpRate = apvts.getRawParameterValue("shp_rate"); pShpBit = apvts.getRawParameterValue("shp_bit");
     pGain = apvts.getRawParameterValue("m_gain"); pGlide = apvts.getRawParameterValue("m_glide"); pLegato = apvts.getRawParameterValue("m_legato");
     pMasterPitch = apvts.getRawParameterValue("m_pitch"); // ★①マスターピッチ
+    pScaleOn = apvts.getRawParameterValue("scale_on");
+    pScaleKey = apvts.getRawParameterValue("scale_key");
+    pScaleType = apvts.getRawParameterValue("scale_type");
     pVelSens = apvts.getRawParameterValue("m_velsens");   // ★Velocity感度
     pFmRatio = apvts.getRawParameterValue("osc_fm_ratio");
     pVelSmooth = apvts.getRawParameterValue("cfg_vel_smooth");
@@ -122,6 +126,7 @@ WavetableAudioProcessor::WavetableAudioProcessor()
     vp.pDetuneMode = pDetuneMode;
     vp.pSubOn = pSubOn; vp.pSubWave = pSubWave; vp.pSubVol = pSubVol; vp.pSubPitch = pSubPitch;
     vp.pMasterPitch = pMasterPitch; // ★①マスターピッチ
+    vp.pScaleOn = pScaleOn; vp.pScaleKey = pScaleKey; vp.pScaleType = pScaleType;
     vp.pVelSens = pVelSens;         // ★Velocity感度
     vp.pFmRatio = pFmRatio; vp.pVelSmooth = pVelSmooth; vp.pVelGateN = pVelGateN; vp.pVelGateSmooth = pVelGateSmooth; vp.pTrigRanSmooth = pTrigRanSmooth;
     vp.pFltAType = pFltAType; vp.pFltACutoff = pFltACutoff; vp.pFltAReso = pFltAReso;
@@ -245,7 +250,19 @@ juce::AudioProcessorValueTreeState::ParameterLayout WavetableAudioProcessor::cre
     params.push_back(std::make_unique<juce::AudioParameterFloat>("m_glide", "Glide", glideRange, 0.0f));
     params.push_back(std::make_unique<juce::AudioParameterBool>("m_legato", "Legato", false));
     params.push_back(std::make_unique<juce::AudioParameterInt>("m_pb", "PB Range", 0, 24, 12));
-    params.push_back(std::make_unique<juce::AudioParameterFloat>("m_pitch", "Master Pitch", -12.0f, 12.0f, 0.0f)); // ★①マスターピッチ
+    // ★ Ver2.0: レンジを ±24 半音へ拡張
+    params.push_back(std::make_unique<juce::AudioParameterFloat>("m_pitch", "Master Pitch", -24.0f, 24.0f, 0.0f));
+
+    // ★ Ver2.0: Master Pitch のスケール量子化 (LIFT-X の ScaleQuantizer を完全移植)
+    params.push_back(std::make_unique<juce::AudioParameterBool>("scale_on", "Scale Quantize", false));
+    params.push_back(std::make_unique<juce::AudioParameterChoice>("scale_key", "Scale Key",
+        juce::StringArray{ "C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B" }, 0));
+    {
+        juce::StringArray scaleNames;
+        for (const auto& s : ScaleQuantizer::getScales()) scaleNames.add(s.name);
+        params.push_back(std::make_unique<juce::AudioParameterChoice>("scale_type", "Scale Type",
+            scaleNames, 2)); // デフォルト = Natural Minor
+    }
     params.push_back(std::make_unique<juce::AudioParameterFloat>("m_velsens", "Vel Sens", 0.0f, 1.0f, 0.5f)); // ★Velocity感度
 
     // ★④ FX (Chorus / Delay / Reverb) ※デフォルトは全てOFF/Mix0で既存プリセットに影響しない

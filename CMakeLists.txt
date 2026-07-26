@@ -71,6 +71,7 @@ target_sources(Wavetable PRIVATE
     Source/Logic/FactoryPresets.h
     Source/Logic/Lfo.h
     Source/Logic/Mseg.h
+    Source/Logic/ScaleQuantizer.h
 
     # GUI Group (Granular 由来の ArcStyle / カラーテーマ / ドット表示)
     Source/GUI/ColorPalette.h
@@ -81,6 +82,7 @@ target_sources(Wavetable PRIVATE
     Source/GUI/PanelBase.h
     Source/GUI/DotScope.h
     Source/GUI/DotScope.cpp
+    Source/GUI/FilterCurve.h
     Source/GUI/Panels.h
     Source/GUI/Panels.cpp
 

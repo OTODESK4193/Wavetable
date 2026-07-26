@@ -2,6 +2,7 @@
 #include <JuceHeader.h>
 #include <vector>
 #include <array>
+#include <atomic>
 #include <algorithm>
 #include "BassSynthVoice.h"
 
@@ -162,8 +163,24 @@ public:
             }
         }
 
+        // ★ Ver2.0: GUI の「変調後ライブ値」表示用に、最新ボイスの変調量を公開する
+        if (auto* v = getLatestActiveVoice()) {
+            const float* src = v->getLastDestMods();
+            for (int d = 0; d < BassSynthVoice::kNumDests; ++d)
+                liveDestMods[(size_t)d].store(src[d], std::memory_order_relaxed);
+        }
+        else {
+            for (auto& a : liveDestMods) a.store(0.0f, std::memory_order_relaxed);
+        }
+
         // 固定ヘッドルームゲインの適用（ブロック境界のゲイン不連続クリックノイズを100%防止）
         outputBuffer.applyGain(0.25f);
+    }
+
+    // ★ Ver2.0: GUI スレッドから読む（表示専用。ロックフリー）
+    float getLiveDestMod(int dest) const noexcept {
+        if (dest < 0 || dest >= BassSynthVoice::kNumDests) return 0.0f;
+        return liveDestMods[(size_t)dest].load(std::memory_order_relaxed);
     }
 
     void setUIParams(float pos, float fmAmt, int fmWave, float fmRatio = 1.0f) {
@@ -242,4 +259,7 @@ private:
 
     std::array<BassSynthVoice, 32> voices;
     int maxVoices = 12;
+
+    // ★ Ver2.0: 表示専用のライブ変調量
+    std::array<std::atomic<float>, BassSynthVoice::kNumDests> liveDestMods = {};
 };

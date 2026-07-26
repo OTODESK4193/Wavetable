@@ -39,6 +39,7 @@ namespace
 WavetableAudioProcessorEditor::WavetableAudioProcessorEditor(WavetableAudioProcessor& p)
     : AudioProcessorEditor(&p), audioProcessor(p),
       scope(p.getOutputScopePtr()),
+      filterCurve(p),
       mainPanel(p.getAPVTS()),
       filterPanel(p.getAPVTS()),
       lfoPanel(p.getAPVTS()),
@@ -76,6 +77,7 @@ WavetableAudioProcessorEditor::WavetableAudioProcessorEditor(WavetableAudioProce
     rndWaveBtn.onClick      = [this] { browser.selectRandom(); };
 
     addAndMakeVisible(scope);
+    addChildComponent(filterCurve); // ★Ver2.0 (FILTER タブでのみ表示)
 
     // --- タブ ---
     for (int i = 0; i < kNumTabs; ++i)
@@ -317,6 +319,11 @@ void WavetableAudioProcessorEditor::setActiveTab(Tab t)
     for (int i = 0; i < kNumTabs; ++i)
         styleTabButton(tabButtons[(size_t)i], (int)t == i);
 
+    // ★ Ver2.0: FILTER タブでは OUTPUT 欄をフィルターカーブに差し替える
+    const bool showCurve = (t == Tab::Filter);
+    filterCurve.setVisible(showCurve);
+    scope.setOutputVisible(!showCurve);
+
     repaint(0, kTabY, getWidth(), kTabH + 8);
 }
 
@@ -436,11 +443,28 @@ void WavetableAudioProcessorEditor::timerCallback()
         }
     }
 
-    mainPanel  .applyModRings(modMin, modMax);
-    filterPanel.applyModRings(modMin, modMax);
-    lfoPanel   .applyModRings(modMin, modMax);
-    colorPanel .applyModRings(modMin, modMax);
-    configPanel.applyModRings(modMin, modMax);
+    // ★ Ver2.0: いま実際に掛かっている変調量（アーク上の白ドット位置になる）
+    float modLive[kNumDests] = { 0.0f };
+    for (int d = 1; d < kNumDests; ++d)
+        modLive[d] = juce::jlimit(modMin[d], modMax[d], audioProcessor.getLiveDestMod(d));
+
+    // ★ Ver2.0: フィルターカーブへ「変調後のカットオフ」を渡す（ボイス側の式と同じ）
+    if (filterCurve.isVisible())
+    {
+        auto modCutoff = [&](const char* id, int dest)
+        {
+            const float base = apvts.getRawParameterValue(id)->load();
+            return juce::jlimit(20.0f, 20000.0f, base * std::exp2(modLive[dest] * 8.0f));
+        };
+        filterCurve.setModulatedCutoff(modCutoff("flt_a_cutoff", 9),
+                                       modCutoff("flt_b_cutoff", 11));
+    }
+
+    mainPanel  .applyModRings(modMin, modMax, modLive);
+    filterPanel.applyModRings(modMin, modMax, modLive);
+    lfoPanel   .applyModRings(modMin, modMax, modLive);
+    colorPanel .applyModRings(modMin, modMax, modLive);
+    configPanel.applyModRings(modMin, modMax, modLive);
 
     // --- SOURCE 波形を毎フレーム更新（変調アニメの遅延を排除） ---
     std::array<float, 512> tempBuffer;
@@ -491,6 +515,8 @@ void WavetableAudioProcessorEditor::resized()
     rndWaveBtn     .setBounds(w - 118, 8, 52, 24);
 
     scope.setBounds(16, kScopeY, w - 32, kScopeH);
+    // ★ Ver2.0: フィルターカーブはスコープの OUTPUT カードにぴたりと重ねる
+    filterCurve.setBounds(scope.getOutputAreaBounds().translated(scope.getX(), scope.getY()));
 
     for (int i = 0; i < kNumTabs; ++i)
         tabButtons[(size_t)i].setBounds(20 + i * kTabStep, kTabY, kTabW, kTabH);

@@ -62,6 +62,9 @@ public:
         saveBtn.setBounds(area);
     }
 
+    // ★ Ver2.0: 生成は 64 x 2048 = 131072 回の数式評価でメッセージスレッドを数百 ms 占有するため、
+    //   先に "Generating..." を表示してから、描画が済むだけの猶予を置いて本処理へ入る。
+    //   （同期実行のままだと表示が塗られる前にブロックされ、ユーザーには何も見えない）
     void generateWavetable()
     {
         juce::String formulaText = formulaEditor.getText().trim();
@@ -71,6 +74,30 @@ public:
             statusLabel.setText("Formula is empty!", juce::dontSendNotification);
             return;
         }
+
+        statusLabel.setColour(juce::Label::textColourId, WTColors::babyBlue);
+        statusLabel.setText("Generating...", juce::dontSendNotification);
+        generateBtn.setEnabled(false);
+        saveBtn.setEnabled(false);
+        statusLabel.repaint();
+
+        juce::Timer::callAfterDelay(40,
+            [safe = juce::Component::SafePointer<FormulaPanel>(this)]
+            {
+                if (safe != nullptr) safe->runGeneration();
+            });
+    }
+
+    void runGeneration()
+    {
+        // 終了時に必ずボタンを戻す
+        struct ScopedReenable
+        {
+            juce::TextButton& b;
+            ~ScopedReenable() { b.setEnabled(true); }
+        } reenable{ generateBtn };
+
+        juce::String formulaText = formulaEditor.getText().trim();
 
         FormulaParser parser;
         if (!parser.setFormula(formulaText.toStdString()))

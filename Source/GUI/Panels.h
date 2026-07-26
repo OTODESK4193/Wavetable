@@ -11,6 +11,7 @@
 #include <memory>
 
 #include "../PluginProcessor.h"
+#include "../Logic/ScaleQuantizer.h" // ★Ver2.0
 #include "PanelBase.h"
 #include "ColorPalette.h"
 #include "ValueKnob.h"
@@ -28,7 +29,7 @@ public:
     void resized() override;
 
     // dst インデックスは MatrixPanel の DESTINATION 一覧に対応
-    void applyModRings(const float* minD, const float* maxD);
+    void applyModRings(const float* minD, const float* maxD, const float* live);
 
 private:
     // WAVETABLE
@@ -69,7 +70,7 @@ public:
 
     void paint(juce::Graphics& g) override;
     void resized() override;
-    void applyModRings(const float* minD, const float* maxD);
+    void applyModRings(const float* minD, const float* maxD, const float* live);
 
 private:
     // DISTORTION
@@ -107,7 +108,7 @@ public:
 
     void paint(juce::Graphics& g) override;
     void resized() override;
-    void applyModRings(const float* minD, const float* maxD);
+    void applyModRings(const float* minD, const float* maxD, const float* live);
 
 private:
     struct LfoUI
@@ -226,18 +227,17 @@ private:
 // ==========================================
 // FX : Chorus / Delay / Reverb（▲▼で順序入れ替え）
 // ==========================================
-class FxPanel : public WTPanel,
-                private juce::Timer
+class FxPanel : public WTPanel
 {
 public:
     explicit FxPanel(juce::AudioProcessorValueTreeState& vts);
-    ~FxPanel() override;
 
     void paint(juce::Graphics& g) override;
     void resized() override;
 
 private:
-    void timerCallback() override;
+    // ★ WTPanel が既に juce::Timer を継承しているため、独自の Timer は継承せずフックを使う
+    void panelTimerTick() override;
     void readOrder();
     int  slotOfEffect(int effectId) const;
     void moveEffect(int effectId, int dir);
@@ -280,7 +280,7 @@ public:
     void resized() override;
 
     void updateState(ColorIREngine::LearnState state, const juce::String& chordText, bool blinkFlag);
-    void applyModRings(const float* minD, const float* maxD);
+    void applyModRings(const float* minD, const float* maxD, const float* live);
     void refreshTheme() override;
 
 private:
@@ -344,11 +344,16 @@ public:
 
     void paint(juce::Graphics& g) override;
     void resized() override;
-    void applyModRings(const float* minD, const float* maxD);
+    void applyModRings(const float* minD, const float* maxD, const float* live);
 
 private:
     ValueKnob velSmoothK, velGateNK, velGateSmoothK, trigRanSmoothK, fmRatioK;
     juce::Label velSmoothL, velGateNL, velGateSmoothL, trigRanSmoothL, fmRatioL;
+
+    // ★ Ver2.0: Master Pitch のスケール量子化 (LIFT-X 移植)
+    std::unique_ptr<GlowToggle> scaleOn;
+    juce::ComboBox scaleKeyC, scaleTypeC;
+    juce::Label scaleKeyL, scaleTypeL;
 
     juce::ComboBox themeC; juce::Label themeL;
 };
