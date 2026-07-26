@@ -28,12 +28,15 @@ public:
 
     ~FilterCurveComponent() override { stopTimer(); }
 
-    // 変調後のカットオフを反映させるため、エディタ側から毎フレーム渡してもらう
-    void setModulatedCutoff(float cutoffA, float cutoffB) noexcept
+    // ★ Ver2.0: フィルター ENV / Matrix 変調をすべて反映した値をエディタから毎フレーム受け取る。
+    //   計算式はボイス側 (BassSynthVoice::renderNextBlock) と同一。
+    struct Live
     {
-        modCutoffA = cutoffA;
-        modCutoffB = cutoffB;
-    }
+        float cutoffA = 20000.0f, resA = 0.0f, vowelA = 0.0f;
+        float cutoffB = 20000.0f, resB = 0.0f, vowelB = 0.0f;
+    };
+
+    void setLiveValues(const Live& l) noexcept { live = l; }
 
     void paint(juce::Graphics& g) override
     {
@@ -48,14 +51,16 @@ public:
         auto& apvts = proc.getAPVTS();
         const double sr = proc.getSampleRate() > 1000.0 ? proc.getSampleRate() : 44100.0;
 
+        // ★ Ver2.0: カットオフ / レゾナンス / Vowel はすべて「変調後のライブ値」を使う。
+        //   これでフィルター ENV や Matrix の動きにカーブがリアルタイムで追従する。
         auto readParams = [&](bool isA)
         {
             DualFilterEngine::CurveParams cp;
             const char* pre = isA ? "flt_a_" : "flt_b_";
             cp.type    = (int)apvts.getRawParameterValue(juce::String(pre) + "type")->load();
-            cp.cutoff  = isA ? modCutoffA : modCutoffB;
-            cp.res     = apvts.getRawParameterValue(juce::String(pre) + "res")->load();
-            cp.formant = apvts.getRawParameterValue(juce::String(pre) + "formant")->load();
+            cp.cutoff  = isA ? live.cutoffA : live.cutoffB;
+            cp.res     = isA ? live.resA    : live.resB;
+            cp.formant = isA ? live.vowelA  : live.vowelB;
             cp.combMix = apvts.getRawParameterValue(juce::String(pre) + "combmix")->load();
             cp.slope24 = apvts.getRawParameterValue(juce::String(pre) + "slope")->load() > 0.5f;
             cp.sampleRate = sr;
@@ -184,8 +189,7 @@ private:
     }
 
     WavetableAudioProcessor& proc;
-    float modCutoffA = 20000.0f;
-    float modCutoffB = 20000.0f;
+    Live live;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(FilterCurveComponent)
 };

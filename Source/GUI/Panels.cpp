@@ -59,6 +59,8 @@ MainPanel::MainPanel(juce::AudioProcessorValueTreeState& vts) : WTPanel(vts)
     }
 
     addToggle(subOn, "sub_on", env);
+    // ★ Ver2.0: ON でサブがフィルター / COLOR / OTT / Soothe / FX をすべて迂回する
+    addToggle(subBypassFx, "sub_bypass_fx", env);
     addCombo(subWaveC, subWaveL, "WAVE", kSubWav, "sub_wave");
     addKnob(subVolK,   subVolL,   "LEVEL", "sub_vol",   env);
     addKnob(subPitchK, subPitchL, "PITCH", "sub_pitch", env);
@@ -164,8 +166,9 @@ void MainPanel::resized()
 
     // --- Row 4: SUB OSC / PERFORMANCE ---
     const int r4 = kMainRowY[3];
-    subOn.setBounds(20, r4 + 22, 60, 24);
-    placeCombo(subWaveL, subWaveC, 90, r4 + 18, 82);
+    subOn.setBounds(20, r4 + 8, 62, 24);
+    subBypassFx.setBounds(20, r4 + 38, 62, 24); // ★Ver2.0
+    placeCombo(subWaveL, subWaveC, 92, r4 + 18, 82);
     placeKnob(subVolK,   subVolL,   186, r4);
     placeKnob(subPitchK, subPitchL, 186 + kKnobW, r4);
 

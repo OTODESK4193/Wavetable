@@ -25,6 +25,7 @@ WavetableAudioProcessor::WavetableAudioProcessor()
     pUni = apvts.getRawParameterValue("osc_uni"); pDetune = apvts.getRawParameterValue("osc_detune"); pWidth = apvts.getRawParameterValue("osc_width"); pDrift = apvts.getRawParameterValue("osc_drift");
     pDetuneMode = apvts.getRawParameterValue("osc_detune_mode");
     pSubOn = apvts.getRawParameterValue("sub_on"); pSubWave = apvts.getRawParameterValue("sub_wave"); pSubVol = apvts.getRawParameterValue("sub_vol"); pSubPitch = apvts.getRawParameterValue("sub_pitch");
+    pSubBypassFx = apvts.getRawParameterValue("sub_bypass_fx");
 
     pFltAType = apvts.getRawParameterValue("flt_a_type"); pFltACutoff = apvts.getRawParameterValue("flt_a_cutoff"); pFltAReso = apvts.getRawParameterValue("flt_a_res");
     pFltBType = apvts.getRawParameterValue("flt_b_type"); pFltBCutoff = apvts.getRawParameterValue("flt_b_cutoff"); pFltBReso = apvts.getRawParameterValue("flt_b_res");
@@ -132,6 +133,7 @@ WavetableAudioProcessor::WavetableAudioProcessor()
     vp.pUni = pUni; vp.pDetune = pDetune; vp.pWidth = pWidth; vp.pDrift = pDrift;
     vp.pDetuneMode = pDetuneMode;
     vp.pSubOn = pSubOn; vp.pSubWave = pSubWave; vp.pSubVol = pSubVol; vp.pSubPitch = pSubPitch;
+    vp.pSubBypassFx = pSubBypassFx;
     vp.pMasterPitch = pMasterPitch; // ★①マスターピッチ
     vp.pScaleOn = pScaleOn; vp.pScaleKey = pScaleKey; vp.pScaleType = pScaleType;
     vp.pVelSens = pVelSens;         // ★Velocity感度
@@ -225,6 +227,9 @@ juce::AudioProcessorValueTreeState::ParameterLayout WavetableAudioProcessor::cre
     params.push_back(std::make_unique<juce::AudioParameterInt>("sub_wave", "Sub Wave", 0, 3, 0));
     params.push_back(std::make_unique<juce::AudioParameterFloat>("sub_vol", "Sub Vol", 0.0f, 1.0f, 0.0f));
     params.push_back(std::make_unique<juce::AudioParameterFloat>("sub_pitch", "Sub Pitch", -24.0f, 0.0f, -12.0f));
+    // ★ Ver2.0: ON にするとサブはフィルター / COLOR / OTT / Soothe / FX をすべて迂回し、
+    //   マスターゲイン直前で合流する。低域にリバーブやディレイを掛けたくないとき用。
+    params.push_back(std::make_unique<juce::AudioParameterBool>("sub_bypass_fx", "Sub Bypass FX", true));
     params.push_back(std::make_unique<juce::AudioParameterFloat>("dist_drive", "Drive", 1.0f, 10.0f, 1.0f));
     params.push_back(std::make_unique<juce::AudioParameterFloat>("shp_amt", "Sine Shaper", 0.0f, 1.0f, 0.0f));
     params.push_back(std::make_unique<juce::AudioParameterFloat>("shp_bit", "Bit Depth", 1.0f, 24.0f, 24.0f));
@@ -598,6 +603,8 @@ void WavetableAudioProcessor::prepareToPlay(double sampleRate, int samplesPerBlo
     // ★ Ver2.0: オーディオスレッドでのヒープ確保を避けるため事前に確保しておく
     arpEnvScratch.assign((size_t)juce::jmax(1, samplesPerBlock), 1.0f);
     arpNotesScratch.reserve(128);
+    subBusBuffer.setSize(2, juce::jmax(1, samplesPerBlock), false, true, true);
+    subBusBuffer.clear();
 
     // ★ Ver2.0: FX / マスター系にスムージングを追加（ジッパーノイズ対策）
     for (auto* s : { &smChoMix, &smChoDepth, &smChoSpeed,
@@ -685,10 +692,17 @@ void WavetableAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, juc
         }
     }
 
-    // 全ボイスのレンダリングと加算ミックス
-    voiceManager.renderNextBlock(buffer, currentBpm);
-
     int numSamples = buffer.getNumSamples();
+
+    // ★ Ver2.0: SUB BYPASS FX 用のバス。ここに出たサブは
+    //   COLOR / OTT / Soothe / FX チェーンをすべて迂回し、マスターゲイン直前で合流する。
+    if (subBusBuffer.getNumSamples() < numSamples)
+        subBusBuffer.setSize(2, numSamples, false, false, true);
+    subBusBuffer.clear(0, numSamples);
+
+    // 全ボイスのレンダリングと加算ミックス
+    voiceManager.renderNextBlock(buffer, subBusBuffer, currentBpm);
+
     auto* left = buffer.getWritePointer(0); auto* right = buffer.getWritePointer(1);
 
     // ★ Ver2.0: ブロック単位のスムージング更新（ノブ急変時のジッパーノイズ対策）
@@ -802,6 +816,13 @@ void WavetableAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, juc
         if (!doneFx[e]) { runFx(e); doneFx[e] = true; }
     }
     for (int e = 0; e < kNumFxSlots; ++e) if (!doneFx[e]) runFx(e); // 重複時の漏れを最後に処理
+
+    // ★ Ver2.0: FX を迂回したサブバスをここで合流させる（マスターゲインとリミッターは共通）
+    {
+        const auto* sL = subBusBuffer.getReadPointer(0);
+        const auto* sR = subBusBuffer.getReadPointer(1);
+        for (int i = 0; i < numSamples; ++i) { left[i] += sL[i]; right[i] += sR[i]; }
+    }
 
     for (int i = 0; i < numSamples; ++i) {
         float cg = smoothedGain.getNextValue();

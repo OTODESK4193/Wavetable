@@ -676,6 +676,11 @@ public:
         // ボイス個別でフィルター (dualFilter) の処理
         auto* outL = outputBuffer.getWritePointer(0);
         auto* outR = outputBuffer.getWritePointer(1);
+        auto* subOutL = subOutBuffer.getWritePointer(0);
+        auto* subOutR = subOutBuffer.getWritePointer(1);
+
+        // ★ Ver2.0: ON のときサブはフィルターも FX も通さず、専用バスへ出す
+        const bool subBypass = p.pSubBypassFx->load(std::memory_order_relaxed) > 0.5f;
 
         for (int i = 0; i < numSamples; ++i) {
             const float ccA = smoothedFltACutoff.getNextValue(), crA = smoothedFltAReso.getNextValue();
@@ -689,8 +694,9 @@ public:
             const float cutModB = env[5][i];
             const float resModB = env[6][i];
 
-            float sL = wtL[i] + subLBuf[i];
-            float sR = wtR[i] + subRBuf[i];
+            float sL = wtL[i];
+            float sR = wtR[i];
+            if (!subBypass) { sL += subLBuf[i]; sR += subRBuf[i]; }
 
             float mcA = ccA * std::exp2(cutModA * 8.0f); mcA += (fValA * env[17][i] * 10000.0f);
             float mcB = ccB * std::exp2(cutModB * 8.0f); mcB += (fValB * env[18][i] * 10000.0f);
@@ -702,12 +708,23 @@ public:
             dualFilter.processStereo(sL, sR);
 
             // ボイス出力を加算ミックス（★Velocity感度を適用）
-            outL[i] += sL * aVal * velGain_;
-            outR[i] += sR * aVal * velGain_;
+            const float vg = aVal * velGain_;
+            outL[i] += sL * vg;
+            outR[i] += sR * vg;
+
+            if (subBypass) {
+                subOutL[i] += subLBuf[i] * vg;
+                subOutR[i] += subRBuf[i] * vg;
+            }
         }
 
         // ★ Ver2.0: GUI 表示用にブロック最後の変調量を保存（オーディオ処理には影響しない）
         for (int d = 0; d < kNumDests; ++d) lastDestMods[(size_t)d] = destMods[d];
+        // フィルターカーブをエンベロープに追従させるため、最後のENV値も公開する
+        if (numSamples > 0) {
+            lastFltEnvA = env[1][numSamples - 1];
+            lastFltEnvB = env[2][numSamples - 1];
+        }
 
         // エンベロープが完全にリリースし切ったら非アクティブ化
         if (!ampEnv.isActive()) {
@@ -721,6 +738,8 @@ public:
 
     // ★ Ver2.0: GUI の「変調後ライブ値」表示用。ブロック最後の変調量を返す。
     const float* getLastDestMods() const noexcept { return lastDestMods.data(); }
+    float getLastFilterEnvA() const noexcept { return lastFltEnvA; }
+    float getLastFilterEnvB() const noexcept { return lastFltEnvB; }
 
 private:
     VoiceParams p;
@@ -770,4 +789,5 @@ private:
 
     // ★ Ver2.0: GUI 表示用の変調量スナップショット
     std::array<float, kNumDests> lastDestMods = { 0.0f };
+    float lastFltEnvA = 0.0f, lastFltEnvB = 0.0f;
 };

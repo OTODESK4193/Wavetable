@@ -452,16 +452,31 @@ void WavetableAudioProcessorEditor::timerCallback()
     for (int d = 1; d < kNumDests; ++d)
         modLive[d] = juce::jlimit(modMin[d], modMax[d], audioProcessor.getLiveDestMod(d));
 
-    // ★ Ver2.0: フィルターカーブへ「変調後のカットオフ」を渡す（ボイス側の式と同じ）
+    // ★ Ver2.0: フィルターカーブへ「変調後の実効値」を渡す。
+    //   計算式は BassSynthVoice::renderNextBlock と完全に同じなので、
+    //   フィルター ENV / Matrix の動きにカーブがそのまま追従する。
+    //     mc = cutoff * 2^(cutMod*8) + filterEnv * envAmt * 10000
     if (filterCurve.isVisible())
     {
-        auto modCutoff = [&](const char* id, int dest)
-        {
-            const float base = apvts.getRawParameterValue(id)->load();
-            return juce::jlimit(20.0f, 20000.0f, base * std::exp2(modLive[dest] * 8.0f));
-        };
-        filterCurve.setModulatedCutoff(modCutoff("flt_a_cutoff", 9),
-                                       modCutoff("flt_b_cutoff", 11));
+        auto get = [&](const char* id) { return apvts.getRawParameterValue(id)->load(); };
+
+        FilterCurveComponent::Live lv;
+
+        const float envA = audioProcessor.getLiveFilterEnv(0);
+        const float envB = audioProcessor.getLiveFilterEnv(1);
+
+        lv.cutoffA = juce::jlimit(20.0f, 20000.0f,
+            get("flt_a_cutoff") * std::exp2(modLive[9] * 8.0f) + envA * get("flt_a_env_amt") * 10000.0f);
+        lv.cutoffB = juce::jlimit(20.0f, 20000.0f,
+            get("flt_b_cutoff") * std::exp2(modLive[11] * 8.0f) + envB * get("flt_b_env_amt") * 10000.0f);
+
+        lv.resA = juce::jlimit(0.0f, 1.0f, get("flt_a_res") + modLive[10]);
+        lv.resB = juce::jlimit(0.0f, 1.0f, get("flt_b_res") + modLive[12]);
+
+        lv.vowelA = juce::jlimit(0.0f, 1.0f, get("flt_a_formant") + modLive[27]);
+        lv.vowelB = juce::jlimit(0.0f, 1.0f, get("flt_b_formant") + modLive[28]);
+
+        filterCurve.setLiveValues(lv);
     }
 
     mainPanel  .applyModRings(modMin, modMax, modLive);

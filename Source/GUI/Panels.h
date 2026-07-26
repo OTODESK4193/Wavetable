@@ -48,6 +48,7 @@ private:
 
     // SUB
     GlowToggle subOn { "SUB" };
+    GlowToggle subBypassFx { "NO FX" }; // ★Ver2.0 サブを FX チェーンから外す
     juce::ComboBox subWaveC; juce::Label subWaveL;
     ValueKnob subVolK, subPitchK;
     juce::Label subVolL, subPitchL;

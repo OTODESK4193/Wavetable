@@ -85,6 +85,8 @@ public:
 
     // ★ Ver2.0: GUI のノブ表示用「変調後ライブ値」（表示専用・ロックフリー）
     float getLiveDestMod(int dest) const noexcept { return voiceManager.getLiveDestMod(dest); }
+    // ★ Ver2.0: フィルターカーブをエンベロープに追従させるためのライブ値
+    float getLiveFilterEnv(int ab) const noexcept { return voiceManager.getLiveFilterEnv(ab); }
 
     // ★ Ver2.0: getActiveMidiNotes() は未使用かつ
     //   「オーディオスレッドが握るロックを GUI から奪う + vector のコピー」で
@@ -128,6 +130,9 @@ private:
     SimpleReverb fxReverb;
     AmpSim fxAmp; // ★Ver2.0
 
+    // ★ Ver2.0: SUB BYPASS FX 用のサブ専用バス（FX チェーンを迂回してマスター直前で合流）
+    juce::AudioBuffer<float> subBusBuffer;
+
     std::array<float, 512> outputScopeData;
     std::array<float, 512> tempScopeBuffer;
     int scopeWriteIndex = 0;
@@ -163,6 +168,7 @@ private:
     std::atomic<float>* pUni = nullptr; std::atomic<float>* pDetune = nullptr; std::atomic<float>* pWidth = nullptr; std::atomic<float>* pDrift = nullptr;
     std::atomic<float>* pDetuneMode = nullptr; // ★Ver2.0
     std::atomic<float>* pSubOn = nullptr; std::atomic<float>* pSubWave = nullptr; std::atomic<float>* pSubVol = nullptr; std::atomic<float>* pSubPitch = nullptr;
+    std::atomic<float>* pSubBypassFx = nullptr; // ★Ver2.0
 
     std::atomic<float>* pFltAType = nullptr; std::atomic<float>* pFltACutoff = nullptr; std::atomic<float>* pFltAReso = nullptr;
     std::atomic<float>* pFltBType = nullptr; std::atomic<float>* pFltBCutoff = nullptr; std::atomic<float>* pFltBReso = nullptr;

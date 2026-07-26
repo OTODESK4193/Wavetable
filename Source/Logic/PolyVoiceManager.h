@@ -155,11 +155,14 @@ public:
         }
     }
 
-    void renderNextBlock(juce::AudioBuffer<float>& outputBuffer, double bpm) {
+    // ★ Ver2.0: subOutBuffer は「FX を通さないサブ専用バス」。
+    //   SUB BYPASS FX が ON のとき、サブはこちらへ出力される。
+    void renderNextBlock(juce::AudioBuffer<float>& outputBuffer,
+                         juce::AudioBuffer<float>& subOutBuffer, double bpm) {
         // ★ Ver2.0: クリアは processBlock 側で済んでいるため二重クリアを廃止
         for (int i = 0; i < maxVoices; ++i) {
             if (voices[i].getIsActive()) {
-                voices[i].renderNextBlock(outputBuffer, bpm);
+                voices[i].renderNextBlock(outputBuffer, subOutBuffer, bpm);
             }
         }
 
@@ -168,19 +171,30 @@ public:
             const float* src = v->getLastDestMods();
             for (int d = 0; d < BassSynthVoice::kNumDests; ++d)
                 liveDestMods[(size_t)d].store(src[d], std::memory_order_relaxed);
+            liveFltEnvA.store(v->getLastFilterEnvA(), std::memory_order_relaxed);
+            liveFltEnvB.store(v->getLastFilterEnvB(), std::memory_order_relaxed);
         }
         else {
             for (auto& a : liveDestMods) a.store(0.0f, std::memory_order_relaxed);
+            liveFltEnvA.store(0.0f, std::memory_order_relaxed);
+            liveFltEnvB.store(0.0f, std::memory_order_relaxed);
         }
 
         // 固定ヘッドルームゲインの適用（ブロック境界のゲイン不連続クリックノイズを100%防止）
         outputBuffer.applyGain(0.25f);
+        subOutBuffer.applyGain(0.25f); // サブバスも同じヘッドルームに揃える
     }
 
     // ★ Ver2.0: GUI スレッドから読む（表示専用。ロックフリー）
     float getLiveDestMod(int dest) const noexcept {
         if (dest < 0 || dest >= BassSynthVoice::kNumDests) return 0.0f;
         return liveDestMods[(size_t)dest].load(std::memory_order_relaxed);
+    }
+
+    // ★ Ver2.0: フィルターカーブ表示用のフィルター ENV ライブ値
+    float getLiveFilterEnv(int ab) const noexcept {
+        return (ab == 0) ? liveFltEnvA.load(std::memory_order_relaxed)
+                         : liveFltEnvB.load(std::memory_order_relaxed);
     }
 
     void setUIParams(float pos, float fmAmt, int fmWave, float fmRatio = 1.0f) {
@@ -262,4 +276,5 @@ private:
 
     // ★ Ver2.0: 表示専用のライブ変調量
     std::array<std::atomic<float>, BassSynthVoice::kNumDests> liveDestMods = {};
+    std::atomic<float> liveFltEnvA { 0.0f }, liveFltEnvB { 0.0f };
 };
