@@ -11,6 +11,10 @@ WavetableAudioProcessor::WavetableAudioProcessor()
 {
     outputScopeData.fill(0.0f); tempScopeBuffer.fill(0.0f);
 
+    // ★ Ver2.0 RT安全: ノートオン時の push_back で再確保が起きないよう先に確保しておく
+    activeMidiNotes.reserve(128);
+    arpNotesScratch.reserve(128);
+
     pOscOn = apvts.getRawParameterValue("osc_on"); pWave = apvts.getRawParameterValue("osc_wave"); pPos = apvts.getRawParameterValue("osc_pos");
     pOscLevel = apvts.getRawParameterValue("osc_level"); pOscPitch = apvts.getRawParameterValue("osc_pitch");
     pPDecayAmt = apvts.getRawParameterValue("osc_pdecay_amt"); pPDecayTime = apvts.getRawParameterValue("osc_pdecay_time");
@@ -63,6 +67,8 @@ WavetableAudioProcessor::WavetableAudioProcessor()
 
     pOttDepth = apvts.getRawParameterValue("ott_depth"); pOttTime = apvts.getRawParameterValue("ott_time");
     pOttUp = apvts.getRawParameterValue("ott_up"); pOttDown = apvts.getRawParameterValue("ott_down"); pOttGain = apvts.getRawParameterValue("ott_gain");
+    pOttOn = apvts.getRawParameterValue("ott_on");
+    pSootheOn = apvts.getRawParameterValue("soothe_on");
     pOttGate = apvts.getRawParameterValue("ott_gate");
     pOttXLo = apvts.getRawParameterValue("ott_xlo"); pOttXHi = apvts.getRawParameterValue("ott_xhi");
     {
@@ -107,6 +113,7 @@ WavetableAudioProcessor::WavetableAudioProcessor()
     }
 
     pMaxVoices = apvts.getRawParameterValue("max_voices");
+    pColorTheme = apvts.getRawParameterValue("colorTheme");
 
     for (int i = 0; i < kNumMatrixSlots; ++i) {
         const juce::String si = juce::String(i);
@@ -222,16 +229,16 @@ juce::AudioProcessorValueTreeState::ParameterLayout WavetableAudioProcessor::cre
     params.push_back(std::make_unique<juce::AudioParameterFloat>("shp_amt", "Sine Shaper", 0.0f, 1.0f, 0.0f));
     params.push_back(std::make_unique<juce::AudioParameterFloat>("shp_bit", "Bit Depth", 1.0f, 24.0f, 24.0f));
     params.push_back(std::make_unique<juce::AudioParameterFloat>("shp_rate", "DS Rate", 1.0f, 20.0f, 1.0f));
-    // ★ Type: 0=LPF 1=HPF 2=BPF 3=Notch 4=Comb 5=Analog LPF 6=Vowel 7=Comb+
+    // ★ Type: 0=LPF 1=HPF 2=BPF 3=Notch 4=Comb 5=Analog LPF 6=Vowel 7=Comb+ 8=Phaser
     params.push_back(std::make_unique<juce::AudioParameterBool>("flt_a_on", "Flt A On", true));
     params.push_back(std::make_unique<juce::AudioParameterBool>("flt_b_on", "Flt B On", true));
-    params.push_back(std::make_unique<juce::AudioParameterInt>("flt_a_type", "Flt A Type", 0, 7, 0));
+    params.push_back(std::make_unique<juce::AudioParameterInt>("flt_a_type", "Flt A Type", 0, 8, 0));
     params.push_back(std::make_unique<juce::AudioParameterFloat>("flt_a_cutoff", "Flt A Cutoff", 20.0f, 20000.0f, 20000.0f));
     params.push_back(std::make_unique<juce::AudioParameterFloat>("flt_a_res", "Flt A Reso", 0.0f, 1.0f, 0.0f));
     params.push_back(std::make_unique<juce::AudioParameterFloat>("flt_a_formant", "Flt A Vowel", 0.0f, 1.0f, 0.0f));
     params.push_back(std::make_unique<juce::AudioParameterFloat>("flt_a_combmix", "Flt A Comb Mix", 0.0f, 1.0f, 0.5f));
     params.push_back(std::make_unique<juce::AudioParameterBool>("flt_a_slope", "Flt A 24dB", false));
-    params.push_back(std::make_unique<juce::AudioParameterInt>("flt_b_type", "Flt B Type", 0, 7, 0));
+    params.push_back(std::make_unique<juce::AudioParameterInt>("flt_b_type", "Flt B Type", 0, 8, 0));
     params.push_back(std::make_unique<juce::AudioParameterFloat>("flt_b_cutoff", "Flt B Cutoff", 20.0f, 20000.0f, 20000.0f));
     params.push_back(std::make_unique<juce::AudioParameterFloat>("flt_b_res", "Flt B Reso", 0.0f, 1.0f, 0.0f));
     params.push_back(std::make_unique<juce::AudioParameterFloat>("flt_b_formant", "Flt B Vowel", 0.0f, 1.0f, 0.0f));
@@ -324,6 +331,8 @@ juce::AudioProcessorValueTreeState::ParameterLayout WavetableAudioProcessor::cre
     params.push_back(std::make_unique<juce::AudioParameterFloat>("color_dec", "IR Decay", 10.0f, 500.0f, 100.0f));
 
     // ★ Ver2.0: NextGenKick2 相当の 3 バンド OTT へ刷新
+    //   COLOR とは独立して動作する（COLOR OFF でも使える）
+    params.push_back(std::make_unique<juce::AudioParameterBool>("ott_on", "OTT On", false));
     params.push_back(std::make_unique<juce::AudioParameterFloat>("ott_depth", "OTT Depth", 0.0f, 1.0f, 0.5f));
     params.push_back(std::make_unique<juce::AudioParameterFloat>("ott_time", "OTT Time", 0.0f, 1.0f, 0.5f));
     params.push_back(std::make_unique<juce::AudioParameterFloat>("ott_up", "OTT Upward", 0.0f, 1.0f, 0.5f));
@@ -350,6 +359,7 @@ juce::AudioProcessorValueTreeState::ParameterLayout WavetableAudioProcessor::cre
     }
 
     // ★ Ver2.0: Soothe を実装（従来はパラメータのみで DSP 未実装だった）
+    params.push_back(std::make_unique<juce::AudioParameterBool>("soothe_on", "Soothe On", false));
     params.push_back(std::make_unique<juce::AudioParameterFloat>("soothe_depth", "Soothe Depth", 0.0f, 1.0f, 0.0f));
     params.push_back(std::make_unique<juce::AudioParameterFloat>("soothe_sel", "Soothe Selectivity", 0.0f, 1.0f, 0.5f));
     params.push_back(std::make_unique<juce::AudioParameterFloat>("soothe_shp", "Soothe Sharpness", 0.0f, 1.0f, 0.5f));
@@ -420,6 +430,15 @@ void WavetableAudioProcessor::getStateInformation(juce::MemoryBlock& destData)
     auto state = apvts.copyState();
     std::unique_ptr<juce::XmlElement> xml(state.createXml());
     if (xml != nullptr) {
+        // ★ Ver2.0: カラーテーマは「見た目の好み」であってプリセットの一部ではないため、
+        //   保存対象から除外する。プリセットを切り替えてもテーマが変わらない。
+        for (auto* child : xml->getChildIterator()) {
+            if (child->hasTagName("PARAM") && child->getStringAttribute("id") == "colorTheme") {
+                xml->removeChildElement(child, true);
+                break;
+            }
+        }
+
         xml->setAttribute("CustomWavePath", currentCustomWavetablePath);
         xml->setAttribute("ColorChord", serializeChord(colorEngine.getLearnedNotes()));
         xml->setAttribute("mseg0_data", serializeMsegState(msegStates[0]));
@@ -443,7 +462,16 @@ void WavetableAudioProcessor::setStateInformation(const void* data, int sizeInBy
 
     if (xmlState != nullptr) {
         if (xmlState->hasTagName(apvts.state.getType())) {
+            // ★ Ver2.0: カラーテーマはプリセットに含めない。
+            //   古いプリセットに残っていても無視し、現在の見た目を維持する。
+            const float keepTheme = pColorTheme != nullptr ? pColorTheme->load() : 0.0f;
+
             apvts.replaceState(juce::ValueTree::fromXml(*xmlState));
+
+            if (auto* themeParam = apvts.getParameter("colorTheme")) {
+                const auto& r = themeParam->getNormalisableRange();
+                themeParam->setValueNotifyingHost(r.convertTo0to1(keepTheme));
+            }
         }
 
         juce::String customPath = xmlState->getStringAttribute("CustomWavePath", "");
@@ -689,27 +717,6 @@ void WavetableAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, juc
         if ((int)arpEnvScratch.size() < numSamples) arpEnvScratch.assign((size_t)numSamples, 1.0f);
         colorEngine.processArp(buffer, arpNotesScratch, arpEnvScratch.data());
 
-        // ★ Ver2.0: 3 バンド OTT
-        OttMultiband::Params op;
-        op.depth       = pOttDepth->load();
-        op.time        = pOttTime->load();
-        op.masterUp    = pOttUp->load();
-        op.masterDown  = pOttDown->load();
-        op.outGainDb   = pOttGain->load();
-        op.gateFloorDb = pOttGate->load();
-        op.xoverLo     = pOttXLo->load();
-        op.xoverHi     = pOttXHi->load();
-        for (int b = 0; b < 3; ++b) {
-            op.bandUp[b]     = pOttBandUp[(size_t)b]->load();
-            op.bandDown[b]   = pOttBandDn[(size_t)b]->load();
-            op.bandGainDb[b] = pOttBandGain[(size_t)b]->load();
-        }
-        colorEngine.setOttParameters(op);
-
-        // ★ Ver2.0: Soothe（実装済み）
-        colorEngine.setSootheParameters(pSootheDepth->load(), pSootheSelectivity->load(),
-                                        pSootheSharpness->load(), pSootheFocus->load());
-        colorEngine.processDynamics(buffer);
     }
     else {
         // OFF 中もスムーザーをターゲットへ追従させ、ON にした瞬間の飛びを防ぐ
@@ -717,6 +724,40 @@ void WavetableAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, juc
         smColorPostHp.setCurrentAndTargetValue(pColorPostHp->load());
         smColorMix.setCurrentAndTargetValue(pColorMix->load());
         smColorIrVol.setCurrentAndTargetValue(pColorIrVol->load());
+    }
+
+    // ★ Ver2.0: OTT / Soothe は COLOR とは独立して動作する（COLOR OFF でも使える）
+    {
+        const bool ottOn = pOttOn->load() > 0.5f;
+        const bool sootheOn = pSootheOn->load() > 0.5f;
+
+        if (ottOn)
+        {
+            OttMultiband::Params op;
+            op.depth       = pOttDepth->load();
+            op.time        = pOttTime->load();
+            op.masterUp    = pOttUp->load();
+            op.masterDown  = pOttDown->load();
+            op.outGainDb   = pOttGain->load();
+            op.gateFloorDb = pOttGate->load();
+            op.xoverLo     = pOttXLo->load();
+            op.xoverHi     = pOttXHi->load();
+            for (int b = 0; b < 3; ++b) {
+                op.bandUp[b]     = pOttBandUp[(size_t)b]->load();
+                op.bandDown[b]   = pOttBandDn[(size_t)b]->load();
+                op.bandGainDb[b] = pOttBandGain[(size_t)b]->load();
+            }
+            colorEngine.setOttParameters(op);
+        }
+
+        // Soothe は OFF のとき depth=0 を渡してフィルタバンクごと停止させる
+        colorEngine.setSootheParameters(sootheOn ? pSootheDepth->load() : 0.0f,
+                                        pSootheSelectivity->load(),
+                                        pSootheSharpness->load(),
+                                        pSootheFocus->load());
+
+        if (ottOn || sootheOn)
+            colorEngine.processDynamics(buffer, ottOn);
     }
 
     // ★ FX チェーン（カードの順序 fx_ord_* に従って処理）。最終ミックスに対して1回処理。

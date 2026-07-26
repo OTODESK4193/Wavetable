@@ -757,9 +757,10 @@ public:
         if (state.load() == LearnState::Active) sparkleArp.process(masterBuffer, activeNotes, mainAmpEnvBuffer);
     }
 
-    void processDynamics(juce::AudioBuffer<float>& buffer) {
-        ott.process(buffer);
-        soothe.process(buffer); // ★Ver2.0
+    // ★ Ver2.0: COLOR とは独立して呼べる。ott が OFF のときは Soothe だけ動く。
+    void processDynamics(juce::AudioBuffer<float>& buffer, bool runOtt = true) {
+        if (runOtt) ott.process(buffer);
+        soothe.process(buffer);
     }
 
     // ★ Ver2.0: GUI のダイナミクス表示用（読み出し専用）

@@ -14,7 +14,7 @@ namespace
     const juce::StringArray kFmWav  { "Sine", "Saw", "Pulse", "Triangle" };
     const juce::StringArray kSubWav { "Sine", "Triangle", "Pulse", "Saw" };
     // ★ Ver2.0: 6=Vowel / 7=Comb+ を追加（0..5 は BassSynth と同じ並び＝プリセット互換）
-    const juce::StringArray kFltTyp { "LPF", "HPF", "BPF", "Notch", "Comb", "Analog LPF", "Vowel", "Comb+" };
+    const juce::StringArray kFltTyp { "LPF", "HPF", "BPF", "Notch", "Comb", "Analog LPF", "Vowel", "Comb+", "Phaser" };
     const juce::StringArray kMorph  { "None", "Bend (+/-)", "PWM", "Sync", "Mirror", "Flip", "Quantize",
                                       "Remap", "Smear", "Vocode", "Stretch", "SpecCut", "Shepard", "Comb" };
 }
@@ -105,8 +105,10 @@ void MainPanel::paint(juce::Graphics& g)
 
     drawSection(g, "DISTORTION & SHAPER", 20, kMainHeadY[2], 300, WTColors::accentFx);
     drawSection(g, "AMP ENVELOPE",       390, kMainHeadY[2], 300, WTColors::accentEnv);
-    drawSection(g, "FX BYPASS",          760, kMainHeadY[2], 150, WTColors::accentFx);
+    drawSection(g, "FX BYPASS  (GLOBAL)", 760, kMainHeadY[2], 220, WTColors::accentFx);
 
+    // ★ FX BYPASS は「グローバルの FX チェーン」を切るもので、SUB OSC 専用ではない。
+    //   誤解を避けるため (GLOBAL) を明記する。
     drawSection(g, "SUB OSC",     20, kMainHeadY[3], 320, WTColors::accentEnv);
     drawSection(g, "PERFORMANCE", 390, kMainHeadY[3], 750, WTColors::accentMaster);
 }
@@ -679,13 +681,14 @@ MatrixPanel::MatrixPanel(juce::AudioProcessorValueTreeState& vts) : WTPanel(vts)
 
 void MatrixPanel::paint(juce::Graphics& g)
 {
+    // ★ Ver2.0: 下部の余白を使い切るよう行高を 30 -> 44px に拡大（18 レーンは維持）
     for (int col = 0; col < 2; ++col)
     {
-        const int x = 20 + col * 580;
-        drawSection(g, "SOURCE",      x + 22,  6, 118, WTColors::accentMod);
-        drawSection(g, "POL",         x + 146, 6, 52,  WTColors::accentMod);
-        drawSection(g, "AMOUNT",      x + 206, 6, 160, WTColors::accentMod);
-        drawSection(g, "DESTINATION", x + 376, 6, 170, WTColors::accentMod);
+        const int x = kColX[col];
+        drawSection(g, "SOURCE",      x + 24,  6, 130, WTColors::accentMod);
+        drawSection(g, "POL",         x + 160, 6, 56,  WTColors::accentMod);
+        drawSection(g, "AMOUNT",      x + 222, 6, 155, WTColors::accentMod);
+        drawSection(g, "DESTINATION", x + 385, 6, 170, WTColors::accentMod);
     }
 
     for (int i = 0; i < kNumLanes; ++i)
@@ -693,8 +696,9 @@ void MatrixPanel::paint(juce::Graphics& g)
         const int col = i / 9, row = i % 9;
         if (row % 2 == 0)
         {
-            g.setColour(WTColors::text.withAlpha(0.03f));
-            g.fillRoundedRectangle((float)(16 + col * 580), (float)(28 + row * 30), 552.0f, 26.0f, 5.0f);
+            g.setColour(WTColors::text.withAlpha(0.035f));
+            g.fillRoundedRectangle((float)(kColX[col] - 6), (float)(kRowTop + row * kRowH),
+                                   (float)kRowW, (float)(kRowH - 6), 6.0f);
         }
     }
 }
@@ -715,14 +719,14 @@ void MatrixPanel::resized()
     {
         auto& s = slots[(size_t)i];
         const int col = i / 9, row = i % 9;
-        const int x = 20 + col * 580;
-        const int y = 30 + row * 30;
+        const int x = kColX[col];
+        const int y = kRowTop + row * kRowH + 4;
 
-        s.idxL.setBounds(x - 4, y, 20, 22);
-        s.src  .setBounds(x + 22, y, 118, 22);
-        s.bip->setBounds(x + 146, y, 52, 22);
-        s.amt  .setBounds(x + 206, y + 1, 160, 20);
-        s.dest .setBounds(x + 376, y, 170, 22);
+        s.idxL.setBounds(x - 4, y, 22, 28);
+        s.src  .setBounds(x + 24, y, 130, 28);
+        s.bip->setBounds(x + 160, y + 2, 56, 24);
+        s.amt  .setBounds(x + 222, y + 4, 155, 20);
+        s.dest .setBounds(x + 385, y, 170, 28);
     }
 }
 
@@ -1050,6 +1054,12 @@ DynPanel::DynPanel(juce::AudioProcessorValueTreeState& vts) : WTPanel(vts)
     addKnob(sootheShpK,   sootheShpL,   "SHARP",  "soothe_shp",   col);
     addKnob(sootheFocK,   sootheFocL,   "FOCUS",  "soothe_foc",   col);
 
+    // ★ Ver2.0: 個別 ON/OFF（COLOR とは独立して動作する）
+    ottOn = std::make_unique<GlowToggle>("OTT ON");
+    addToggle(*ottOn, "ott_on", fx);
+    sootheOn = std::make_unique<GlowToggle>("SOOTHE ON");
+    addToggle(*sootheOn, "soothe_on", col);
+
     // ★ Ver2.0: プリセット（LIFT-X の CURVES ボタンと同じ操作感）
     addAndMakeVisible(ottPresetBtn);
     ottPresetBtn.onClick = [this]
@@ -1084,12 +1094,14 @@ void DynPanel::paint(juce::Graphics& g)
 
     g.setColour(WTColors::textDim.withAlpha(0.7f));
     g.setFont(juce::Font(juce::FontOptions(10.5f)));
+    g.drawText("OTT and SOOTHE run independently of the COLOR tab - no need to enable COLOR.",
+               840, 100, 320, 14, juce::Justification::centredRight);
     g.drawText("UPWARD / DOWNWARD are master amounts - the per-band knobs scale them.",
-               700, 112, 460, 14, juce::Justification::centredRight);
-    g.drawText("SOOTHE ducks bands that stick out of the local spectral average.  DEPTH 0 = bypass.",
-               340, 300, 660, 14, juce::Justification::centredLeft);
+               840, 114, 320, 14, juce::Justification::centredRight);
+    g.drawText("SOOTHE ducks bands that stick out of the local spectral average.",
+               500, 300, 660, 14, juce::Justification::centredLeft);
     g.drawText("FOCUS:  - = low band emphasis  /  + = high band emphasis.",
-               340, 316, 660, 14, juce::Justification::centredLeft);
+               500, 316, 660, 14, juce::Justification::centredLeft);
 }
 
 void DynPanel::resized()
@@ -1107,9 +1119,9 @@ void DynPanel::resized()
     placeKnob(xLoK, xLoL, 520, r1);
     placeKnob(xHiK, xHiL, 598, r1);
 
-    // ★ Ver2.0: プリセットボタン
-    ottPresetBtn.setBounds(700, r1 + 16, 90, 24);
-    soothePresetBtn.setBounds(360, 262, 90, 24);
+    // ★ Ver2.0: OTT の ON/OFF とプリセット（見出しの罫線に重ならない高さに配置）
+    ottOn->setBounds(700, r1 + 6, 110, 26);
+    ottPresetBtn.setBounds(700, r1 + 40, 110, 24);
 
     // Row 2: バンド個別 (ラベル下端 = 156 + 66 + 15 = 237)
     const int r2 = 156;
@@ -1130,6 +1142,10 @@ void DynPanel::resized()
     placeKnob(sootheSelK,   sootheSelL,   x, r3); x += kKnobW;
     placeKnob(sootheShpK,   sootheShpL,   x, r3); x += kKnobW;
     placeKnob(sootheFocK,   sootheFocL,   x, r3);
+
+    // ★ Ver2.0: Soothe の ON/OFF とプリセット
+    sootheOn->setBounds(360, r3 + 6, 120, 26);
+    soothePresetBtn.setBounds(360, r3 + 40, 120, 24);
 }
 
 void ColorPanel::updateState(ColorIREngine::LearnState state, const juce::String& chordText, bool blinkFlag)

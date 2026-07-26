@@ -37,6 +37,7 @@ struct VoiceParams {
     std::atomic<float>* pSubWave = nullptr;
     std::atomic<float>* pSubVol = nullptr;
     std::atomic<float>* pSubPitch = nullptr;
+    std::atomic<float>* pSubBypassFx = nullptr; // ★Ver2.0 サブを FX チェーンから外す
     std::atomic<float>* pMasterPitch = nullptr; // ★①マスターピッチ(半音)
     std::atomic<float>* pScaleOn = nullptr;     // ★Ver2.0 スケール量子化
     std::atomic<float>* pScaleKey = nullptr;
@@ -304,7 +305,10 @@ public:
     uint32_t getOnTime() const { return onTime; }
     Mseg& getMsegEngine(int index) { return msegs[index]; }
 
-    void renderNextBlock(juce::AudioBuffer<float>& outputBuffer, double bpm) {
+    // ★ Ver2.0: subOutBuffer に分岐出力すると、サブだけ FX チェーンを迂回できる。
+    //   （サブにリバーブやディレイを掛けたくない、という一般的な使い方に対応）
+    void renderNextBlock(juce::AudioBuffer<float>& outputBuffer,
+                         juce::AudioBuffer<float>& subOutBuffer, double bpm) {
         if (!isActive) return;
 
         int numSamples = outputBuffer.getNumSamples();

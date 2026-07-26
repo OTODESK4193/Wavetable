@@ -24,7 +24,7 @@ class DualFilterEngine
 public:
     enum FilterType
     {
-        LPF = 0, HPF, BPF, Notch, Comb, LadderLPF, Vowel, CombPlus, NumFilterTypes
+        LPF = 0, HPF, BPF, Notch, Comb, LadderLPF, Vowel, CombPlus, Phaser, NumFilterTypes
     };
     enum Routing { Serial = 0, Parallel };
 
@@ -173,6 +173,26 @@ public:
                 return (1.0f - wet) + combMag * wet;
             }
 
+            case Phaser:
+            {
+                // ★ 表示用の近似: N 段 1 次オールパスの位相 φ = -2N·atan(f/fc)。
+                //   出力は dry と APF のブレンドなので
+                //     |H| = |(1-mix) + mix·e^{jφ}|
+                //   これで特徴的なノッチが正しく現れる。フィードバックによる
+                //   ピークの鋭さは近似係数で補う。
+                const int   stages = p.slope24 ? 8 : 4;
+                const float phi = -2.0f * (float)stages * std::atan(freqHz / fc);
+                const float mix = juce::jlimit(0.0f, 1.0f, p.combMix);
+                const float dry = 1.0f - mix;
+
+                float m = std::sqrt(juce::jmax(0.0f,
+                            dry * dry + mix * mix + 2.0f * dry * mix * std::cos(phi)));
+
+                const float fb = juce::jlimit(0.0f, 0.95f, p.res * 0.95f);
+                m /= juce::jmax(0.25f, 1.0f - fb * std::cos(phi) * 0.75f);
+                return m;
+            }
+
             case Vowel:
             {
                 float f1 = 800.0f, f2 = 1150.0f, f3 = 2900.0f;
@@ -272,6 +292,10 @@ private:
             for (int b = 0; b < 3; ++b)
                 for (int ch = 0; ch < 2; ++ch) { fs1[b][ch] = 0.0f; fs2[b][ch] = 0.0f; }
 
+            for (int s = 0; s < 8; ++s)
+                for (int ch = 0; ch < 2; ++ch) apState[s][ch] = 0.0f;
+            apPrev[0] = apPrev[1] = 0.0f;
+
             combDelay.reset();
             counter = 0;
         }
@@ -310,8 +334,14 @@ private:
             }
             --counter;
 
-            // g / R2 と必ず整合する h を毎サンプル算出（安定性の要）
-            h = 1.0f / (1.0f + R2 * g + g * g);
+            // ★ CPU: 従属係数は「そのタイプが実際に使うものだけ」を毎サンプル算出する。
+            //   h      : SVF 系 (LPF/HPF/BPF/Notch) のみ
+            //   ladderG: Phaser のみ
+            //   → どのタイプでも除算は最大 1 回。
+            if (type <= (int)Notch)
+                h = 1.0f / (1.0f + R2 * g + g * g);   // g/R2 と必ず整合させる（安定性の要）
+            else if (type == (int)Phaser)
+                ladderG = g / (1.0f + g);
         }
 
         inline float process(int ch, float x) noexcept
@@ -342,6 +372,9 @@ private:
 
                 case Vowel:
                     return processVowel(ch, x);
+
+                case Phaser:
+                    return processPhaser(ch, x);
 
                 case Notch:
                     // BassSynth 互換: x - BandPass
@@ -419,6 +452,41 @@ private:
             return out;
         }
 
+        // ★ Ver2.0: QuadMorphFilter "Model 8: All-Pass Phaser" を移植。
+        //   1 次オールパスを多段カスケードし、出力をフィードバックして
+        //   ノッチが動くフェイザー効果を作る。
+        //   係数は既に補間済みの g をそのまま使えるので、追加コストは除算 1 回だけ。
+        //     ladderG = g / (1 + g)     （QuadMorphFilter TptFilter.cpp と同一式）
+        //     fb      = RESO * 0.95     （元は jmap(res 0.1..10 -> 0..0.95)）
+        //     段数    = 4（24dB トグル ON で 8 段）
+        //     出力    = dry と APF 出力のブレンド（COMB MIX ノブで比率可変。0.5 で原典と同一）
+        inline float processPhaser(int ch, float x) noexcept
+        {
+            const float fb = juce::jlimit(0.0f, 0.95f, tgtRes * 0.95f);
+            const int stages = slope24 ? 8 : 4;
+
+            float inAp = std::tanh(x + fb * apPrev[ch]);
+
+            for (int s = 0; s < stages; ++s)
+            {
+                float& z = apState[s][ch];
+                const float v = (inAp - z) * ladderG;
+                const float lp = v + z;
+                z = lp + v;
+                inAp = 2.0f * lp - inAp;
+            }
+
+            if (!std::isfinite(inAp) || std::abs(inAp) > kStateLimit)
+            {
+                for (int s = 0; s < 8; ++s) apState[s][ch] = 0.0f;
+                apPrev[ch] = 0.0f;
+                return 0.0f;
+            }
+
+            apPrev[ch] = snapToZero(inAp);
+            return x * (1.0f - combMix) + inAp * combMix;
+        }
+
         void snapCoefficientsToTarget() noexcept
         {
             recalcTargetsAndDeltas();
@@ -428,6 +496,7 @@ private:
             dG = dR2 = 0.0f;
             dFg[0] = dFg[1] = dFg[2] = 0.0f;
             h = 1.0f / (1.0f + R2 * g + g * g);
+            ladderG = g / (1.0f + g);
         }
 
         void recalcTargetsAndDeltas() noexcept
@@ -502,8 +571,8 @@ private:
         float formant = 0.0f, combMix = 0.5f;
         bool  slope24 = false;
 
-        // 補間中の係数（h は g/R2 から毎サンプル算出するため補間しない）
-        float g = 0.05f, h = 0.9f, R2 = 1.414f;
+        // 補間中の係数（h / ladderG は g・R2 から毎サンプル算出するため補間しない）
+        float g = 0.05f, h = 0.9f, R2 = 1.414f, ladderG = 0.05f;
         float dG = 0.0f, dR2 = 0.0f;
         int   counter = 0;
 
@@ -521,6 +590,10 @@ private:
         // Comb
         float combDelaySamples = 100.0f;
         float combFeedback = 0.0f;
+
+        // ★ Ver2.0: Phaser (QuadMorphFilter Model 8 移植) の状態
+        float apState[8][2] = {};
+        float apPrev[2] = { 0.0f, 0.0f };
 
         LadderFilter ladderL, ladderR;
         juce::dsp::DelayLine<float, juce::dsp::DelayLineInterpolationTypes::Linear> combDelay;

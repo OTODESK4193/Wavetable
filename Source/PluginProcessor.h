@@ -86,10 +86,10 @@ public:
     // ★ Ver2.0: GUI のノブ表示用「変調後ライブ値」（表示専用・ロックフリー）
     float getLiveDestMod(int dest) const noexcept { return voiceManager.getLiveDestMod(dest); }
 
-    std::vector<int> getActiveMidiNotes() {
-        std::lock_guard<std::mutex> lock(midiNotesMutex);
-        return activeMidiNotes;
-    }
+    // ★ Ver2.0: getActiveMidiNotes() は未使用かつ
+    //   「オーディオスレッドが握るロックを GUI から奪う + vector のコピー」で
+    //   リアルタイム性を損なうため削除した。Arp へは processBlock 内で
+    //   事前確保済みの arpNotesScratch を渡している。
 
     void loadCustomWavetable(const juce::File& file);
     void loadEmbeddedWavetable(const juce::String& name);
@@ -191,9 +191,11 @@ private:
     std::atomic<float>* pOttUp = nullptr; std::atomic<float>* pOttDown = nullptr;
     std::atomic<float>* pOttGain = nullptr;
     // ★ Ver2.0 OTT 追加パラメータ
+    std::atomic<float>* pOttOn = nullptr;
     std::atomic<float>* pOttGate = nullptr; std::atomic<float>* pOttXLo = nullptr; std::atomic<float>* pOttXHi = nullptr;
     std::array<std::atomic<float>*, 3> pOttBandUp{}, pOttBandDn{}, pOttBandGain{};
 
+    std::atomic<float>* pSootheOn = nullptr;    // ★Ver2.0
     std::atomic<float>* pSootheDepth = nullptr; // ★Ver2.0
     std::atomic<float>* pSootheSelectivity = nullptr; std::atomic<float>* pSootheSharpness = nullptr; std::atomic<float>* pSootheFocus = nullptr;
     std::atomic<float>* pArpWave = nullptr; std::atomic<float>* pArpMode = nullptr;
@@ -210,6 +212,7 @@ private:
     std::atomic<float>* pAmpOn = nullptr; std::atomic<float>* pAmpType = nullptr; std::atomic<float>* pAmpDrive = nullptr; std::atomic<float>* pAmpMix = nullptr; // ★Ver2.0
     std::array<std::atomic<float>*, kNumFxSlots> pFxOrd = {}; // ★FXチェーン順
     std::atomic<float>* pMaxVoices = nullptr;
+    std::atomic<float>* pColorTheme = nullptr; // ★Ver2.0 (プリセット保存から除外するため保持)
 
     std::array<std::atomic<float>*, 3> pModOn, pModAtk, pModDec, pModSus, pModRel, pModAmt;
     std::array<std::atomic<float>*, 3> pLfoOn, pLfoWave, pLfoSync, pLfoRate, pLfoBeat, pLfoAmt, pLfoTrig;

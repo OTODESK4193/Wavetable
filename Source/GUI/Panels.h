@@ -214,6 +214,13 @@ public:
 
 private:
     static constexpr int kNumLanes = 18; // ★Ver2.0
+    // 9 行 x 2 列。パネル (1180 x 450) の余白を使い切る寸法
+    //   行: 28 + 9*44 = 424 <= 450
+    //   列: 24..579 / 602..1157 <= 1180
+    static constexpr int kRowTop = 28;
+    static constexpr int kRowH   = 44;
+    static constexpr int kRowW   = 570;
+    static constexpr int kColX[2] = { 24, 602 };
 
     struct SlotUI
     {
@@ -335,9 +342,10 @@ private:
     ValueKnob sootheDepthK, sootheSelK, sootheShpK, sootheFocK;
     juce::Label sootheDepthL, sootheSelL, sootheShpL, sootheFocL;
 
-    // ★ Ver2.0: プリセット
+    // ★ Ver2.0: プリセットと個別 ON/OFF（COLOR とは独立して動作する）
     juce::TextButton ottPresetBtn { "PRESET" };
     juce::TextButton soothePresetBtn { "PRESET" };
+    std::unique_ptr<GlowToggle> ottOn, sootheOn;
 };
 
 // ==========================================

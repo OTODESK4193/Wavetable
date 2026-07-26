@@ -4,8 +4,8 @@
 #include <algorithm>
 
 /**
- * ADAA (Antiderivative Anti-Aliasing) “‹Ú Distortion & Shaper
- * Ï•ª‚Æ”÷•ª‚ğ—p‚¢‚é‚±‚Æ‚ÅAƒI[ƒo[ƒTƒ“ƒvƒŠƒ“ƒO‚È‚µ‚ÉƒGƒCƒŠƒAƒVƒ“ƒO‚ğ—}§‚µ‚Ü‚·B
+ * ADAA (Antiderivative Anti-Aliasing) æ­è¼‰ Distortion & Shaper
+ * ç©åˆ†ã¨å¾®åˆ†ã‚’ç”¨ã„ã‚‹ã“ã¨ã§ã€ã‚ªãƒ¼ãƒãƒ¼ã‚µãƒ³ãƒ—ãƒªãƒ³ã‚°ãªã—ã«ã‚¨ã‚¤ãƒªã‚¢ã‚·ãƒ³ã‚°ã‚’æŠ‘åˆ¶ã—ã¾ã™ã€‚
  */
 class SineShaper
 {
@@ -27,7 +27,7 @@ public:
     }
 
     /**
-     * ƒXƒeƒŒƒIˆ—: Drive(ADAA tanh) -> Shaper(ADAA sin) -> Bitcrush/Downsample
+     * ã‚¹ãƒ†ãƒ¬ã‚ªå‡¦ç†: Drive(ADAA tanh) -> Shaper(ADAA sin) -> Bitcrush/Downsample
      */
     inline void processStereo(float inL, float inR,
         float driveAmt, float shpAmt,
@@ -56,7 +56,7 @@ public:
             }
 
             float steps = std::exp2(bits);
-            // NaNƒK[ƒh‚ğ’Ç‰Á‚µA°ŠÖ”ŒvZ‚ÌƒNƒ‰ƒbƒVƒ…‚ğ–h~
+            // NaNã‚¬ãƒ¼ãƒ‰ã‚’è¿½åŠ ã—ã€åºŠé–¢æ•°è¨ˆç®—æ™‚ã®ã‚¯ãƒ©ãƒƒã‚·ãƒ¥ã‚’é˜²æ­¢
             float safeL = std::isfinite(heldSampleL) ? heldSampleL : 0.0f;
             float safeR = std::isfinite(heldSampleR) ? heldSampleR : 0.0f;
 
@@ -83,7 +83,7 @@ private:
         float diff = curX - lastX;
         float result;
 
-        // ƒ[ƒœZ‚Ì‰ñ”ğƒK[ƒh (è‡’l‚ğ1.0e-5f‚É’²®‚µ‚Ä¸“x‚ğˆÀ’è‰»)
+        // ã‚¼ãƒ­é™¤ç®—ã®å›é¿ã‚¬ãƒ¼ãƒ‰ (é–¾å€¤ã‚’1.0e-5fã«èª¿æ•´ã—ã¦ç²¾åº¦ã‚’å®‰å®šåŒ–)
         if (std::abs(diff) < 1.0e-5f) {
             result = std::tanh((curX + lastX) * 0.5f);
         }
@@ -95,16 +95,16 @@ private:
         return result;
     }
 
-    // tanh(x) ‚ÌÏ•ªŠÖ”: ln(cosh(x))
-    // ”’l“IˆÀ’è«‚Ì‚½‚ß‚É‘å‚«‚È |x| ‚Å‚Í |x| - ln(2) ‚ğg—p
+    // tanh(x) ã®ç©åˆ†é–¢æ•°: ln(cosh(x))
+    // æ•°å€¤çš„å®‰å®šæ€§ã®ãŸã‚ã«å¤§ããª |x| ã§ã¯ |x| - ln(2) ã‚’ä½¿ç”¨
     inline float antiderivTanh(float x) const
     {
         float ax = std::abs(x);
-        // float‚ÌŒÀŠE’l•t‹ß‚Å‚ÌƒI[ƒo[ƒtƒ[‚ğ”ğ‚¯‚é‚½‚ß20.0f‚Å•ªŠò
+        // floatã®é™ç•Œå€¤ä»˜è¿‘ã§ã®ã‚ªãƒ¼ãƒãƒ¼ãƒ•ãƒ­ãƒ¼ã‚’é¿ã‘ã‚‹ãŸã‚20.0fã§åˆ†å²
         if (ax > 20.0f) return ax - 0.69314718f; // ln(2)
 
-        // cosh(x)‚ª‘å‚«‚È’l‚É‚È‚Á‚Ä‚àlog‚Å³‚µ‚­ˆ—‚Å‚«‚é‚æ‚¤A
-        // ”O‚Ì‚½‚ß std::clamp ‚â std::isfinite ‚Íg‚í‚¸A”Šw“I«¿‚ğˆÛ
+        // cosh(x)ãŒå¤§ããªå€¤ã«ãªã£ã¦ã‚‚logã§æ­£ã—ãå‡¦ç†ã§ãã‚‹ã‚ˆã†ã€
+        // å¿µã®ãŸã‚ std::clamp ã‚„ std::isfinite ã¯ä½¿ã‚ãšã€æ•°å­¦çš„æ€§è³ªã‚’ç¶­æŒ
         return std::log(std::cosh(x));
     }
 
@@ -116,7 +116,7 @@ private:
             return x;
         }
 
-        // Œ³‚Ì”gŒ`‚ÆƒTƒCƒ“”gŒ`‚ÌƒuƒŒƒ“ƒh
+        // å…ƒã®æ³¢å½¢ã¨ã‚µã‚¤ãƒ³æ³¢å½¢ã®ãƒ–ãƒ¬ãƒ³ãƒ‰
         // f(x) = (1-w)*x + w * sin(x * pi)
         float w = amount;
         float freq = 3.14159265f;
@@ -130,9 +130,9 @@ private:
             result = (1.0f - w) * mid + w * std::sin(mid * freq);
         }
         else {
-            // Ï•ª’l‚ÌŒvZ (ƒ‰ƒ€ƒ_®‚ğ—p‚¢‚ÄŒ³‚Ì\‘¢‚ğˆÛ)
+            // ç©åˆ†å€¤ã®è¨ˆç®— (ãƒ©ãƒ ãƒ€å¼ã‚’ç”¨ã„ã¦å…ƒã®æ§‹é€ ã‚’ç¶­æŒ)
             auto F = [w, freq](float v) {
-                // ”’l“I‚É‹‘å‚È’l‚É‚È‚ç‚È‚¢‚æ‚¤A€‚ğ®—
+                // æ•°å€¤çš„ã«å·¨å¤§ãªå€¤ã«ãªã‚‰ãªã„ã‚ˆã†ã€é …ã‚’æ•´ç†
                 return (0.5f * (1.0f - w) * v * v) - (w / freq) * std::cos(v * freq);
                 };
             result = (F(curX) - F(lastX)) / diff;
