@@ -41,6 +41,9 @@ MainPanel::MainPanel(juce::AudioProcessorValueTreeState& vts) : WTPanel(vts)
     addKnob(widthK,  widthL,  "WIDTH",   "osc_width",       osc);
     addKnob(fmAmtK,  fmAmtL,  "FM AMT",  "osc_fm",          osc);
     addCombo(fmWaveC, fmWaveL, "FM MOD", kFmWav, "osc_fm_wave");
+    // ★ Ver2.0: SPECTRA8 ExcitationEngine のデチューン分散モード
+    addCombo(detModeC, detModeL, "DET MODE",
+             { "Classic", "Linear", "Exp", "Drift", "Chorus" }, "osc_detune_mode");
 
     const char* mIds[3][3] = {
         { "osc_morph_a_mode", "osc_morph_a_amt", "osc_morph_a_shift" },
@@ -68,14 +71,22 @@ MainPanel::MainPanel(juce::AudioProcessorValueTreeState& vts) : WTPanel(vts)
     addKnob(ceilK,    ceilL,    "CEILING",  "limit_ceil", master);
     addToggle(legatoOn, "m_legato", master);
     addToggle(limitOn,  "limit_on", master);
+
+    // ★ Ver2.0: FX 個別バイパス（FX タブのカード ON と同一パラメータ）
+    auto fx = [] { return WTColors::accentFx; };
+    addToggle(fxChoOn, "fx_cho_on", fx);
+    addToggle(fxDlyOn, "fx_dly_on", fx);
+    addToggle(fxRevOn, "fx_rev_on", fx);
+    addToggle(fxAmpOn, "fx_amp_on", fx);
 }
 
 void MainPanel::paint(juce::Graphics& g)
 {
     drawSection(g, "WAVETABLE",   20,   6, 940, WTColors::accentOsc);
     drawSection(g, "MORPH",       20, 124, 940, WTColors::accentOsc);
-    drawSection(g, "SUB OSC",     20, 242, 340, WTColors::accentEnv);
-    drawSection(g, "PERFORMANCE", 390, 242, 580, WTColors::accentMaster);
+    drawSection(g, "SUB OSC",     20, 242, 250, WTColors::accentEnv);
+    drawSection(g, "FX BYPASS",  290, 242, 190, WTColors::accentFx);
+    drawSection(g, "PERFORMANCE", 500, 242, 640, WTColors::accentMaster);
 }
 
 void MainPanel::resized()
@@ -95,7 +106,8 @@ void MainPanel::resized()
     placeKnob(detuneK, detuneL, x, r1); x += kKnobW;
     placeKnob(widthK,  widthL,  x, r1); x += kKnobW;
     placeKnob(fmAmtK,  fmAmtL,  x, r1); x += kKnobW;
-    placeCombo(fmWaveL, fmWaveC, x, r1 + 18, 82);
+    placeCombo(fmWaveL, fmWaveC,  x, r1 - 4,  86);
+    placeCombo(detModeL, detModeC, x, r1 + 38, 86); // ★Ver2.0
 
     // --- MORPH (row2) : [combo | AMT | SHIFT] × 3 ---
     const int r2 = 148;
@@ -109,13 +121,19 @@ void MainPanel::resized()
 
     // --- SUB (row3) ---
     const int r3 = 266;
-    subOn.setBounds(20, r3 + 22, 62, 24);
-    placeCombo(subWaveL, subWaveC, 92, r3 + 18, 82);
-    placeKnob(subVolK,   subVolL,   186, r3);
-    placeKnob(subPitchK, subPitchL, 186 + kKnobW, r3);
+    subOn.setBounds(20, r3 + 22, 56, 24);
+    placeCombo(subWaveL, subWaveC, 84, r3 + 18, 70);
+    placeKnob(subVolK,   subVolL,   162, r3);
+    placeKnob(subPitchK, subPitchL, 162 + 62, r3);
+
+    // --- FX BYPASS (row3) : 2 x 2 ---
+    fxChoOn.setBounds(290, r3 + 8,  92, 24);
+    fxDlyOn.setBounds(290, r3 + 38, 92, 24);
+    fxRevOn.setBounds(388, r3 + 8,  92, 24);
+    fxAmpOn.setBounds(388, r3 + 38, 92, 24);
 
     // --- PERFORMANCE (row3) ---
-    int px = 390;
+    int px = 500;
     placeKnob(gainK,    gainL,    px, r3); px += kKnobW;
     placeKnob(mPitchK,  mPitchL,  px, r3); px += kKnobW;
     placeKnob(polyK,    polyL,    px, r3); px += kKnobW;
@@ -166,11 +184,11 @@ FilterPanel::FilterPanel(juce::AudioProcessorValueTreeState& vts) : WTPanel(vts)
     addCombo(routingC, routingL, "ROUTING", { "Serial", "Parallel" }, "flt_routing");
     addKnob(fltMixK, fltMixL, "MIX (B)", "flt_mix", flt);
 
-    const char* ids[2][11] = {
+    const char* ids[2][12] = {
         { "flt_a_type", "flt_a_cutoff", "flt_a_res", "flt_a_env_amt", "f_a_atk", "f_a_dec", "f_a_sus", "f_a_rel",
-          "flt_a_formant", "flt_a_combmix", "flt_a_slope" },
+          "flt_a_formant", "flt_a_combmix", "flt_a_slope", "flt_a_on" },
         { "flt_b_type", "flt_b_cutoff", "flt_b_res", "flt_b_env_amt", "f_b_atk", "f_b_dec", "f_b_sus", "f_b_rel",
-          "flt_b_formant", "flt_b_combmix", "flt_b_slope" }
+          "flt_b_formant", "flt_b_combmix", "flt_b_slope", "flt_b_on" }
     };
 
     for (int i = 0; i < 2; ++i)
@@ -191,6 +209,9 @@ FilterPanel::FilterPanel(juce::AudioProcessorValueTreeState& vts) : WTPanel(vts)
 
         slopeBtn[s] = std::make_unique<GlowToggle>("24dB");
         addToggle(*slopeBtn[s], ids[i][10], flt);
+
+        onBtn[s] = std::make_unique<GlowToggle>("ON");
+        addToggle(*onBtn[s], ids[i][11], flt);
     }
 }
 
@@ -228,8 +249,9 @@ void FilterPanel::resized()
     {
         const size_t s = (size_t)i;
         const int y = bandY[i];
-        placeCombo(typeL[s], typeC[s], 20, y + 18, 120);
-        slopeBtn[s]->setBounds(20, y + 62, 72, 24);
+        onBtn[s]->setBounds(20, y + 2, 56, 22);
+        placeCombo(typeL[s], typeC[s], 20, y + 28, 120);
+        slopeBtn[s]->setBounds(84, y + 2, 56, 22);
 
         int kx = 160;
         placeKnob(cutoffK[s], cutoffL[s], kx, y); kx += kKnobW;
@@ -901,9 +923,9 @@ ColorPanel::ColorPanel(WavetableAudioProcessor& p)
     addCombo(arpModeC,  arpModeL,  "MODE",     { "Up", "Down", "Up/Down", "Random" },                   "arp_mode");
     addCombo(arpPitchC, arpPitchL, "OCTAVE",   { "+2 Oct", "+3 Oct", "+4 Oct" },                        "arp_pitch");
 
-    addKnob(arpSpeedK,   arpSpeedL,   "SPEED (Hz)", "arp_speed", master);
-    addKnob(arpLevelK,   arpLevelL,   "LEVEL",      "arp_level", master);
-    addKnob(masterGainK, masterGainL, "MASTER VOL", "m_gain",    master);
+    // ★ Ver2.0: MASTER VOL は MAIN タブの GAIN に一本化（重複を廃止）
+    addKnob(arpSpeedK, arpSpeedL, "SPEED (Hz)", "arp_speed", master);
+    addKnob(arpLevelK, arpLevelL, "LEVEL",      "arp_level", master);
 
     auto regenIR = [this]
     {
@@ -956,9 +978,8 @@ void ColorPanel::resized()
     placeCombo(arpModeL,  arpModeC,  150, 238, 120);
     placeCombo(arpPitchL, arpPitchC, 280, 238, 120);
 
-    placeKnob(arpSpeedK,   arpSpeedL,   20,  296);
-    placeKnob(arpLevelK,   arpLevelL,   98,  296);
-    placeKnob(masterGainK, masterGainL, 200, 296);
+    placeKnob(arpSpeedK, arpSpeedL, 20, 296);
+    placeKnob(arpLevelK, arpLevelL, 98, 296);
 }
 
 // ==========================================================================
@@ -996,59 +1017,66 @@ DynPanel::DynPanel(juce::AudioProcessorValueTreeState& vts) : WTPanel(vts)
 
 void DynPanel::paint(juce::Graphics& g)
 {
-    drawSection(g, "OTT  —  GLOBAL",   20,   6, 460, WTColors::accentFx);
+    // ※ JUCE の String(const char*) は ASCII 専用。非ASCII文字を書くと化けるため使わない。
+    drawSection(g, "OTT  /  GLOBAL",   20,   6, 460, WTColors::accentFx);
     drawSection(g, "CROSSOVER",       520,   6, 150, WTColors::accentFx);
-    drawSection(g, "OTT  —  BANDS",    20, 124, 940, WTColors::accentFx);
+    drawSection(g, "OTT  /  BANDS",    20, 132, 940, WTColors::accentFx);
     drawSection(g, "SOOTHE  (RESONANCE SUPPRESSION)", 20, 250, 620, WTColors::accentColor);
 
-    // バンド名
+    // バンド名（ノブ列の左に縦位置を合わせて配置）
     const char* bandNames[3] = { "LOW", "MID", "HIGH" };
     const int bandX[3] = { 20, 360, 700 };
     g.setFont(juce::Font(juce::FontOptions(11.0f, juce::Font::bold)));
     for (int b = 0; b < 3; ++b)
     {
         g.setColour(WTColors::accentFx.withAlpha(0.85f));
-        g.drawText(bandNames[b], bandX[b], 168, 60, 18, juce::Justification::centredLeft);
+        g.drawText(bandNames[b], bandX[b], 180, 60, 18, juce::Justification::centredLeft);
     }
 
     g.setColour(WTColors::textDim.withAlpha(0.7f));
     g.setFont(juce::Font(juce::FontOptions(10.5f)));
-    g.drawText("UPWARD / DOWNWARD are master amounts; the per-band knobs scale them.",
-               20, 100, 640, 14, juce::Justification::centredLeft);
-    g.drawText("SOOTHE ducks bands that stick out of the local spectral average. DEPTH 0 = bypass.",
-               20, 372, 640, 14, juce::Justification::centredLeft);
-    g.drawText("FOCUS: - = low band emphasis / + = high band emphasis.",
-               20, 386, 640, 14, juce::Justification::centredLeft);
+    g.drawText("UPWARD / DOWNWARD are master amounts - the per-band knobs scale them.",
+               700, 112, 460, 14, juce::Justification::centredRight);
+    g.drawText("SOOTHE ducks bands that stick out of the local spectral average.  DEPTH 0 = bypass.",
+               340, 300, 660, 14, juce::Justification::centredLeft);
+    g.drawText("FOCUS:  - = low band emphasis  /  + = high band emphasis.",
+               340, 316, 660, 14, juce::Justification::centredLeft);
 }
 
 void DynPanel::resized()
 {
+    // Row 1: OTT グローバル (ラベル下端 = 26 + 66 + 15 = 107)
+    const int r1 = 26;
     int x = 20;
-    placeKnob(ottDepthK, ottDepthL, x, 30); x += kKnobW;
-    placeKnob(ottTimeK,  ottTimeL,  x, 30); x += kKnobW;
-    placeKnob(ottUpK,    ottUpL,    x, 30); x += kKnobW;
-    placeKnob(ottDownK,  ottDownL,  x, 30); x += kKnobW;
-    placeKnob(ottGateK,  ottGateL,  x, 30); x += kKnobW;
-    placeKnob(ottGainK,  ottGainL,  x, 30);
+    placeKnob(ottDepthK, ottDepthL, x, r1); x += kKnobW;
+    placeKnob(ottTimeK,  ottTimeL,  x, r1); x += kKnobW;
+    placeKnob(ottUpK,    ottUpL,    x, r1); x += kKnobW;
+    placeKnob(ottDownK,  ottDownL,  x, r1); x += kKnobW;
+    placeKnob(ottGateK,  ottGateL,  x, r1); x += kKnobW;
+    placeKnob(ottGainK,  ottGainL,  x, r1);
 
-    placeKnob(xLoK, xLoL, 520, 30);
-    placeKnob(xHiK, xHiL, 598, 30);
+    placeKnob(xLoK, xLoL, 520, r1);
+    placeKnob(xHiK, xHiL, 598, r1);
 
+    // Row 2: バンド個別 (ラベル下端 = 156 + 66 + 15 = 237)
+    const int r2 = 156;
     const int bandX[3] = { 20, 360, 700 };
     for (int b = 0; b < 3; ++b)
     {
         const size_t s = (size_t)b;
-        int bx = bandX[b] + 70;
-        placeKnob(bandUpK[s],   bandUpL[s],   bx, 156); bx += kKnobW;
-        placeKnob(bandDnK[s],   bandDnL[s],   bx, 156); bx += kKnobW;
-        placeKnob(bandGainK[s], bandGainL[s], bx, 156);
+        int bx = bandX[b] + 62;
+        placeKnob(bandUpK[s],   bandUpL[s],   bx, r2); bx += kKnobW;
+        placeKnob(bandDnK[s],   bandDnL[s],   bx, r2); bx += kKnobW;
+        placeKnob(bandGainK[s], bandGainL[s], bx, r2);
     }
 
+    // Row 3: Soothe (ラベル下端 = 272 + 66 + 15 = 353)
+    const int r3 = 272;
     x = 20;
-    placeKnob(sootheDepthK, sootheDepthL, x, 274); x += kKnobW;
-    placeKnob(sootheSelK,   sootheSelL,   x, 274); x += kKnobW;
-    placeKnob(sootheShpK,   sootheShpL,   x, 274); x += kKnobW;
-    placeKnob(sootheFocK,   sootheFocL,   x, 274);
+    placeKnob(sootheDepthK, sootheDepthL, x, r3); x += kKnobW;
+    placeKnob(sootheSelK,   sootheSelL,   x, r3); x += kKnobW;
+    placeKnob(sootheShpK,   sootheShpL,   x, r3); x += kKnobW;
+    placeKnob(sootheFocK,   sootheFocL,   x, r3);
 }
 
 void ColorPanel::updateState(ColorIREngine::LearnState state, const juce::String& chordText, bool blinkFlag)

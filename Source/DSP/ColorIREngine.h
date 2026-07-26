@@ -178,7 +178,8 @@ public:
             envPhase += 1.0f;
 
             currentLevel = currentLevel * 0.999f + targetLevel * 0.001f;
-            float val = sample * env * currentLevel * 0.24f * mainAmpEnvBuffer[i];
+            // ★ Ver2.0: Arp が小さすぎたため内部ゲインを 0.24 -> 0.75 に引き上げ
+            float val = sample * env * currentLevel * 0.75f * mainAmpEnvBuffer[i];
 
             outL[i] += val; outR[i] += val;
             sampleCounter++;

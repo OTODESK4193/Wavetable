@@ -157,10 +157,12 @@ private:
     std::atomic<float>* pMorphBMode = nullptr; std::atomic<float>* pMorphBAmt = nullptr; std::atomic<float>* pMorphBShift = nullptr;
     std::atomic<float>* pMorphCMode = nullptr; std::atomic<float>* pMorphCAmt = nullptr; std::atomic<float>* pMorphCShift = nullptr;
     std::atomic<float>* pUni = nullptr; std::atomic<float>* pDetune = nullptr; std::atomic<float>* pWidth = nullptr; std::atomic<float>* pDrift = nullptr;
+    std::atomic<float>* pDetuneMode = nullptr; // ★Ver2.0
     std::atomic<float>* pSubOn = nullptr; std::atomic<float>* pSubWave = nullptr; std::atomic<float>* pSubVol = nullptr; std::atomic<float>* pSubPitch = nullptr;
 
     std::atomic<float>* pFltAType = nullptr; std::atomic<float>* pFltACutoff = nullptr; std::atomic<float>* pFltAReso = nullptr;
     std::atomic<float>* pFltBType = nullptr; std::atomic<float>* pFltBCutoff = nullptr; std::atomic<float>* pFltBReso = nullptr;
+    std::atomic<float>* pFltAOn = nullptr; std::atomic<float>* pFltBOn = nullptr; // ★Ver2.0
     std::atomic<float>* pFltAFormant = nullptr; std::atomic<float>* pFltACombMix = nullptr; std::atomic<float>* pFltASlope = nullptr;
     std::atomic<float>* pFltBFormant = nullptr; std::atomic<float>* pFltBCombMix = nullptr; std::atomic<float>* pFltBSlope = nullptr;
     std::atomic<float>* pFltRouting = nullptr; std::atomic<float>* pFltMix = nullptr;

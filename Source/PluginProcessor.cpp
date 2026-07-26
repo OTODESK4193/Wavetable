@@ -18,10 +18,12 @@ WavetableAudioProcessor::WavetableAudioProcessor()
     pMorphBMode = apvts.getRawParameterValue("osc_morph_b_mode"); pMorphBAmt = apvts.getRawParameterValue("osc_morph_b_amt"); pMorphBShift = apvts.getRawParameterValue("osc_morph_b_shift");
     pMorphCMode = apvts.getRawParameterValue("osc_morph_c_mode"); pMorphCAmt = apvts.getRawParameterValue("osc_morph_c_amt"); pMorphCShift = apvts.getRawParameterValue("osc_morph_c_shift");
     pUni = apvts.getRawParameterValue("osc_uni"); pDetune = apvts.getRawParameterValue("osc_detune"); pWidth = apvts.getRawParameterValue("osc_width"); pDrift = apvts.getRawParameterValue("osc_drift");
+    pDetuneMode = apvts.getRawParameterValue("osc_detune_mode");
     pSubOn = apvts.getRawParameterValue("sub_on"); pSubWave = apvts.getRawParameterValue("sub_wave"); pSubVol = apvts.getRawParameterValue("sub_vol"); pSubPitch = apvts.getRawParameterValue("sub_pitch");
 
     pFltAType = apvts.getRawParameterValue("flt_a_type"); pFltACutoff = apvts.getRawParameterValue("flt_a_cutoff"); pFltAReso = apvts.getRawParameterValue("flt_a_res");
     pFltBType = apvts.getRawParameterValue("flt_b_type"); pFltBCutoff = apvts.getRawParameterValue("flt_b_cutoff"); pFltBReso = apvts.getRawParameterValue("flt_b_res");
+    pFltAOn = apvts.getRawParameterValue("flt_a_on"); pFltBOn = apvts.getRawParameterValue("flt_b_on");
     pFltAFormant = apvts.getRawParameterValue("flt_a_formant"); pFltACombMix = apvts.getRawParameterValue("flt_a_combmix"); pFltASlope = apvts.getRawParameterValue("flt_a_slope");
     pFltBFormant = apvts.getRawParameterValue("flt_b_formant"); pFltBCombMix = apvts.getRawParameterValue("flt_b_combmix"); pFltBSlope = apvts.getRawParameterValue("flt_b_slope");
     pFltRouting = apvts.getRawParameterValue("flt_routing"); pFltMix = apvts.getRawParameterValue("flt_mix");
@@ -117,12 +119,14 @@ WavetableAudioProcessor::WavetableAudioProcessor()
     vp.pMorphBMode = pMorphBMode; vp.pMorphBAmt = pMorphBAmt; vp.pMorphBShift = pMorphBShift;
     vp.pMorphCMode = pMorphCMode; vp.pMorphCAmt = pMorphCAmt; vp.pMorphCShift = pMorphCShift;
     vp.pUni = pUni; vp.pDetune = pDetune; vp.pWidth = pWidth; vp.pDrift = pDrift;
+    vp.pDetuneMode = pDetuneMode;
     vp.pSubOn = pSubOn; vp.pSubWave = pSubWave; vp.pSubVol = pSubVol; vp.pSubPitch = pSubPitch;
     vp.pMasterPitch = pMasterPitch; // ★①マスターピッチ
     vp.pVelSens = pVelSens;         // ★Velocity感度
     vp.pFmRatio = pFmRatio; vp.pVelSmooth = pVelSmooth; vp.pVelGateN = pVelGateN; vp.pVelGateSmooth = pVelGateSmooth; vp.pTrigRanSmooth = pTrigRanSmooth;
     vp.pFltAType = pFltAType; vp.pFltACutoff = pFltACutoff; vp.pFltAReso = pFltAReso;
     vp.pFltBType = pFltBType; vp.pFltBCutoff = pFltBCutoff; vp.pFltBReso = pFltBReso;
+    vp.pFltAOn = pFltAOn; vp.pFltBOn = pFltBOn;
     vp.pFltAFormant = pFltAFormant; vp.pFltACombMix = pFltACombMix; vp.pFltASlope = pFltASlope;
     vp.pFltBFormant = pFltBFormant; vp.pFltBCombMix = pFltBCombMix; vp.pFltBSlope = pFltBSlope;
     vp.pFltRouting = pFltRouting; vp.pFltMix = pFltMix; vp.pFltAEnvAmt = pFltAEnvAmt; vp.pFltBEnvAmt = pFltBEnvAmt;
@@ -201,6 +205,8 @@ juce::AudioProcessorValueTreeState::ParameterLayout WavetableAudioProcessor::cre
     params.push_back(std::make_unique<juce::AudioParameterFloat>("osc_morph_c_shift", "Shift C", -1.0f, 1.0f, 0.0f));
     params.push_back(std::make_unique<juce::AudioParameterInt>("osc_uni", "Unison", 1, 12, 1));
     params.push_back(std::make_unique<juce::AudioParameterFloat>("osc_detune", "Detune", 0.0f, 1.0f, 0.2f));
+    // ★ Ver2.0: SPECTRA8 ExcitationEngine 由来のデチューン分散モード
+    params.push_back(std::make_unique<juce::AudioParameterInt>("osc_detune_mode", "Detune Mode", 0, 4, 0));
     params.push_back(std::make_unique<juce::AudioParameterFloat>("osc_width", "Width", 0.0f, 1.0f, 1.0f));
     params.push_back(std::make_unique<juce::AudioParameterFloat>("osc_drift", "Drift", 0.0f, 1.0f, 0.1f));
     params.push_back(std::make_unique<juce::AudioParameterBool>("sub_on", "Sub On", true));
@@ -212,6 +218,8 @@ juce::AudioProcessorValueTreeState::ParameterLayout WavetableAudioProcessor::cre
     params.push_back(std::make_unique<juce::AudioParameterFloat>("shp_bit", "Bit Depth", 1.0f, 24.0f, 24.0f));
     params.push_back(std::make_unique<juce::AudioParameterFloat>("shp_rate", "DS Rate", 1.0f, 20.0f, 1.0f));
     // ★ Type: 0=LPF 1=HPF 2=BPF 3=Notch 4=Comb 5=Analog LPF 6=Vowel 7=Comb+
+    params.push_back(std::make_unique<juce::AudioParameterBool>("flt_a_on", "Flt A On", true));
+    params.push_back(std::make_unique<juce::AudioParameterBool>("flt_b_on", "Flt B On", true));
     params.push_back(std::make_unique<juce::AudioParameterInt>("flt_a_type", "Flt A Type", 0, 7, 0));
     params.push_back(std::make_unique<juce::AudioParameterFloat>("flt_a_cutoff", "Flt A Cutoff", 20.0f, 20000.0f, 20000.0f));
     params.push_back(std::make_unique<juce::AudioParameterFloat>("flt_a_res", "Flt A Reso", 0.0f, 1.0f, 0.0f));

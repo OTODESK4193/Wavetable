@@ -271,6 +271,14 @@ public:
     void setUnisonCount(int c) { unisonCount = juce::jlimit(1, MaxVoices, c); recalculate(); }
     void setUnisonDetune(float d) { detuneAmount = d; recalculate(); }
     void setStereoWidth(float w) { stereoWidth = juce::jlimit(0.0f, 1.0f, w); recalculate(); }
+    // ★ Ver2.0: SPECTRA8 ExcitationEngine のデチューン分散アルゴリズム
+    //   0=Classic 1=Linear 2=Exp 3=Drift 4=Chorus
+    void setDetuneMode(int m) {
+        const int nm = juce::jlimit(0, 4, m);
+        if (nm == detuneMode) return;
+        detuneMode = nm;
+        recalculate();
+    }
     void setWavetablePosition(float pos) { wtPosition = pos; }
     float getWavetablePosition() const { return wtPosition; }
     WavetableSet::Ptr getWavetableSet() const { return currentWavetableSet; }
@@ -388,6 +396,8 @@ public:
                         if (driftPhase[vIdx] >= 1.0f) driftPhase[vIdx] -= std::floor(driftPhase[vIdx]);
                         { float dz = driftPhase[vIdx] - 0.5f; // ★候補C: sinをFM変調器と同じ多項式近似に統一(低速ドリフトのため差は不可聴)
                           currentDrift[vIdx] = -(dz * 6.2831853f - (dz * dz * dz) * 41.341702f + (dz * dz * dz * dz * dz) * 81.605249f) * driftAmount * 0.01f; }
+                        // ★Ver2.0: SPECTRA8 の Drift / Chorus デチューンを同じ更新周期に相乗り
+                        currentDrift[vIdx] += detuneModeDeviation(vIdx);
                     }
                     float step = increments[b].get(i) * dynamicPitchMult * (1.0f + currentDrift[vIdx]);
                     int lvl0 = cachedLvl0[vIdx]; float lvlFrac = cachedLvlFrac[vIdx];
@@ -442,6 +452,8 @@ public:
                         if (driftPhase[vIdx] >= 1.0f) driftPhase[vIdx] -= std::floor(driftPhase[vIdx]);
                         { float dz = driftPhase[vIdx] - 0.5f; // ★候補C: sinをFM変調器と同じ多項式近似に統一(低速ドリフトのため差は不可聴)
                           currentDrift[vIdx] = -(dz * 6.2831853f - (dz * dz * dz) * 41.341702f + (dz * dz * dz * dz * dz) * 81.605249f) * driftAmount * 0.01f; }
+                        // ★Ver2.0: SPECTRA8 の Drift / Chorus デチューンを同じ更新周期に相乗り
+                        currentDrift[vIdx] += detuneModeDeviation(vIdx);
                     }
                     float step = increments[b].get(i) * dynamicPitchMult * (1.0f + currentDrift[vIdx]);
                     int lvl0 = cachedLvl0[vIdx]; float lvlFrac = cachedLvlFrac[vIdx];
@@ -522,6 +534,13 @@ private:
     int subWaveform = 0; float subVolume = 0.0f, subPitchOffset = -12.0f, subPhase = 0.0f, subLpfState = 0.0f;
     std::array<float, MaxVoices> driftPhase = { 0 }, driftRate = { 0 };
     std::array<float, MaxVoices> currentDrift = { 0 };
+
+    // ★Ver2.0: SPECTRA8 ExcitationEngine 由来のデチューン分散
+    int detuneMode = 0; // 0=Classic 1=Linear 2=Exp 3=Drift 4=Chorus
+    std::array<float, MaxVoices> detunePos = { 0 };
+    std::array<float, MaxVoices> unisonDriftVal = { 0 };
+    std::array<float, MaxVoices> unisonChorusPhase = { 0 };
+    juce::Random detuneRng;
     // ★候補F: 帯域制限レベル選択(除算+whileループ)の結果をボイス毎にキャッシュし、毎サンプルではなく間引いて更新
     std::array<int, MaxVoices> cachedLvl0 = { 0 };
     std::array<float, MaxVoices> cachedLvlFrac = { 0 };
@@ -702,20 +721,96 @@ private:
         return a * (1.0f - frameFrac) + bb * frameFrac;
     }
 
+    // ==========================================================================
+    // ★ Ver2.0: SPECTRA8 ExcitationEngine のデチューン分散ロジックを移植
+    //
+    //   正規化デチューン・ポジション p を算出し、freq = base * 2^(cents * p / 1200) とする。
+    //   sign / classicScale / 各モードの式は SPECTRA8 と同一。
+    //
+    //   Detune ノブ (0..1) → 0..kDetuneMaxCents。Classic の classicScale は
+    //   0.15 + 0.1*(i/2) なので、12 ボイス時の最大は約 ±65 セント。
+    //   BassSynth 旧実装 (最大 ±50 セント) とほぼ同じ振れ幅になるよう 100 セントに設定。
+    // ==========================================================================
+    static constexpr float kDetuneMaxCents = 100.0f;
+
+    // 静止成分（Classic / Linear / Exp）と、時間変化する Drift / Chorus のベースを返す
+    float detunePosition(int vIdx) const noexcept
+    {
+        const float sign = (vIdx % 2 == 0) ? -1.0f : 1.0f;
+        const float classicScale = 0.15f + 0.1f * static_cast<float>(vIdx / 2);
+        const int   spread = juce::jmax(1, unisonCount - 1);
+
+        switch (detuneMode)
+        {
+            case 1: // Linear: ボイスを均等間隔で拡散
+                return sign * (0.25f + 0.75f * (float)vIdx / (float)spread);
+
+            case 2: // Exp: 中心密・外側疎 (スーパーソウ的。ボイス0はセンター純音)
+            {
+                const float t = (float)vIdx / (float)spread;
+                return sign * t * t * 1.2f;
+            }
+
+            case 3: // Drift  : ベースは Classic。揺らぎは per-sample 側で加算
+            case 4: // Chorus : 同上
+            default: // Classic
+                return sign * classicScale;
+        }
+    }
+
     void recalculate() {
         float norm = 1.0f / std::sqrt((float)unisonCount), cAng = 0.785398f;
+        const float cents = juce::jlimit(0.0f, 1.0f, detuneAmount) * kDetuneMaxCents;
+
         for (int b = 0; b < MaxBlocks; ++b) {
             SIMDFloat pL(0.0f), pR(0.0f), a(0.0f), inc(0.0f);
             for (int i = 0; i < SimdWidth; ++i) {
                 int vIdx = b * SimdWidth + i;
                 if (vIdx < unisonCount) {
+                    const float p = (unisonCount == 1) ? 0.0f : detunePosition(vIdx);
+                    detunePos[vIdx] = p;
+
+                    // freq = base * 2^(cents * p / 1200)
+                    inc.set(i, (float)((baseFreq * std::exp2(cents * p * (1.0f / 1200.0f))) / sampleRate));
+
+                    // パンは従来どおり -1..1 のバイアスから決める（p はモードで範囲が変わるため正規化）
                     float bias = (unisonCount == 1) ? 0.0f : (2.0f * vIdx / (float)(unisonCount - 1) - 1.0f);
-                    inc.set(i, (float)((baseFreq * std::exp2((bias * bias * bias * detuneAmount * 0.5f) * 0.083333f)) / sampleRate)); // ★候補C: pow(2,x)→exp2
                     float ang = cAng + ((bias + 1.0f) * cAng - cAng) * (baseFreq < 150.0f ? stereoWidth * (baseFreq / 150.0f) : stereoWidth);
                     pL.set(i, std::cos(ang)); pR.set(i, std::sin(ang)); a.set(i, norm);
                 }
             }
             panL[b] = pL; panR[b] = pR; amp[b] = a; increments[b] = inc;
         }
+    }
+
+    // Drift / Chorus モードの時間変化分を、既存の 32 サンプル毎ドリフト更新に相乗りさせる。
+    // 返り値は increments に掛ける追加倍率 - 1.0 （＝ currentDrift と同じ扱いにできる差分）。
+    inline float detuneModeDeviation(int vIdx) noexcept
+    {
+        if (detuneMode < 3 || unisonCount == 1) return 0.0f;
+
+        const float cents = juce::jlimit(0.0f, 1.0f, detuneAmount) * kDetuneMaxCents;
+        if (cents <= 0.0001f) return 0.0f;
+
+        const float sign = (vIdx % 2 == 0) ? -1.0f : 1.0f;
+        const float classicScale = 0.15f + 0.1f * static_cast<float>(vIdx / 2);
+        float deltaP = 0.0f;
+
+        if (detuneMode == 3) // Drift: ランダムウォークで比率が揺らぐ (アナログVCO風)
+        {
+            // 32 サンプルおきの更新なので係数を 32 倍相当に補正
+            unisonDriftVal[vIdx] = unisonDriftVal[vIdx] * 0.9968f
+                                 + (detuneRng.nextFloat() - 0.5f) * 0.0113f;
+            deltaP = sign * classicScale * 2.5f * unisonDriftVal[vIdx];
+        }
+        else // 4: Chorus: ボイス毎の低速LFOでポジションがうねる
+        {
+            unisonChorusPhase[vIdx] += 6.2831853f * (0.13f * (1.0f + 0.37f * (float)vIdx))
+                                     * 32.0f / (float)sampleRate;
+            if (unisonChorusPhase[vIdx] > 6.2831853f) unisonChorusPhase[vIdx] -= 6.2831853f;
+            deltaP = 0.35f * std::sin(unisonChorusPhase[vIdx]);
+        }
+
+        return std::exp2(cents * deltaP * (1.0f / 1200.0f)) - 1.0f;
     }
 };

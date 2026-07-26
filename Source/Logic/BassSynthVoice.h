@@ -29,6 +29,7 @@ struct VoiceParams {
     std::atomic<float>* pMorphCShift = nullptr;
     std::atomic<float>* pUni = nullptr;
     std::atomic<float>* pDetune = nullptr;
+    std::atomic<float>* pDetuneMode = nullptr; // ★Ver2.0 (SPECTRA8 由来)
     std::atomic<float>* pWidth = nullptr;
     std::atomic<float>* pDrift = nullptr;
     std::atomic<float>* pSubOn = nullptr;
@@ -49,6 +50,8 @@ struct VoiceParams {
     std::atomic<float>* pFltBType = nullptr;
     std::atomic<float>* pFltBCutoff = nullptr;
     std::atomic<float>* pFltBReso = nullptr;
+    std::atomic<float>* pFltAOn = nullptr;      // ★フィルター A バイパス
+    std::atomic<float>* pFltBOn = nullptr;      // ★フィルター B バイパス
     std::atomic<float>* pFltAFormant = nullptr; // ★Vowel モーフ (A/E/I/O/U)
     std::atomic<float>* pFltACombMix = nullptr; // ★Comb+ Wet Mix
     std::atomic<float>* pFltASlope = nullptr;   // ★12dB / 24dB
@@ -356,6 +359,7 @@ public:
         oscillator.setSubOn(p.pSubOn->load(std::memory_order_relaxed) > 0.5f);
         oscillator.setSubWaveform((int)p.pSubWave->load(std::memory_order_relaxed));
         oscillator.setUnisonCount((int)p.pUni->load(std::memory_order_relaxed));
+        oscillator.setDetuneMode((int)p.pDetuneMode->load(std::memory_order_relaxed)); // ★Ver2.0
         oscillator.setFMWaveform((int)p.pFmWave->load(std::memory_order_relaxed));
 
         // ★ Detune / Width / SubPitch は recalculate() を伴い重いので、
@@ -435,6 +439,9 @@ public:
         int   fltRouting_ = (int)p.pFltRouting->load(std::memory_order_relaxed);
         bool  fltASlope_  = p.pFltASlope->load(std::memory_order_relaxed) > 0.5f;
         bool  fltBSlope_  = p.pFltBSlope->load(std::memory_order_relaxed) > 0.5f;
+        const bool fltAOn_ = p.pFltAOn->load(std::memory_order_relaxed) > 0.5f; // ★Ver2.0
+        const bool fltBOn_ = p.pFltBOn->load(std::memory_order_relaxed) > 0.5f;
+        dualFilter.setEnabled(fltAOn_, fltBOn_);
         // ★Velocity感度: sens=0で常にフル音量、sens=1で音量がVelocityに比例
         float velGain_ = 1.0f - p.pVelSens->load(std::memory_order_relaxed) * (1.0f - currentVelocity);
 

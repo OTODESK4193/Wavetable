@@ -30,6 +30,8 @@ public:
 
     // 係数を再計算する間隔（サンプル）。この間は線形補間で繋ぐ。
     static constexpr int kCoefInterval = 16;
+    // 状態変数の異常検出しきい値（これを超えたらリセット）
+    static constexpr float kStateLimit = 1000.0f;
 
     DualFilterEngine() = default;
 
@@ -61,6 +63,9 @@ public:
         secB.setTargets(type, cutoff, res, formant, combMix, slope24);
     }
 
+    // ★ Ver2.0: フィルター A / B の個別バイパス
+    inline void setEnabled(bool aOn, bool bOn) noexcept { onA = aOn; onB = bOn; }
+
     inline void setRouting(int routingMode, float mixVal) noexcept
     {
         currentRouting = (routingMode == 1) ? Parallel : Serial;
@@ -69,11 +74,20 @@ public:
 
     inline void processStereo(float& inL, float& inR) noexcept
     {
-        secA.tick();
-        secB.tick();
+        if (!onA && !onB) return; // 両方 OFF なら完全バイパス
 
-        const float aL = secA.process(0, inL);
-        const float aR = secA.process(1, inR);
+        if (onA) secA.tick();
+        if (onB) secB.tick();
+
+        const float aL = onA ? secA.process(0, inL) : inL;
+        const float aR = onA ? secA.process(1, inR) : inR;
+
+        if (!onB)
+        {
+            inL = aL;
+            inR = aR;
+            return;
+        }
 
         if (currentRouting == Serial)
         {
@@ -274,6 +288,13 @@ private:
         }
 
         // 16 サンプルごとに係数を再計算し、間は線形補間
+        //
+        // ★ 重要（発振対策）:
+        //   h は g と R2 から一意に決まる従属変数なので、g/R2 と独立に線形補間すると
+        //   補間中だけ h が「その g/R2 に対応しない値」になり、レゾナンスが高い状態で
+        //   カットオフを大きく動かすとフィルターが発散してクリップする。
+        //   そのため補間するのは g と R2 のみとし、h は毎サンプル両者から算出する。
+        //   除算 1 回で済み、tan() を毎サンプル呼ぶより遥かに軽い。
         inline void tick() noexcept
         {
             if (counter <= 0)
@@ -284,11 +305,13 @@ private:
             else
             {
                 g  += dG;
-                h  += dH;
                 R2 += dR2;
                 fg[0] += dFg[0]; fg[1] += dFg[1]; fg[2] += dFg[2];
             }
             --counter;
+
+            // g / R2 と必ず整合する h を毎サンプル算出（安定性の要）
+            h = 1.0f / (1.0f + R2 * g + g * g);
         }
 
         inline float process(int ch, float x) noexcept
@@ -342,8 +365,19 @@ private:
             float& z2 = s2[stage][ch];
 
             const float yHP = h * (x - (R2 + g) * z1 - z2);
-            const float yBP = yHP * g + z1;  z1 = snapToZero(yHP * g + yBP);
-            const float yLP = yBP * g + z2;  z2 = snapToZero(yBP * g + yLP);
+            const float yBP = yHP * g + z1;  z1 = yHP * g + yBP;
+            const float yLP = yBP * g + z2;  z2 = yBP * g + yLP;
+
+            // ★ 安全装置: 状態変数が異常値になった場合に確実に復帰させる。
+            //   高レゾナンス + 急激なカットオフ変化での破綻を可聴レベルの前で止める。
+            if (!std::isfinite(z1) || !std::isfinite(z2) ||
+                std::abs(z1) > kStateLimit || std::abs(z2) > kStateLimit)
+            {
+                z1 = 0.0f; z2 = 0.0f;
+                return 0.0f;
+            }
+            z1 = snapToZero(z1);
+            z2 = snapToZero(z2);
 
             if (outMode == (int)HPF) return yHP;
             if (outMode == (int)BPF) return yBP;
@@ -355,6 +389,10 @@ private:
             static const float bandGain[3] = { 1.2f, 1.0f, 0.8f };
             float out = 0.0f;
 
+            // ★ バンドパスのピークゲインは Q 倍になるため、Q が高いと 3 バンド合計で
+            //   20 倍以上になり確実にクリップする。中心利得 1.0 に正規化してから合成する。
+            const float norm = 2.0f * fR; // = 1/Q
+
             for (int b = 0; b < 3; ++b)
             {
                 float& z1 = fs1[b][ch];
@@ -364,10 +402,19 @@ private:
                 const float hb = 1.0f / (1.0f + 2.0f * fR * gb + gb * gb);
 
                 const float hp = (x - (2.0f * fR + gb) * z1 - z2) * hb;
-                const float bp = gb * hp + z1;  z1 = snapToZero(gb * hp + bp);
-                const float lp = gb * bp + z2;  z2 = snapToZero(gb * bp + lp);
+                const float bp = gb * hp + z1;  z1 = gb * hp + bp;
+                const float lp = gb * bp + z2;  z2 = gb * bp + lp;
 
-                out += bp * bandGain[b];
+                if (!std::isfinite(z1) || !std::isfinite(z2) ||
+                    std::abs(z1) > kStateLimit || std::abs(z2) > kStateLimit)
+                {
+                    z1 = 0.0f; z2 = 0.0f;
+                    continue;
+                }
+                z1 = snapToZero(z1);
+                z2 = snapToZero(z2);
+
+                out += bp * bandGain[b] * norm;
             }
             return out;
         }
@@ -376,11 +423,11 @@ private:
         {
             recalcTargetsAndDeltas();
             g  += dG  * (float)kCoefInterval;
-            h  += dH  * (float)kCoefInterval;
             R2 += dR2 * (float)kCoefInterval;
             for (int b = 0; b < 3; ++b) fg[b] += dFg[b] * (float)kCoefInterval;
-            dG = dH = dR2 = 0.0f;
+            dG = dR2 = 0.0f;
             dFg[0] = dFg[1] = dFg[2] = 0.0f;
+            h = 1.0f / (1.0f + R2 * g + g * g);
         }
 
         void recalcTargetsAndDeltas() noexcept
@@ -399,7 +446,7 @@ private:
                     const float gt = juce::jlimit(0.0001f, maxG, std::tan(piOverSr * t[b]));
                     dFg[b] = (gt - fg[b]) * inv;
                 }
-                dG = dH = dR2 = 0.0f;
+                dG = dR2 = 0.0f;
                 return;
             }
 
@@ -408,7 +455,7 @@ private:
                 const float maxDelay = (float)(sampleRate * 0.05);
                 combDelaySamples = juce::jlimit(2.0f, maxDelay, (float)sampleRate / std::max(20.0f, tgtCutoff));
                 combFeedback = juce::jlimit(0.0f, 0.95f, tgtRes * 0.95f);
-                dG = dH = dR2 = 0.0f;
+                dG = dR2 = 0.0f;
                 dFg[0] = dFg[1] = dFg[2] = 0.0f;
                 return;
             }
@@ -417,7 +464,7 @@ private:
             {
                 ladderL.setParameters(tgtCutoff, tgtRes);
                 ladderR.setParameters(tgtCutoff, tgtRes);
-                dG = dH = dR2 = 0.0f;
+                dG = dR2 = 0.0f;
                 dFg[0] = dFg[1] = dFg[2] = 0.0f;
                 return;
             }
@@ -425,11 +472,23 @@ private:
             // SVF 系 (LPF/HPF/BPF/Notch)
             const float gt  = juce::jlimit(0.0001f, maxG, std::tan(piOverSr * tgtCutoff));
             const float R2t = 1.0f / resToQ(tgtRes);
-            const float ht  = 1.0f / (1.0f + R2t * gt + gt * gt);
 
-            dG  = (gt  - g)  * inv;
-            dH  = (ht  - h)  * inv;
-            dR2 = (R2t - R2) * inv;
+            // カットオフが極端に飛んだ場合（プリセット切替やエンベロープの立ち上がりなど）は
+            // 補間せずに即座に追従させる。中途半端な係数で数十サンプル走るほうが危険なため。
+            const bool bigJump = (gt > g * 4.0f) || (g > gt * 4.0f);
+            if (bigJump)
+            {
+                g = gt; R2 = R2t;
+                dG = dR2 = 0.0f;
+                // 状態変数もリセットして、直前の大きな内部値が増幅されないようにする
+                for (int st = 0; st < 2; ++st)
+                    for (int ch = 0; ch < 2; ++ch) { s1[st][ch] *= 0.25f; s2[st][ch] *= 0.25f; }
+            }
+            else
+            {
+                dG  = (gt  - g)  * inv;
+                dR2 = (R2t - R2) * inv;
+            }
             dFg[0] = dFg[1] = dFg[2] = 0.0f;
         }
 
@@ -443,9 +502,9 @@ private:
         float formant = 0.0f, combMix = 0.5f;
         bool  slope24 = false;
 
-        // 補間中の係数
+        // 補間中の係数（h は g/R2 から毎サンプル算出するため補間しない）
         float g = 0.05f, h = 0.9f, R2 = 1.414f;
-        float dG = 0.0f, dH = 0.0f, dR2 = 0.0f;
+        float dG = 0.0f, dR2 = 0.0f;
         int   counter = 0;
 
         // SVF 状態 [stage][channel]
@@ -471,4 +530,5 @@ private:
     Section secA, secB;
     Routing currentRouting = Serial;
     float mix = 0.5f;
+    bool onA = true, onB = true; // ★Ver2.0
 };

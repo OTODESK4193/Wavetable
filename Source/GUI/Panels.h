@@ -36,6 +36,7 @@ private:
     ValueKnob levelK, posK, pitchK, pDecayK, pTimeK, driftK, uniK, detuneK, widthK, fmAmtK;
     juce::Label levelL, posL, pitchL, pDecayL, pTimeL, driftL, uniL, detuneL, widthL, fmAmtL;
     juce::ComboBox fmWaveC; juce::Label fmWaveL;
+    juce::ComboBox detModeC; juce::Label detModeL; // ★Ver2.0 デチューン分散モード
 
     // MORPH A/B/C
     std::array<juce::ComboBox, 3> morphModeC;
@@ -53,6 +54,9 @@ private:
     ValueKnob gainK, mPitchK, polyK, velSensK, glideK, ceilK;
     juce::Label gainL, mPitchL, polyL, velSensL, glideL, ceilL;
     GlowToggle legatoOn { "LEGATO" }, limitOn { "LIMITER" };
+
+    // ★ Ver2.0: FX の個別バイパス（FX タブの ON と同じパラメータを共有）
+    GlowToggle fxChoOn { "CHORUS" }, fxDlyOn { "DELAY" }, fxRevOn { "REVERB" }, fxAmpOn { "AMP" };
 };
 
 // ==========================================
@@ -86,10 +90,11 @@ private:
     std::array<ValueKnob, 2>      cutoffK, resoK, envAmtK, atkK, decK, susK, relK;
     std::array<juce::Label, 2>    cutoffL, resoL, envAmtL, atkL, decL, susL, relL;
 
-    // ★ Ver2.0: Vowel / Comb+ 用の追加ノブとスロープ切替
+    // ★ Ver2.0: Vowel / Comb+ 用の追加ノブとスロープ切替 + 個別バイパス
     std::array<ValueKnob, 2>   vowelK, combMixK;
     std::array<juce::Label, 2> vowelL, combMixL;
     std::array<std::unique_ptr<GlowToggle>, 2> slopeBtn;
+    std::array<std::unique_ptr<GlowToggle>, 2> onBtn;
 };
 
 // ==========================================
@@ -293,10 +298,11 @@ private:
     ValueKnob tiltK, spreadK;
     juce::Label tiltL, spreadL;
 
+    // ★ Ver2.0: MASTER VOL は MAIN タブの GAIN に一本化したため削除
     juce::ComboBox arpWaveC, arpModeC, arpPitchC;
     juce::Label arpWaveL, arpModeL, arpPitchL;
-    ValueKnob arpSpeedK, arpLevelK, masterGainK;
-    juce::Label arpSpeedL, arpLevelL, masterGainL;
+    ValueKnob arpSpeedK, arpLevelK;
+    juce::Label arpSpeedL, arpLevelL;
 };
 
 // ==========================================
