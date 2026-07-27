@@ -559,10 +559,8 @@ private:
         float asym_one_minus_amt = 1.0f;
         bool asym_amt_neg = false;
         
-        float fold_shift_d = 0.05f;
-        float fold_shift_sub_d = -0.05f;
-        float fold_d_mul = 10.0f;
-        float fold_d_div = -0.1f;
+        float fold_drive = 1.0f;   // ★Ver2.0
+        float fold_centre = 0.0f;  // ★Ver2.0
         float fold_abs_amt = 0.0f;
         float fold_one_minus_amt = 1.0f;
         
@@ -573,6 +571,8 @@ private:
         
         float sat_dr_mul = 1.0f;
         float sat_shift_half = 0.0f;
+        float sat_abs_amt = 0.0f;        // ★Ver2.0
+        float sat_one_minus_amt = 1.0f;  // ★Ver2.0
         bool sat_amt_pos = true;
     };
     
@@ -603,21 +603,27 @@ private:
         }
         else if (mode == 3) {
             w.quant_st = 1.0f + std::abs(amt) * 7.0f;
+            // ★ Ver2.0 修正: applyPhaseWarp(mode 3) は sat_shift_half を読むのに
+            //   ここで設定していなかったため、SHIFT ノブが完全に無視されていた。
+            w.sat_shift_half = shift * 0.5f;
         }
         else if (mode == 4) {
-            w.asym_pt = std::clamp(0.5f + shift * 0.4f, 0.1f, 0.9f);
-            w.asym_m_mul1 = 0.5f / w.asym_pt;
-            w.asym_m_mul2 = 0.5f / (1.0f - w.asym_pt);
+            // ★ Ver2.0 改修: 旧実装は位相を 0..0.5 に畳んでいたため
+            //   ウェーブテーブルの前半しか読まれず、細いオクターブ上の音になっていた。
+            //   ピボットで折り返しつつ 0..1 の全域を使うようにする（前進 -> 後退）。
+            w.asym_pt = std::clamp(0.5f + shift * 0.45f, 0.05f, 0.95f);
+            w.asym_m_mul1 = 1.0f / w.asym_pt;
+            w.asym_m_mul2 = 1.0f / (1.0f - w.asym_pt);
             w.asym_abs_amt = std::abs(amt);
             w.asym_one_minus_amt = 1.0f - w.asym_abs_amt;
             w.asym_amt_neg = (amt < 0.0f);
         }
         else if (mode == 5) {
-            float d = 0.05f;
-            w.fold_shift_d = shift + d;
-            w.fold_shift_sub_d = shift - d;
-            w.fold_d_mul = 1.0f / (2.0f * d);
-            w.fold_d_div = -2.0f * d;
+            // ★ Ver2.0 差し替え: 旧 "Flip" は SHIFT=0 で厳密に -v（極性反転）となり
+            //   単体では聴感上まったく変化せず、SHIFT!=0 では出力が ±1 を超えて
+            //   クランプもされていなかった。三角折り返しの本物のウェーブフォルダに置換。
+            w.fold_drive = 1.0f + std::abs(amt) * 3.0f; // 1..4
+            w.fold_centre = shift;
             w.fold_abs_amt = std::abs(amt);
             w.fold_one_minus_amt = 1.0f - w.fold_abs_amt;
         }
@@ -626,11 +632,17 @@ private:
             w.quant_st_recip = 1.0f / w.quant_st;
             w.quant_abs_amt = std::abs(amt);
             w.quant_one_minus_amt = 1.0f - w.quant_abs_amt;
+            // ★ Ver2.0 修正: mode 3 と同様、SHIFT が無視されていたため設定を追加
+            w.sat_shift_half = shift * 0.5f;
         }
         else if (mode == 7) {
             w.sat_dr_mul = 1.0f + std::abs(amt) * 4.0f;
             w.sat_shift_half = shift * 0.5f;
             w.sat_amt_pos = (amt >= 0.0f);
+            // ★ Ver2.0 修正: Amount によるブレンド係数が無く、Amount=0 でも
+            //   tanh(v) が掛かって音が変わっていた（他モードは全てブレンド済み）
+            w.sat_abs_amt = std::abs(amt);
+            w.sat_one_minus_amt = 1.0f - w.sat_abs_amt;
         }
     }
 
@@ -657,8 +669,11 @@ private:
             if (warped >= 1.0f) warped -= 1.0f; else if (warped < 0.0f) warped += 1.0f;
         }
         else if (mode == 4) {
-            float m = (p < w.asym_pt) ? p * w.asym_m_mul1 : 1.0f - (p - w.asym_pt) * w.asym_m_mul2;
-            if (w.asym_amt_neg) m = (p > w.asym_pt) ? (p - w.asym_pt) * w.asym_m_mul2 : 1.0f - p * w.asym_m_mul1;
+            // ピボットまで前進、以降は後退（0..1 の全域を使う三角マッピング）
+            float m = (p < w.asym_pt) ? (p * w.asym_m_mul1)
+                                      : (1.0f - (p - w.asym_pt) * w.asym_m_mul2);
+            // Amount が負のときは向きを反転（後退 -> 前進）
+            if (w.asym_amt_neg) m = 1.0f - m;
             warped = p * w.asym_one_minus_amt + m * w.asym_abs_amt;
         }
 
@@ -678,10 +693,11 @@ private:
 
         float warped = v;
         if (mode == 5) {
-            float outVal = 0.0f;
-            if (v > w.fold_shift_d) outVal = w.fold_shift_sub_d - (v - w.fold_shift_d);
-            else if (v < w.fold_shift_sub_d) outVal = w.fold_shift_d + (w.fold_shift_sub_d - v);
-            else { float t = (v - w.fold_shift_sub_d) * w.fold_d_mul; outVal = w.fold_shift_d + (t * t * (3.0f - 2.0f * t)) * w.fold_d_div; }
+            // 周期 4 の三角折り返し: 出力は必ず -1..1 に収まる（発散しない）
+            const float x = (v - w.fold_centre) * w.fold_drive;
+            float y = (x + 1.0f) * 0.25f;
+            y -= std::floor(y);
+            const float outVal = 1.0f - 4.0f * std::abs(y - 0.5f);
             warped = v * w.fold_one_minus_amt + outVal * w.fold_abs_amt;
         }
         else if (mode == 6) {
@@ -690,7 +706,9 @@ private:
         }
         else if (mode == 7) {
             float dr = (v + w.sat_shift_half) * w.sat_dr_mul;
-            warped = (w.sat_amt_pos ? std::tanh(dr) : std::sin(dr * 1.570796f)) - w.sat_shift_half;
+            float outVal = (w.sat_amt_pos ? std::tanh(dr) : std::sin(dr * 1.570796f)) - w.sat_shift_half;
+            // ★ Ver2.0 修正: Amount でブレンド（Amount=0 で完全にバイパス）
+            warped = v * w.sat_one_minus_amt + outVal * w.sat_abs_amt;
         }
 
         if (originalPhase < 0.005f) return warped * (originalPhase / 0.005f);

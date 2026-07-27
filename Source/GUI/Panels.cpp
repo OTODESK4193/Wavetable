@@ -15,8 +15,16 @@ namespace
     const juce::StringArray kSubWav { "Sine", "Triangle", "Pulse", "Saw" };
     // ★ Ver2.0: 6=Vowel / 7=Comb+ を追加（0..5 は BassSynth と同じ並び＝プリセット互換）
     const juce::StringArray kFltTyp { "LPF", "HPF", "BPF", "Notch", "Comb", "Analog LPF", "Vowel", "Comb+", "Phaser" };
-    const juce::StringArray kMorph  { "None", "Bend (+/-)", "PWM", "Sync", "Mirror", "Flip", "Quantize",
-                                      "Remap", "Smear", "Vocode", "Stretch", "SpecCut", "Shepard", "Comb" };
+    // ★ Ver2.0: 効果の薄かったモードを同じ番号のまま実効性のあるものへ差し替え
+    //   5  Flip    -> Fold          (本物のウェーブフォルダ)
+    //   7  Remap   -> Saturate      (Amount ブレンドを修正。実体は飽和)
+    //   8  Smear   -> Random Amp    (Vital 系)
+    //   10 Stretch -> Harm Stretch  (伸縮レンジを ±10% から 0.5-2.0 倍へ)
+    //   12 Shepard -> Form Scale    (Vital 系)
+    //   13 Comb    -> Time Skew     (Vital 系)
+    const juce::StringArray kMorph  { "None", "Bend (+/-)", "PWM", "Sync", "Mirror", "Fold", "Quantize",
+                                      "Saturate", "Random Amp", "Vocode", "Harm Stretch", "Spec Cut",
+                                      "Form Scale", "Time Skew" };
 }
 
 // ==========================================================================

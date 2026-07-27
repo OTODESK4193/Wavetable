@@ -96,7 +96,14 @@ protected:
         addAndMakeVisible(l);
 
         if (paramID.isNotEmpty())
+        {
             sliderAtts.push_back(std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment>(apvts, paramID, s));
+
+            // ★ Ver2.0: 右ダブルクリックで戻すためのデフォルト値を保持しておく
+            if (auto* prm = apvts.getParameter(paramID))
+                s.getProperties().set("default_value",
+                                      (double)prm->getNormalisableRange().convertFrom0to1(prm->getDefaultValue()));
+        }
 
         knobAccents.push_back({ &s, accent });
         valueLabels.push_back({ &s, &l, text, juce::String() });

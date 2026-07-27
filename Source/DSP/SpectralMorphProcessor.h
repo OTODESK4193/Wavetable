@@ -32,6 +32,10 @@ public:
         // ★③ sine窓を生成: w(n) = sin(pi*(n+0.5)/N)
         for (size_t i = 0; i < fftSize; ++i)
             sineWindow[i] = std::sin(juce::MathConstants<float>::pi * ((float)i + 0.5f) / (float)fftSize);
+
+        // ★ Ver2.0: Random Amp 用の固定乱数テーブル（毎フレーム振り直すとノイズになるため一度だけ）
+        juce::Random rng(0x5EED1234);
+        for (int i = 0; i < kRandTable; ++i) randTable[(size_t)i] = rng.nextFloat();
     }
 
     void process(juce::AudioBuffer<float>& buffer, int mA, float aA, float sA, int mB, float aB, float sB, int mC, float aC, float sC)
@@ -78,9 +82,9 @@ public:
                 dMag[k] = std::abs(c); dPhase[k] = std::arg(c);
             }
 
-            if (isSpA) applyMorphToMagnitude(dMag.data(), dTMag.data(), mA, aA, sA, 256);
-            if (isSpB) applyMorphToMagnitude(dMag.data(), dTMag.data(), mB, aB, sB, 256);
-            if (isSpC) applyMorphToMagnitude(dMag.data(), dTMag.data(), mC, aC, sC, 256);
+            if (isSpA) applyMorphToSpectrum(dMag.data(), dPhase.data(), dTMag.data(), mA, aA, sA, 256);
+            if (isSpB) applyMorphToSpectrum(dMag.data(), dPhase.data(), dTMag.data(), mB, aB, sB, 256);
+            if (isSpC) applyMorphToSpectrum(dMag.data(), dPhase.data(), dTMag.data(), mC, aC, sC, 256);
 
             for (size_t k = 1; k < 256; ++k) {
                 std::complex<float> c = std::polar(dMag[k], dPhase[k]);
@@ -114,6 +118,10 @@ private:
     std::array<float, fifoSize> inputFifoL, inputFifoR, outputFifoL, outputFifoR;
     std::array<float, fftSize * 2> fftWorkspaceL, fftWorkspaceR;
     std::array<float, fftSize / 2> magL, magR, phaseL, phaseR, tempMag;
+    // ★ Ver2.0: Form Scale の包絡計算用（累積和）と Random Amp 用の固定乱数テーブル
+    std::array<float, fftSize / 2 + 1> prefix{};
+    static constexpr int kRandTable = 1024; // 2 の冪（& でマスクするため）
+    std::array<float, kRandTable> randTable{};
     int fifoWritePos = 0, hopCounter = 0;
     juce::dsp::FFT dFFT{ 9 };
     std::array<float, 1024> dWS{};
@@ -140,9 +148,9 @@ private:
             magR[k] = std::abs(cR); phaseR[k] = std::arg(cR);
         }
 
-        if (mA >= 8 && mA <= 13) { applyMorphToMagnitude(magL.data(), tempMag.data(), mA, aA, sA, nB); applyMorphToMagnitude(magR.data(), tempMag.data(), mA, aA, sA, nB); }
-        if (mB >= 8 && mB <= 13) { applyMorphToMagnitude(magL.data(), tempMag.data(), mB, aB, sB, nB); applyMorphToMagnitude(magR.data(), tempMag.data(), mB, aB, sB, nB); }
-        if (mC >= 8 && mC <= 13) { applyMorphToMagnitude(magL.data(), tempMag.data(), mC, aC, sC, nB); applyMorphToMagnitude(magR.data(), tempMag.data(), mC, aC, sC, nB); }
+        if (mA >= 8 && mA <= 13) { applyMorphToSpectrum(magL.data(), phaseL.data(), tempMag.data(), mA, aA, sA, nB); applyMorphToSpectrum(magR.data(), phaseR.data(), tempMag.data(), mA, aA, sA, nB); }
+        if (mB >= 8 && mB <= 13) { applyMorphToSpectrum(magL.data(), phaseL.data(), tempMag.data(), mB, aB, sB, nB); applyMorphToSpectrum(magR.data(), phaseR.data(), tempMag.data(), mB, aB, sB, nB); }
+        if (mC >= 8 && mC <= 13) { applyMorphToSpectrum(magL.data(), phaseL.data(), tempMag.data(), mC, aC, sC, nB); applyMorphToSpectrum(magR.data(), phaseR.data(), tempMag.data(), mC, aC, sC, nB); }
 
         for (size_t k = 1; k < nB; ++k) {
             std::complex<float> cL = std::polar(magL[k], phaseL[k]);
@@ -162,24 +170,23 @@ private:
         }
     }
 
-    void applyMorphToMagnitude(float* mag, float* tMag, int mode, float amt, float shift, size_t nB)
+    // ★ Ver2.0: Time Skew が位相を操作するため、位相配列も受け取るように拡張
+    void applyMorphToSpectrum(float* mag, float* phase, float* tMag, int mode, float amt, float shift, size_t nB)
     {
-        if (mode == 8) { // Smear
-            float fR = std::abs(amt) * 15.0f + 0.001f; int r0 = (int)fR; float rF = fR - r0;
-            float cK = (shift + 1.0f) * 0.5f * (float)nB;
+        if (mode == 8) { // ★Ver2.0: Random Amp (Vital 系)
+            // 旧 "Smear" は位相を触らない移動平均で効果が薄く、
+            // 24 ボイスで毎秒 7,500 万回規模の加算が走る割に見合わなかったため差し替え。
+            //
+            // 倍音ごとに固定の乱数ゲインを掛ける。テーブルは reset() で一度だけ作るので
+            // フレーム毎に揺れてノイズになることはない。SHIFT でテーブルを回して
+            // 別の「当たり外れ」パターンを選べる。
+            const float a = std::abs(amt);
+            const int   off = (int)((shift * 0.5f + 0.5f) * (float)(kRandTable - 1));
             for (size_t k = 1; k < nB; ++k) {
-                float dist = std::abs((float)k - cK) / (float)nB;
-                float lRF = std::max(0.0f, (1.0f - dist) * fR); int lr0 = (int)lRF; float lrF = lRF - lr0;
-                if (lRF < 0.5f) { tMag[k] = mag[k]; continue; }
-                float s0 = 0, s1 = 0; int c0 = 0, c1 = 0;
-                for (int r = -(lr0 + 1); r <= (lr0 + 1); ++r) {
-                    size_t idx = (size_t)std::clamp((int)k + r, 1, (int)nB - 1);
-                    s1 += mag[idx]; c1++;
-                    if (std::abs(r) <= lr0) { s0 += mag[idx]; c0++; }
-                }
-                tMag[k] = (s0 / (float)std::max(1, c0)) * (1.0f - lrF) + (s1 / (float)std::max(1, c1)) * lrF;
+                const float r = randTable[(size_t)(((int)k + off) & (kRandTable - 1))]; // 0..1
+                const float g = 1.0f + a * (r * 2.0f - 1.0f);
+                mag[k] *= (g > 0.0f) ? g : 0.0f;
             }
-            for (size_t k = 1; k < nB; ++k) mag[k] = tMag[k];
         }
         else if (mode == 9) { // Vocode (A-I-U-E-O Formant Filter)
             float s = shift;
@@ -217,18 +224,19 @@ private:
                 mag[k] = mag[k] * (1.0f - std::abs(amt)) + (mag[k] * env * 4.0f) * std::abs(amt);
             }
         }
-        else if (mode == 10) { // Stretch (Sweet Spot Mapping)
-            float mappedAmt = amt * 0.10f;
-            float str = 1.0f + mappedAmt;
-            if (str < 0.1f) str = 0.1f;
+        else if (mode == 10) { // ★Ver2.0: Harmonic Stretch (Vital 系)
+            // 旧実装は amt * 0.10 で伸縮が ±10% しかなく、ほぼ聴き取れなかった。
+            // 0.5 倍 〜 2.0 倍の実用レンジへ拡張。SHIFT が伸縮の支点。
+            const float str = std::exp2(amt);            // 0.5 .. 2.0
+            const float cnt = (shift + 1.0f) * 0.5f * (float)nB;
+            const float inv = 1.0f / str;
 
-            float cnt = (shift + 1.0f) * 0.5f * (float)nB;
             for (size_t k = 1; k < nB; ++k) {
-                float src = cnt + ((float)k - cnt) / str;
-                int k0 = std::clamp((int)src, 1, (int)nB - 1);
-                float f = src - (int)src;
-                int k1 = std::min(k0 + 1, (int)nB - 1);
-                tMag[k] = mag[k0] * (1.0f - f) + mag[k1] * f;
+                const float src = cnt + ((float)k - cnt) * inv;
+                if (src < 1.0f || src >= (float)(nB - 1)) { tMag[k] = 0.0f; continue; }
+                const int   k0 = (int)src;
+                const float f  = src - (float)k0;
+                tMag[k] = mag[(size_t)k0] * (1.0f - f) + mag[(size_t)(k0 + 1)] * f;
             }
             for (size_t k = 1; k < nB; ++k) mag[k] = tMag[k];
         }
@@ -260,17 +268,59 @@ private:
                 }
             }
         }
-        else if (mode == 12) { // Shepard
-            float wC = (shift + 1.0f) * 0.5f;
+        else if (mode == 12) { // ★Ver2.0: Form Scale (Vital 系)
+            // 旧 "Shepard" は静的な窓を掛けるだけで時間変化が無く、
+            // シェパード効果になっていなかったため差し替え。
+            //
+            // スペクトル包絡（フォルマント）だけをピッチと独立に伸縮する。
+            //   1) 移動平均で包絡を取り出す（累積和で O(nB)）
+            //   2) 包絡を scale 倍の位置から読み直す
+            //   3) 元の包絡で割って新しい包絡を掛ける
+            const float scale = std::exp2(amt);   // 0.5 .. 2.0
+            const int   rad = juce::jlimit(2, (int)nB / 8,
+                                (int)((float)nB * (0.010f + std::abs(shift) * 0.045f)));
+
+            // 累積和 -> 移動平均（包絡）
+            prefix[0] = 0.0f;
+            for (size_t k = 0; k < nB; ++k) prefix[k + 1] = prefix[k] + mag[k];
+
+            auto envAt = [&](int c) {
+                const int lo = juce::jlimit(0, (int)nB - 1, c - rad);
+                const int hi = juce::jlimit(0, (int)nB - 1, c + rad);
+                return (prefix[(size_t)hi + 1] - prefix[(size_t)lo]) / (float)(hi - lo + 1);
+            };
+
+            for (size_t k = 1; k < nB; ++k) tMag[k] = envAt((int)k);
+
+            const float invScale = 1.0f / scale;
             for (size_t k = 1; k < nB; ++k) {
-                float lP = std::log2f((float)k) / std::log2f((float)(nB - 1));
-                float sh = std::fmod(lP + (amt * 5.0f), 1.0f); if (sh < 0) sh += 1.0f;
-                mag[k] *= std::sin(sh * 3.14159f) * std::exp(-std::pow((lP - wC) * 4.0f, 2.0f)) * 1.5f;
+                const float src = (float)k * invScale;
+                float newEnv = 0.0f;
+                if (src >= 1.0f && src < (float)(nB - 1)) {
+                    const int   k0 = (int)src;
+                    const float f  = src - (float)k0;
+                    newEnv = tMag[(size_t)k0] * (1.0f - f) + tMag[(size_t)(k0 + 1)] * f;
+                }
+                const float oldEnv = tMag[k];
+                const float g = (oldEnv > 1.0e-9f) ? juce::jlimit(0.0f, 8.0f, newEnv / oldEnv) : 0.0f;
+                mag[k] *= g;
             }
         }
-        else if (mode == 13) { // Comb
-            float d = 2.0f + std::abs(amt) * 30.0f, pO = shift * 6.283185f;
-            for (size_t k = 1; k < nB; ++k) mag[k] *= (0.5f + 0.5f * std::cos((float)k * d * 3.14159f / (float)nB + pO));
+        else if (mode == 13) { // ★Ver2.0: Spectral Time Skew (Vital 系)
+            // 旧 "Comb" は動作こそ正しかったが FILTER の Comb / Comb+ と役割が重複していた。
+            // 周波数ごとに位相（＝到達時間）をずらす分散処理へ差し替え。
+            // 低域と高域で時間差が生まれ、金属的な "ウォッシュ" が得られる。
+            // SHIFT で曲線の形。0.25..4.0 の正値に収める
+            // （1 + shift*2 のままだと shift=-1 で指数が負になり t^-1 が発散するため）
+            const float curveExp = std::exp2(shift * 2.0f);
+            const float depth = amt * juce::MathConstants<float>::twoPi * 8.0f;
+            const float invN = 1.0f / (float)(nB - 1);
+
+            for (size_t k = 1; k < nB; ++k) {
+                const float t = (float)k * invN;
+                const float curve = std::pow(t, curveExp);
+                phase[k] += depth * curve;
+            }
         }
     }
 };

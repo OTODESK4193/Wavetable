@@ -3,8 +3,11 @@
 // ロータリースライダー。
 //  ★ Ver2.0:
 //    - 値はノブ中央に常時表示する（描画は ArcDialLookAndFeel 側）
-//    - 数値の直接入力は「ダブルクリック」に変更（従来の右クリックは廃止）
-//    - ドラッグ中のポップアップ表示も廃止（中央表示と二重になるため）
+//    - 左ダブルクリック : 数値を直接入力
+//    - 右ダブルクリック : デフォルト値へ復帰
+//      （JUCE は右ボタンの mouseDoubleClick を必ずしも発行しないため、
+//        mouseDown 側で自前に二度押しを判定する）
+//    - ドラッグ中のポップアップ表示は廃止（中央表示と二重になるため）
 // ==========================================
 #pragma once
 
@@ -16,12 +19,58 @@ class ValueKnob : public juce::Slider
 public:
     ValueKnob() = default;
 
-    void mouseDoubleClick(const juce::MouseEvent&) override
+    void mouseDown(const juce::MouseEvent& e) override
     {
+        if (e.mods.isRightButtonDown())
+        {
+            const auto now = juce::Time::getMillisecondCounter();
+            if (lastRightDownMs != 0 && (now - lastRightDownMs) < kDoubleClickMs)
+            {
+                lastRightDownMs = 0;
+                resetToDefault();
+            }
+            else
+            {
+                lastRightDownMs = now;
+            }
+            return; // 右ボタンではドラッグによる値変更を行わない
+        }
+
+        juce::Slider::mouseDown(e);
+    }
+
+    void mouseDrag(const juce::MouseEvent& e) override
+    {
+        if (e.mods.isRightButtonDown()) return;
+        juce::Slider::mouseDrag(e);
+    }
+
+    void mouseUp(const juce::MouseEvent& e) override
+    {
+        if (e.mods.isRightButtonDown()) return;
+        juce::Slider::mouseUp(e);
+    }
+
+    void mouseDoubleClick(const juce::MouseEvent& e) override
+    {
+        if (e.mods.isRightButtonDown()) { resetToDefault(); return; }
         showTextEntry();
     }
 
+    // デフォルト値は WTPanel::addKnob が "default_value" プロパティへ書き込む
+    void resetToDefault()
+    {
+        const auto& props = getProperties();
+        if (!props.contains("default_value")) return;
+
+        const double d = (double)props["default_value"];
+        setValue(d, juce::sendNotificationSync);
+    }
+
 private:
+    static constexpr juce::uint32 kDoubleClickMs = 450;
+    juce::uint32 lastRightDownMs = 0;
+
     void showTextEntry()
     {
         auto editor = std::make_unique<juce::TextEditor>();
