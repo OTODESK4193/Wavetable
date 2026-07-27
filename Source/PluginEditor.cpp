@@ -416,7 +416,7 @@ void WavetableAudioProcessorEditor::timerCallback()
     }
 
     // --- 変調マトリクスの深度を集計（BassSynth と同一ロジック） ---
-    constexpr int kNumDests = 29; // ★Ver2.0: +FltA Vowel(27) / FltB Vowel(28)
+    constexpr int kNumDests = 30; // ★Ver2.1: +FltA Vowel(27) / FltB Vowel(28) / FLT Mix(29)
     float modMin[kNumDests] = { 0.0f };
     float modMax[kNumDests] = { 0.0f };
 

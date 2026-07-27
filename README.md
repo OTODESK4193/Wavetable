@@ -91,7 +91,7 @@ Assets/Wavetables_Factory/   バイナリ埋め込み用の 13 波形
 | 6 | **Vowel** | VOWEL（A→E→I→O→U モーフ）。CUTOFF がフォルマント全体のシフト、RESO が帯域幅 |
 | 7 | **Comb+** | COMB MIX（Dry/Wet）。RESO がフィードバック量 |
 
-変調宛先に `FLT A: Vowel` / `FLT B: Vowel` を追加（全 29 宛先）。
+変調宛先に `FLT A: Vowel` / `FLT B: Vowel` を追加（→ Ver2.1 で `FLT: Mix (B)` を加えて全 30 宛先）。
 
 ### FX に AMP を追加
 
@@ -599,3 +599,33 @@ fb      = RESO * 0.95
 | **文字コード** | `SineShaper.h` だけ Shift-JIS のままだった（`/utf-8` でビルドしているため潜在的な危険）。UTF-8 へ変換済み。これで全ソースが UTF-8 で統一された |
 | フィルターの従属係数 | タイプに応じて `h`（SVF 系）か `ladderG`（Phaser）の**どちらか一方だけ**を算出するよう変更。どのタイプでも毎サンプルの除算は最大 1 回 |
 | 発散対策 | SVF・Vowel・Phaser すべてに非有限／過大値の検出とリセットを実装 |
+
+---
+
+## Ver2.1: MATRIX 宛先に `FLT: Mix (B)` を追加
+
+FILTER タブの **MIX (B)** ノブ（A/B のブレンド量）を変調できるようにした。宛先番号は **29**、
+これで宛先の総数は **30**（`None` を含む）。
+
+| ファイル | 変更 |
+|---|---|
+| `Logic/BassSynthVoice.h` | `kNumDests` 29 → **30**、`kNumEnvLanes` 19 → **20** |
+| 〃 | レーン 19 に `destMods[29]` を毎サンプル格納し、`setRouting()` へ `jlimit(0,1, MIX + mod)` を渡す |
+| `PluginProcessor.cpp` | `matrix_dest_*` のレンジ `0..28` → **`0..29`** |
+| `GUI/Panels.cpp` | 宛先名リストに `"FLT: Mix (B)"` を追加。`FilterPanel::applyModRings` で MIX ノブにも変調リングを描画 |
+| `PluginEditor.cpp` | GUI 側の `kNumDests` 29 → **30** |
+
+MIX (B) は 0..1 の範囲しか意味を持たないため、変調結果は `jlimit(0.0f, 1.0f, …)` で
+クランプしている。ROUTING が Serial のときは MIX が使われないので、変調しても音は変わらない
+（Parallel / A→B ブレンド時に効く）。
+
+### 検証結果
+
+| 項目 | 結果 |
+|---|---|
+| 全ソースの UTF-8 妥当性 | OK |
+| 非 ASCII 文字列リテラル | 0 件（JUCE の `String(const char*)` は ASCII 専用のため必須） |
+| 波括弧バランス（文字列・コメント・生文字列を除外した厳密走査） | 全ファイル 0 |
+| パラメータ ID 突合（宣言 252 / 参照 94） | 未宣言の参照なし |
+| 宛先名リストの要素数 | 30（`kNumDests` と一致） |
+| `destMods[]` の添字上限 | 29（配列サイズ 30 内） |

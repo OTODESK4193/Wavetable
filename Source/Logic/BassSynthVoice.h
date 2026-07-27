@@ -104,12 +104,12 @@ struct VoiceParams {
 class BassSynthVoice
 {
 public:
-    // 変調宛先の総数 (0=None .. 28=FltB Vowel)
-    static constexpr int kNumDests = 29;
+    // 変調宛先の総数 (0=None .. 29=FLT Mix(B))
+    static constexpr int kNumDests = 30;
     // 変調ソースの総数 (0=None, 1-3=ModEnv, 4-6=LFO, 7-8=MSEG, 9=Vel, 10=Vel>n, 11=Trig.Ran)
     static constexpr int kNumSources = 12;
     // tempEnvBuffer で使用するレーン数
-    static constexpr int kNumEnvLanes = 19;
+    static constexpr int kNumEnvLanes = 20;
 
     // ソースが本来バイポーラ(-1..1)かどうか。レーン毎の極性変換に使う。
     static constexpr bool kSrcIsNativelyBipolar[kNumSources] = {
@@ -651,6 +651,7 @@ public:
             env[16][i] = smoothedFltBCombMix.getNextValue();
             env[17][i] = smoothedFltAEnvAmt.getNextValue();
             env[18][i] = smoothedFltBEnvAmt.getNextValue();
+            env[19][i] = destMods[29]; // ★Ver2.1 FLT Mix(B)
 
             float oL = 0.0f, oR = 0.0f, subL = 0.0f, subR = 0.0f;
             oscillator.getSampleStereo(oL, oR, subL, subR);
@@ -703,7 +704,9 @@ public:
 
             dualFilter.setFilterA(fltAType_, mcA, crA + resModA, env[13][i], env[14][i], fltASlope_);
             dualFilter.setFilterB(fltBType_, mcB, crB + resModB, env[15][i], env[16][i], fltBSlope_);
-            dualFilter.setRouting(fltRouting_, smoothedFltMix.getNextValue());
+            // ★ Ver2.1: MIX (B) を変調宛先 29 として受け付ける
+            dualFilter.setRouting(fltRouting_,
+                juce::jlimit(0.0f, 1.0f, smoothedFltMix.getNextValue() + env[19][i]));
 
             dualFilter.processStereo(sL, sR);
 

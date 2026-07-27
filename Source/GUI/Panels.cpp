@@ -21,10 +21,10 @@ namespace
     //   8  Smear   -> Random Amp    (Vital 系)
     //   10 Stretch -> Harm Stretch  (伸縮レンジを ±10% から 0.5-2.0 倍へ)
     //   12 Shepard -> Form Scale    (Vital 系)
-    //   13 Comb    -> Time Skew     (Vital 系)
+    //   13 Comb    -> Spec Blur     (振幅の時間方向ホールド)
     const juce::StringArray kMorph  { "None", "Bend (+/-)", "PWM", "Sync", "Mirror", "Fold", "Quantize",
                                       "Saturate", "Random Amp", "Vocode", "Harm Stretch", "Spec Cut",
-                                      "Form Scale", "Time Skew" };
+                                      "Form Scale", "Spec Blur" };
 }
 
 // ==========================================================================
@@ -313,6 +313,7 @@ void FilterPanel::applyModRings(const float* mn, const float* mx, const float* l
     // ★ Ver2.0: DIST 系は MAIN タブへ移設
     WTUI::applyModRing(vowelK[0], mn[27], mx[27], lv[27]);
     WTUI::applyModRing(vowelK[1], mn[28], mx[28], lv[28]);
+    WTUI::applyModRing(fltMixK,   mn[29], mx[29], lv[29]); // ★Ver2.1
 }
 
 // ==========================================================================
@@ -647,7 +648,8 @@ juce::StringArray MatrixPanel::destNames()
              "WT: Pitch", "DIST: Drive", "DIST: Shaper Amt", "DIST: Rate", "DIST: Bits",
              "COLOR: Mix", "LFO 1: Rate", "LFO 2: Rate", "LFO 3: Rate",
              "PRF: M.Pitch", "WT: P.Decay", "WT: P.Time", "WT: FM Ratio",
-             "FLT A: Vowel", "FLT B: Vowel" }; // ★Ver2.0 (27, 28)
+             "FLT A: Vowel", "FLT B: Vowel",   // ★Ver2.0 (27, 28)
+             "FLT: Mix (B)" };                 // ★Ver2.1 (29)
 }
 
 MatrixPanel::MatrixPanel(juce::AudioProcessorValueTreeState& vts) : WTPanel(vts)
