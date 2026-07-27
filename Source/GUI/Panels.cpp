@@ -22,9 +22,16 @@ namespace
     //   10 Stretch -> Harm Stretch  (伸縮レンジを ±10% から 0.5-2.0 倍へ)
     //   12 Shepard -> Form Scale    (Vital 系)
     //   13 Comb    -> Spec Blur     (振幅の時間方向ホールド)
+    // ★ Ver2.2: 14 以降を末尾に追加（既存プリセットの番号は不変）
+    //   14 Odd/Even    位相領域。偶数 / 奇数倍音のバランス（FFT 不要）
+    //   15 Ring Lock   位相領域。音程に同期したリングモジュレーション（FFT 不要）
+    //   16 Harm Shift  スペクトル。倍音を非整数へ平行移動
+    //   17 Spec Gate   スペクトル。大きい倍音だけ残す
+    //   18 Spec Mirror スペクトル。ピボットで折り返す
     const juce::StringArray kMorph  { "None", "Bend (+/-)", "PWM", "Sync", "Mirror", "Fold", "Quantize",
                                       "Saturate", "Random Amp", "Vocode", "Harm Stretch", "Spec Cut",
-                                      "Form Scale", "Spec Blur" };
+                                      "Form Scale", "Spec Blur",
+                                      "Odd/Even", "Ring Lock", "Harm Shift", "Spec Gate", "Spec Mirror" };
 }
 
 // ==========================================================================
@@ -260,16 +267,174 @@ FilterPanel::FilterPanel(juce::AudioProcessorValueTreeState& vts) : WTPanel(vts)
 void FilterPanel::paint(juce::Graphics& g)
 {
     // ★ Ver2.0: DISTORTION / AMP ENVELOPE は MAIN タブへ移り、その分ゆったり配置できるようになった
-    drawSection(g, "ROUTING",   20,   6, 260, WTColors::accentFilter);
+    // ★ Ver2.2: ROUTING セクションを広げ、右側に信号経路の図を置く
+    drawSection(g, "ROUTING",   20,   6, 540, WTColors::accentFilter);
     drawSection(g, "FILTER A",  20, 116, 940, WTColors::accentFilter);
     drawSection(g, "FILTER B",  20, 252, 940, WTColors::accentFilter);
 
+    drawRoutingDiagram(g, { 296, 24, 264, 82 });
+
     g.setColour(WTColors::textDim.withAlpha(0.7f));
     g.setFont(juce::Font(juce::FontOptions(10.5f)));
-    g.drawText("VOWEL is used by the Vowel type, COMB MIX by Comb+. 24dB cascades LPF / HPF / BPF.",
-               320, 46, 700, 14, juce::Justification::centredLeft);
-    g.drawText("The response curve of both filters is shown in the OUTPUT area above.",
-               320, 62, 700, 14, juce::Justification::centredLeft);
+    g.drawText("VOWEL is used by the Vowel type, COMB MIX by Comb+.",
+               580, 30, 580, 14, juce::Justification::centredLeft);
+    g.drawText("24dB cascades LPF / HPF / BPF. Curves are drawn in the OUTPUT area.",
+               580, 46, 580, 14, juce::Justification::centredLeft);
+    g.drawText("Serial: MIX = how much of B is blended in. Parallel: MIX = A / B balance.",
+               580, 62, 580, 14, juce::Justification::centredLeft);
+}
+
+// ==========================================================================
+// ★ Ver2.2: Serial / Parallel の信号経路を図示する
+//
+//   Serial                          Parallel
+//     IN -[A]-+-[B]-+- OUT                 +-[A]-+
+//             |     |                  IN -+     +- OUT
+//             +-MIX-+                      +-[B]-+
+//
+//   - 通っている経路はフィルター色、通らない経路はグリッド色
+//   - FILTER A / B の ON ボタンが OFF のブロックはグレーアウト
+//   - MIX (B) の値で A 側 / B 側の線の太さが変わる
+//   描画のみで完結するため、DSP・パラメータには一切影響しない。
+// ==========================================================================
+void FilterPanel::drawRoutingDiagram(juce::Graphics& g, juce::Rectangle<int> area) const
+{
+    const bool  parallel = routingC.getSelectedItemIndex() == 1;
+    const bool  aOn = apvts.getRawParameterValue("flt_a_on")->load() > 0.5f;
+    const bool  bOn = apvts.getRawParameterValue("flt_b_on")->load() > 0.5f;
+    const float mix = juce::jlimit(0.0f, 1.0f, apvts.getRawParameterValue("flt_mix")->load());
+
+    const auto onCol   = WTColors::accentFilter;
+    const auto offCol  = WTColors::grid;
+    const auto dimText = WTColors::textDim;
+
+    const auto r  = area.toFloat();
+    const float cy = r.getCentreY();
+    const float boxW = 46.0f, boxH = 24.0f;
+
+    // 線の太さ: MIX が振れているほうを太くする（0.5 で同じ太さ）
+    const float wA = 1.2f + (1.0f - mix) * 1.6f;
+    const float wB = 1.2f + mix * 1.6f;
+
+    auto block = [&](float x, float y, const char* txt, bool enabled)
+    {
+        juce::Rectangle<float> b(x, y, boxW, boxH);
+        g.setColour((enabled ? onCol : offCol).withAlpha(enabled ? 0.20f : 0.10f));
+        g.fillRoundedRectangle(b, 5.0f);
+        g.setColour(enabled ? onCol : offCol);
+        g.drawRoundedRectangle(b.reduced(0.5f), 5.0f, 1.0f);
+        g.setFont(juce::Font(juce::FontOptions(11.0f, juce::Font::bold)));
+        g.setColour(enabled ? WTColors::text : dimText.withAlpha(0.5f));
+        g.drawText(txt, b, juce::Justification::centred, false);
+    };
+
+    auto wire = [&](float x1, float y1, float x2, float y2, bool live, float thick)
+    {
+        g.setColour(live ? onCol.withAlpha(0.85f) : offCol);
+        g.drawLine(x1, y1, x2, y2, live ? thick : 1.0f);
+    };
+
+    g.setFont(juce::Font(juce::FontOptions(9.5f, juce::Font::bold)));
+    g.setColour(dimText);
+    g.drawText("IN",  (int)r.getX(),        (int)cy - 7, 20, 14, juce::Justification::centredLeft);
+    g.drawText("OUT", (int)r.getRight() - 26, (int)cy - 7, 26, 14, juce::Justification::centredRight);
+
+    if (!parallel)
+    {
+        // ---------------- Serial : IN -> A -> B -> OUT ----------------
+        const float ax = r.getX() + 30.0f;
+        const float bx = ax + boxW + 46.0f;
+        const float tapX = ax + boxW + 22.0f;            // A の出口から分岐する点
+        const float sumX = bx + boxW + 22.0f;            // B の出力と合流する点
+        const float byp  = cy + 26.0f;                   // MIX のバイパス経路
+
+        wire(r.getX() + 20.0f, cy, ax, cy, aOn || bOn, 2.0f);
+        block(ax, cy - boxH * 0.5f, "A", aOn);
+        wire(ax + boxW, cy, bx, cy, bOn, 2.0f);
+        block(bx, cy - boxH * 0.5f, "B", bOn);
+        wire(bx + boxW, cy, r.getRight() - 28.0f, cy, true, wB);
+
+        // MIX が 1 未満のときだけ生きる「B を通らない」経路
+        const bool dryLive = bOn && mix < 0.999f;
+        wire(tapX, cy, tapX, byp, dryLive, wA);
+        wire(tapX, byp, sumX, byp, dryLive, wA);
+        wire(sumX, byp, sumX, cy, dryLive, wA);
+
+        g.setFont(juce::Font(juce::FontOptions(9.0f, juce::Font::bold)));
+        g.setColour(dryLive ? onCol : offCol);
+        g.drawText("MIX", (int)tapX, (int)byp + 2, (int)(sumX - tapX), 12,
+                   juce::Justification::centred, false);
+
+        g.setFont(juce::Font(juce::FontOptions(9.5f, juce::Font::bold)));
+        g.setColour(onCol);
+        g.drawText("SERIAL", (int)r.getX(), (int)r.getY() - 2, (int)r.getWidth(), 12,
+                   juce::Justification::centred, false);
+    }
+    else
+    {
+        // ---------------- Parallel : IN -> A / B -> OUT ----------------
+        const float bxs = r.getX() + 54.0f;
+        const float yA = cy - 20.0f, yB = cy + 20.0f;
+        const float splitX = r.getX() + 34.0f;
+        const float joinX  = bxs + boxW + 20.0f;
+
+        wire(r.getX() + 20.0f, cy, splitX, cy, aOn || bOn, 2.0f);
+
+        // 分岐
+        wire(splitX, yA, splitX, yB, aOn || bOn, 2.0f);
+        wire(splitX, yA, bxs, yA, aOn, wA);
+        wire(splitX, yB, bxs, yB, bOn, wB);
+
+        block(bxs, yA - boxH * 0.5f, "A", aOn);
+        block(bxs, yB - boxH * 0.5f, "B", bOn);
+
+        // 合流
+        wire(bxs + boxW, yA, joinX, yA, aOn, wA);
+        wire(bxs + boxW, yB, joinX, yB, bOn, wB);
+        wire(joinX, yA, joinX, yB, true, 2.0f);
+        wire(joinX, cy, r.getRight() - 28.0f, cy, true, 2.0f);
+
+        g.setFont(juce::Font(juce::FontOptions(9.0f, juce::Font::bold)));
+        g.setColour(onCol);
+        g.drawText("MIX " + juce::String(juce::roundToInt(mix * 100.0f)) + "%",
+                   (int)joinX + 4, (int)cy - 6, 62, 12, juce::Justification::centredLeft, false);
+
+        g.setFont(juce::Font(juce::FontOptions(9.5f, juce::Font::bold)));
+        g.setColour(onCol);
+        g.drawText("PARALLEL", (int)r.getX(), (int)r.getY() - 2, (int)r.getWidth(), 12,
+                   juce::Justification::centred, false);
+    }
+}
+
+// ★ Ver2.2: ROUTING / ON / MIX の変化を検出してラベルと図を更新する
+void FilterPanel::panelTimerTick()
+{
+    const int   routing = routingC.getSelectedItemIndex();
+    const bool  aOn = apvts.getRawParameterValue("flt_a_on")->load() > 0.5f;
+    const bool  bOn = apvts.getRawParameterValue("flt_b_on")->load() > 0.5f;
+    const float mix = apvts.getRawParameterValue("flt_mix")->load();
+
+    bool dirty = false;
+
+    if (routing != lastRouting)
+    {
+        lastRouting = routing;
+        dirty = true;
+
+        // MIX (B) は Serial でも効く（DualFilterEngine::processStereo 参照）。
+        //   Serial   : フィルター B の Dry / Wet 量
+        //   Parallel : A と B のブレンド比
+        // 意味が変わるのでラベルを差し替える。
+        fltMixL.setText(routing == 1 ? "A/B MIX" : "B WET", juce::dontSendNotification);
+    }
+
+    if (aOn != lastAOn || bOn != lastBOn || std::abs(mix - lastMix) > 0.005f)
+    {
+        lastAOn = aOn; lastBOn = bOn; lastMix = mix;
+        dirty = true;
+    }
+
+    if (dirty) repaint(290, 6, 280, 108);
 }
 
 void FilterPanel::resized()

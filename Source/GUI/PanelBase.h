@@ -52,6 +52,84 @@ namespace WTUI
         g.setColour(WTColors::panelLine);
         g.drawRoundedRectangle(r.toFloat().reduced(0.5f), radius, 1.0f);
     }
+
+    // ==========================================================================
+    // ★ Ver2.2: ノブ中央の数値に単位を持たせる
+    //
+    //   従来はレンジの広さだけで小数桁を決めていたため、
+    //     UNISON が "1.00" / Attack が "0.010"（秒）/ CUTOFF が "20000"
+    //   のように読みづらい表示になっていた。
+    //
+    //   単位はパラメータ ID から引く（unitForParam）ので、
+    //   90 箇所ある addKnob() の呼び出し側は一切変更しなくてよい。
+    //   ノブ幅は 70px しかないため、単位は 1〜2 文字に抑えている。
+    // ==========================================================================
+    enum class Unit
+    {
+        Raw,        // 従来どおり（レンジ幅から桁数を決める）
+        Percent,    // 0..1 / -1..1        -> "50%"  "-25%"
+        Hz,         // Hz                  -> "440"  "1.20k"  "20.0k"
+        Db,         // dB                  -> "-1.0dB"
+        Ms,         // 値がミリ秒          -> "100ms" "1.50s"
+        Sec,        // 値が秒              -> "10ms"  "1.50s"
+        Semitone,   // 半音                -> "+12st" "-7.5st"
+        Cents,      // 0..1 を 0..100 cent -> "20c"
+        Bit,        // ビット深度          -> "24b"
+        Ratio,      // 倍率                -> "2.5x"
+        Int,        // 整数                -> "12"
+        Num2        // 単位なし小数 2 桁   -> "1.50"
+    };
+
+    // パラメータ ID -> 単位。ここに無い ID は
+    //   レンジが [-1, 1] に収まるなら Percent、それ以外は Raw になる。
+    inline Unit unitForParam(const juce::String& id)
+    {
+        // --- Hz ---
+        if (id == "flt_a_cutoff" || id == "flt_b_cutoff"
+            || id == "color_pre_hp" || id == "color_post_hp"
+            || id == "ott_xlo" || id == "ott_xhi"
+            || id == "fx_cho_speed" || id == "arp_speed"
+            || id == "lfo1_rate" || id == "lfo2_rate" || id == "lfo3_rate"
+            || id == "mseg1_rate" || id == "mseg2_rate")
+            return Unit::Hz;
+
+        // --- dB ---
+        if (id == "limit_ceil" || id == "color_ir_vol"
+            || id == "ott_gain" || id == "ott_gate"
+            || id == "ott_g_lo" || id == "ott_g_mid" || id == "ott_g_hi")
+            return Unit::Db;
+
+        // --- 値がミリ秒のもの ---
+        if (id == "osc_pdecay_time" || id == "m_glide"
+            || id == "color_atk" || id == "color_dec")
+            return Unit::Ms;
+
+        // --- 値が秒のもの（エンベロープ / ディレイ） ---
+        if (id == "fx_dly_time"
+            || id == "a_atk" || id == "a_dec" || id == "a_rel"
+            || id == "f_a_atk" || id == "f_a_dec" || id == "f_a_rel"
+            || id == "f_b_atk" || id == "f_b_dec" || id == "f_b_rel"
+            || id == "mod1_atk" || id == "mod1_dec" || id == "mod1_rel"
+            || id == "mod2_atk" || id == "mod2_dec" || id == "mod2_rel"
+            || id == "mod3_atk" || id == "mod3_dec" || id == "mod3_rel")
+            return Unit::Sec;
+
+        // --- 半音 ---
+        if (id == "osc_pitch" || id == "osc_pdecay_amt"
+            || id == "sub_pitch" || id == "m_pitch")
+            return Unit::Semitone;
+
+        // --- セント（0..1 を 0..100 cent としてマッピングしている） ---
+        if (id == "osc_detune") return Unit::Cents;
+
+        // --- その他 ---
+        if (id == "shp_bit") return Unit::Bit;
+        if (id == "dist_drive" || id == "shp_rate" || id == "osc_fm_ratio") return Unit::Ratio;
+        if (id == "osc_uni" || id == "max_voices" || id == "cfg_velgate_n") return Unit::Int;
+        if (id == "osc_fm" || id == "color_spread") return Unit::Num2;
+
+        return Unit::Raw;
+    }
 }
 
 // ------------------------------------------
@@ -95,6 +173,9 @@ protected:
         l.setColour(juce::Label::textColourId, WTColors::textDim);
         addAndMakeVisible(l);
 
+        // ★ Ver2.2: 単位はパラメータ ID から引く（呼び出し側の変更は不要）
+        WTUI::Unit unit = WTUI::Unit::Raw;
+
         if (paramID.isNotEmpty())
         {
             sliderAtts.push_back(std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment>(apvts, paramID, s));
@@ -103,10 +184,20 @@ protected:
             if (auto* prm = apvts.getParameter(paramID))
                 s.getProperties().set("default_value",
                                       (double)prm->getNormalisableRange().convertFrom0to1(prm->getDefaultValue()));
+
+            unit = WTUI::unitForParam(paramID);
+
+            // 表に載っていない ID は、レンジが [-1, 1] に収まるなら % 表示にする
+            if (unit == WTUI::Unit::Raw)
+            {
+                const auto& r = s.getNormalisableRange();
+                if (r.start >= -1.001 && r.end <= 1.001)
+                    unit = WTUI::Unit::Percent;
+            }
         }
 
         knobAccents.push_back({ &s, accent });
-        valueLabels.push_back({ &s, &l, text, juce::String() });
+        valueLabels.push_back({ &s, &l, text, juce::String(), unit });
     }
 
     void addCombo(juce::ComboBox& c, juce::Label& l, const juce::String& text,
@@ -167,11 +258,12 @@ private:
         juce::Label*  label;
         juce::String  name;
         juce::String  lastText;
+        WTUI::Unit    unit = WTUI::Unit::Raw; // ★ Ver2.2
     };
     std::vector<ValueLabel> valueLabels;
 
     // レンジの広さに応じて桁数を決める（-24..24 なら小数1桁、20..20000 なら整数など）
-    static juce::String formatValue(const juce::Slider& s, double v)
+    static juce::String formatRaw(const juce::Slider& s, double v)
     {
         const auto& r = s.getNormalisableRange();
         const double span = r.end - r.start;
@@ -180,6 +272,61 @@ private:
         if (span >= 100.0)  return juce::String(v, 1);
         if (span >= 10.0)   return juce::String(v, 2);
         return juce::String(v, 3);
+    }
+
+    // ★ Ver2.2: 単位付きの整形。ノブ幅 70px に収まるよう単位は 1〜2 文字。
+    static juce::String formatValue(const juce::Slider& s, double v, WTUI::Unit unit)
+    {
+        switch (unit)
+        {
+            case WTUI::Unit::Percent:
+                return juce::String(juce::roundToInt(v * 100.0)) + "%";
+
+            case WTUI::Unit::Hz:
+                if (v >= 10000.0) return juce::String(v * 0.001, 1) + "k";
+                if (v >= 1000.0)  return juce::String(v * 0.001, 2) + "k";
+                if (v >= 100.0)   return juce::String(juce::roundToInt(v));
+                if (v >= 10.0)    return juce::String(v, 1);
+                return juce::String(v, 2);
+
+            case WTUI::Unit::Db:
+                return juce::String(v, 1) + "dB";
+
+            case WTUI::Unit::Ms: // 値がミリ秒
+                if (v >= 1000.0) return juce::String(v * 0.001, 2) + "s";
+                return juce::String(juce::roundToInt(v)) + "ms";
+
+            case WTUI::Unit::Sec: // 値が秒
+                if (v < 1.0) return juce::String(juce::roundToInt(v * 1000.0)) + "ms";
+                return juce::String(v, 2) + "s";
+
+            case WTUI::Unit::Semitone:
+            {
+                const bool whole = std::abs(v - (double)juce::roundToInt(v)) < 0.005;
+                const juce::String num = whole ? juce::String(juce::roundToInt(v))
+                                               : juce::String(v, 1);
+                return (v > 0.0 ? "+" : "") + num + "st";
+            }
+
+            case WTUI::Unit::Cents:
+                return juce::String(juce::roundToInt(v * 100.0)) + "c";
+
+            case WTUI::Unit::Bit:
+                return juce::String(juce::roundToInt(v)) + "b";
+
+            case WTUI::Unit::Ratio:
+                return juce::String(v, (std::abs(v) < 10.0 ? 2 : 1)) + "x";
+
+            case WTUI::Unit::Int:
+                return juce::String(juce::roundToInt(v));
+
+            case WTUI::Unit::Num2:
+                return juce::String(v, 2);
+
+            case WTUI::Unit::Raw:
+            default:
+                return formatRaw(s, v);
+        }
     }
 
     void timerCallback() override
@@ -202,7 +349,7 @@ private:
                 shown = vl.slider->getNormalisableRange().convertFrom0to1(live);
             }
 
-            const juce::String text = formatValue(*vl.slider, shown);
+            const juce::String text = formatValue(*vl.slider, shown, vl.unit);
             if (text != vl.lastText)
             {
                 vl.lastText = text;

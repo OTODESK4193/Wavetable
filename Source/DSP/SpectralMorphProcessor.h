@@ -24,6 +24,15 @@
 //    11  Spec Cut     : スペクトル・ロー/ハイカット
 //    12  Form Scale   : ピッチ非依存のフォルマント伸縮（時間平滑つき）
 //    13  Spec Blur    : 振幅の時間方向ホールド（フリーズ／パッド化）
+//
+//  ★ Ver2.2 追加（14 / 15 は時間領域なので WavetableOscillator 側）
+//    16  Harm Shift   : 倍音を非整数へずらす（複素スペクトルのビンシフト）
+//    17  Spec Gate    : 大きい倍音だけ残す（振幅スレッショルド）
+//    18  Spec Mirror  : ピボットを中心にスペクトルを折り返す
+//
+//    16 だけは「振幅にゲインを掛ける」方式では表現できない（倍音の位置そのものを
+//    動かすため）。そこで振幅モーフとは別に、ゲイン適用後の複素データへ直接
+//    ビンシフトを掛ける applyHarmShift() を用意している。
 // ==============================================================================
 #pragma once
 #include <JuceHeader.h>
@@ -61,7 +70,8 @@ public:
         }
     }
 
-    static bool isSpectralMode(int m) noexcept { return m >= 8 && m <= 13; }
+    // ★ Ver2.2: 14 / 15 は時間領域のモードなので FFT パスには入れない
+    static bool isSpectralMode(int m) noexcept { return (m >= 8 && m <= 13) || (m >= 16 && m <= 18); }
 
     void process(juce::AudioBuffer<float>& buffer, int mA, float aA, float sA, int mB, float aB, float sB, int mC, float aC, float sC)
     {
@@ -124,6 +134,12 @@ public:
                 dWS[k * 2] *= g;
                 dWS[k * 2 + 1] *= g;
             }
+
+            // ★ Ver2.2 Harm Shift も表示に反映させる
+            if (mA == 16) applyHarmShift(dWS.data(), dnB, aA, sA);
+            if (mB == 16) applyHarmShift(dWS.data(), dnB, aB, sB);
+            if (mC == 16) applyHarmShift(dWS.data(), dnB, aC, sC);
+
             dFFT.performRealOnlyInverseTransform(dWS.data());
             for (size_t i = 0; i < 512; ++i) buffer[i] = dWS[i];
         }
@@ -214,6 +230,12 @@ private:
             fftWorkspaceL[k * 2] *= gL; fftWorkspaceL[k * 2 + 1] *= gL;
             fftWorkspaceR[k * 2] *= gR; fftWorkspaceR[k * 2 + 1] *= gR;
         }
+
+        // ★ Ver2.2 Harm Shift (16): 倍音の位置そのものを動かすので、
+        //   振幅ゲインではなく複素データへ直接ビンシフトを掛ける。
+        if (mA == 16) { applyHarmShift(fftWorkspaceL.data(), nBins, aA, sA); applyHarmShift(fftWorkspaceR.data(), nBins, aA, sA); }
+        if (mB == 16) { applyHarmShift(fftWorkspaceL.data(), nBins, aB, sB); applyHarmShift(fftWorkspaceR.data(), nBins, aB, sB); }
+        if (mC == 16) { applyHarmShift(fftWorkspaceL.data(), nBins, aC, sC); applyHarmShift(fftWorkspaceR.data(), nBins, aC, sC); }
 
         inverseFFT.performRealOnlyInverseTransform(fftWorkspaceL.data());
         inverseFFT.performRealOnlyInverseTransform(fftWorkspaceR.data());
@@ -467,6 +489,146 @@ private:
                 held[k] = h;
 
                 mag[k] = mag[k] * (1.0f - w) + h * w;
+            }
+        }
+        // ==================================================================
+        // ★ Ver2.2 追加モード（16 = Harm Shift は applyHarmShift 側で処理）
+        // ==================================================================
+        else if (mode == 17)
+        {
+            // ------------------------------------------------------------
+            // Spec Gate : 音量で倍音を選ぶ
+            //   Spec Cut (11) が「帯域で切る」フィルターなのに対し、こちらは
+            //   「小さい倍音を消す」。複雑なテーブルからガラスのように純粋な
+            //   音を取り出せる。Amount をエンベロープで振ると
+            //   「アタックだけ濁って、伸びると純粋になる」動きが作れる。
+            //
+            //     AMOUNT : 閾値（0 = 素通し / 1 = 最強の倍音だけ）
+            //     SHIFT  : 閾値付近の滑らかさ（- でハード、+ でソフト）
+            //
+            //   ゲインは必ず 0..1 なので、増幅方向へ暴れる心配がない。
+            // ------------------------------------------------------------
+            const float a = juce::jlimit(0.0f, 1.0f, std::abs(amt));
+            if (a < 0.001f) return;
+
+            float peak = 1.0e-9f;
+            for (size_t k = 1; k < nB; ++k) peak = juce::jmax(peak, mag[k]);
+
+            const float thr  = peak * a * a * 0.60f;
+            const float knee = 0.06f + (shift + 1.0f) * 0.5f * 0.94f; // 0.06(ハード)..1.0(ソフト)
+            const float lo   = thr * (1.0f - knee);
+            const float inv  = 1.0f / juce::jmax(1.0e-9f, thr - lo);
+
+            for (size_t k = 1; k < nB; ++k)
+            {
+                const float m = mag[k];
+                float gg;
+                if (m <= lo)       gg = 0.0f;
+                else if (m >= thr) gg = 1.0f;
+                else { const float u = (m - lo) * inv; gg = u * u * (3.0f - 2.0f * u); }
+                mag[k] *= gg;
+            }
+        }
+        else if (mode == 18)
+        {
+            // ------------------------------------------------------------
+            // Spec Mirror : ピボットを中心にスペクトルを折り返す
+            //   低い倍音と高い倍音が入れ替わるため、現実には存在しない音になる。
+            //     AMOUNT : 元のスペクトルとのクロスフェード
+            //     SHIFT  : 折り返しの中心（bin 20..205 ＝ 約 0.5..4.8kHz @48k）
+            //
+            //   ★ 2 点、実装上の工夫がある。
+            //     1) 折り返し範囲の外（src がスペクトル外に出るビン）は
+            //        ゼロにせず「元のまま」にしている。ゼロにすると
+            //        ピボットが高いときに倍音が全部範囲外へ行って
+            //        無音になってしまう（検証で発覚）。
+            //     2) 折り返すと倍音の重心が動いて音量が大きく変わるため、
+            //        振幅の総和を入力に合わせて正規化する（0.25..2.0 倍で制限）。
+            //        SHIFT を動かしても音量が安定する。
+            // ------------------------------------------------------------
+            const float a = juce::jlimit(0.0f, 1.0f, std::abs(amt));
+            if (a < 0.001f) return;
+
+            // ウェーブテーブルの倍音は低域のビンに集まるので、
+            // ピボットは nB の 2% .. 20% に置く
+            const float pivot = (0.02f + (shift + 1.0f) * 0.5f * 0.18f) * (float)nB;
+
+            float sumIn = 0.0f;
+            for (size_t k = 1; k < nB; ++k) sumIn += mag[k];
+
+            for (size_t k = 1; k < nB; ++k)
+            {
+                const float src = 2.0f * pivot - (float)k;
+                if (src >= 1.0f && src < (float)(nB - 1))
+                {
+                    const int   k0 = (int)src;
+                    const float f  = src - (float)k0;
+                    tMag[k] = mag[(size_t)k0] * (1.0f - f) + mag[(size_t)(k0 + 1)] * f;
+                }
+                else
+                {
+                    tMag[k] = mag[k]; // 折り返し範囲の外は素通し
+                }
+            }
+
+            float sumOut = 0.0f;
+            for (size_t k = 1; k < nB; ++k)
+            {
+                tMag[k] = mag[k] * (1.0f - a) + tMag[k] * a;
+                sumOut += tMag[k];
+            }
+
+            const float norm = juce::jlimit(0.25f, 2.0f, sumIn / juce::jmax(1.0e-9f, sumOut));
+            for (size_t k = 1; k < nB; ++k) mag[k] = tMag[k] * norm;
+        }
+    }
+
+    // ==========================================================================
+    // ★ Ver2.2 モード 16: Harm Shift（倍音を非整数へずらす）
+    //
+    //   複素スペクトルのビンを平行移動する。倍音列が f, 2f, 3f... から
+    //   f+d, 2f+d, 3f+d... になるため、ピッチ感を保ったまま完全に非整数
+    //   （＝金属・ガラス・ベル）の響きになる。Harm Stretch (10) が
+    //   「掛け算」で間隔を変えるのに対し、こちらは「足し算」でずらす。
+    //
+    //   ★ シフト量を偶数ビンに量子化しているのが要点。
+    //     hop = fftSize / 2 なので、d ビンずらすとフレームあたりの位相回転は
+    //     pi * d になる。d が偶数なら 2pi の倍数＝位相が揃うため、
+    //     オーバーラップ加算しても濁らない。奇数だと毎フレーム反転して
+    //     ザラついた音になる。
+    //
+    //     AMOUNT : シフト量（± / 最大でスペクトル幅の 6%）
+    //     SHIFT  : ずらし始めるビン（これより下は動かさないので基音が残る）
+    // ==========================================================================
+    void applyHarmShift(float* ws, size_t nB, float amt, float shift)
+    {
+        int d = juce::roundToInt(juce::jlimit(-1.0f, 1.0f, amt) * (float)nB * 0.06f);
+        d &= ~1; // 偶数へ量子化
+        if (d == 0) return;
+
+        const int top   = (int)nB;
+        const int pivot = juce::jlimit(1, top / 2,
+                            1 + (int)((shift + 1.0f) * 0.5f * (float)nB * 0.20f));
+
+        if (d > 0)
+        {
+            // 上へずらす: 添字の大きいほうから書けば読み元を壊さない
+            for (int k = top - 1; k >= pivot; --k)
+            {
+                const int src = k - d;
+                if (src >= 1) { ws[k * 2] = ws[src * 2]; ws[k * 2 + 1] = ws[src * 2 + 1]; }
+                else          { ws[k * 2] = 0.0f;        ws[k * 2 + 1] = 0.0f; }
+            }
+        }
+        else
+        {
+            // 下へずらす: 添字の小さいほうから書けば読み元を壊さない
+            const int ad = -d;
+            for (int k = pivot; k < top; ++k)
+            {
+                const int src = k + ad;
+                if (src < top) { ws[k * 2] = ws[src * 2]; ws[k * 2 + 1] = ws[src * 2 + 1]; }
+                else           { ws[k * 2] = 0.0f;        ws[k * 2 + 1] = 0.0f; }
             }
         }
     }

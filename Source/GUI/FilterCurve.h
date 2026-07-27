@@ -70,21 +70,42 @@ public:
         const bool onA = apvts.getRawParameterValue("flt_a_on")->load() > 0.5f;
         const bool onB = apvts.getRawParameterValue("flt_b_on")->load() > 0.5f;
 
-        if (onA) drawCurve(g, area, readParams(true),  WTColors::accentFilter, "A");
-        if (onB) drawCurve(g, area, readParams(false), WTColors::accentOsc,    "B");
+        // ★ Ver2.2: ROUTING と MIX を反映した「合成後」の特性を描く。
+        //   従来は A と B を別々に描くだけで ROUTING / MIX を見ておらず、
+        //   Serial のときに表示と実際に鳴っている音が一致していなかった。
+        const bool  parallel = apvts.getRawParameterValue("flt_routing")->load() > 0.5f;
+        const float mix = juce::jlimit(0.0f, 1.0f, apvts.getRawParameterValue("flt_mix")->load());
+
+        if (onA) drawCurve(g, area, readParams(true),  WTColors::accentFilter, 0.55f);
+        if (onB) drawCurve(g, area, readParams(false), WTColors::accentOsc,    0.55f);
+
+        // A / B が両方生きていて初めて「合成」に意味が出る
+        const bool showSum = (onA && onB);
+        if (showSum)
+            drawCombinedCurve(g, area, readParams(true), readParams(false), parallel, mix);
 
         // 凡例
         g.setFont(juce::Font(juce::FontOptions(10.0f, juce::Font::bold)));
-        int lx = (int)area.getRight() - 92;
+        int lx = (int)area.getRight() - 118;
+        int ly = (int)area.getY() + 2;
         if (onA)
         {
             g.setColour(WTColors::accentFilter);
-            g.drawText("FILTER A", lx, (int)area.getY() + 2, 88, 13, juce::Justification::centredRight);
+            g.drawText("FILTER A", lx, ly, 114, 13, juce::Justification::centredRight);
+            ly += 14;
         }
         if (onB)
         {
             g.setColour(WTColors::accentOsc);
-            g.drawText("FILTER B", lx, (int)area.getY() + 16, 88, 13, juce::Justification::centredRight);
+            g.drawText("FILTER B", lx, ly, 114, 13, juce::Justification::centredRight);
+            ly += 14;
+        }
+        if (showSum)
+        {
+            g.setColour(WTColors::text);
+            g.drawText(juce::String(parallel ? "SUM (PARALLEL " : "SUM (SERIAL ")
+                       + juce::String(juce::roundToInt(mix * 100.0f)) + "%)",
+                       lx, ly, 114, 13, juce::Justification::centredRight);
         }
         if (!onA && !onB)
         {
@@ -145,9 +166,10 @@ private:
         }
     }
 
+    // alpha: ★ Ver2.2 合成カーブを主役にするため、A / B 単体は少し控えめに描く
     void drawCurve(juce::Graphics& g, juce::Rectangle<float> r,
                    const DualFilterEngine::CurveParams& cp,
-                   juce::Colour colour, const char* /*tag*/)
+                   juce::Colour colour, float alpha = 1.0f)
     {
         const int numPoints = juce::jlimit(64, 384, (int)r.getWidth());
 
@@ -171,21 +193,65 @@ private:
         fill.lineTo(r.getX(), r.getBottom());
         fill.closeSubPath();
 
-        juce::ColourGradient grad(colour.withAlpha(0.28f), 0.0f, r.getY(),
-                                  colour.withAlpha(0.02f), 0.0f, r.getBottom(), false);
+        juce::ColourGradient grad(colour.withAlpha(0.28f * alpha), 0.0f, r.getY(),
+                                  colour.withAlpha(0.02f * alpha), 0.0f, r.getBottom(), false);
         g.setGradientFill(grad);
         g.fillPath(fill);
 
         // グロー + 本線
-        g.setColour(colour.withAlpha(0.20f));
+        g.setColour(colour.withAlpha(0.20f * alpha));
         g.strokePath(curve, juce::PathStrokeType(5.0f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
-        g.setColour(colour);
+        g.setColour(colour.withAlpha(alpha));
         g.strokePath(curve, juce::PathStrokeType(1.8f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
 
         // カットオフ位置のマーカー
         const float cx = freqToX(cp.cutoff, r);
-        g.setColour(colour.withAlpha(0.45f));
+        g.setColour(colour.withAlpha(0.45f * alpha));
         g.drawVerticalLine((int)cx, r.getY(), r.getBottom());
+    }
+
+    // ==========================================================================
+    // ★ Ver2.2: ROUTING / MIX を反映した合成特性
+    //
+    //   DualFilterEngine::processStereo() の式をそのまま振幅に置き換えたもの。
+    //     Serial   : out = A*(1-mix) + (A*B)*mix   ... A の出力を B へ通す
+    //     Parallel : out = A*(1-mix) +   B  *mix   ... 原音を A / B 双方へ
+    //
+    //   位相を持たない振幅だけの近似（位相打ち消しは再現しない）だが、
+    //   「どちらのフィルターがどれだけ効いているか」は正しく読み取れる。
+    //   白い太線で描くので A / B 単体の線と区別しやすい。
+    // ==========================================================================
+    void drawCombinedCurve(juce::Graphics& g, juce::Rectangle<float> r,
+                           const DualFilterEngine::CurveParams& cpA,
+                           const DualFilterEngine::CurveParams& cpB,
+                           bool parallel, float mix)
+    {
+        const int numPoints = juce::jlimit(64, 384, (int)r.getWidth());
+
+        juce::Path curve;
+        for (int i = 0; i < numPoints; ++i)
+        {
+            const float t = (float)i / (float)(numPoints - 1);
+            const float freq = 20.0f * std::pow(1000.0f, t);
+
+            const float mA = DualFilterEngine::getMagnitudeForFrequency(freq, cpA);
+            const float mB = DualFilterEngine::getMagnitudeForFrequency(freq, cpB);
+
+            const float wet = parallel ? mB : (mA * mB);
+            const float mag = mA * (1.0f - mix) + wet * mix;
+
+            const float db = juce::Decibels::gainToDecibels(juce::jmax(1.0e-6f, mag), -120.0f);
+            const float x = r.getX() + t * r.getWidth();
+            const float y = dbToY(db, r);
+
+            if (i == 0) curve.startNewSubPath(x, y);
+            else        curve.lineTo(x, y);
+        }
+
+        g.setColour(WTColors::text.withAlpha(0.16f));
+        g.strokePath(curve, juce::PathStrokeType(6.0f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+        g.setColour(WTColors::text.withAlpha(0.92f));
+        g.strokePath(curve, juce::PathStrokeType(2.4f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
     }
 
     WavetableAudioProcessor& proc;

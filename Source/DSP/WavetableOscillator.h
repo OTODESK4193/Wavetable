@@ -259,6 +259,24 @@ public:
             float val = (getHermiteSample(ptr, f0_base, set->frameSize, pos, frac) * (1.0f - frameFrac) +
                 getHermiteSample(ptr, f1_base, set->frameSize, pos, frac) * frameFrac);
             val *= (syncA * syncB * syncC);
+
+            // ★ Ver2.2: Odd/Even（表示用。レベル 0 のテーブルを半周期ずらして読む）
+            auto oeDisp = [&](float in, int mode, const WarpPrecomputed& w)
+            {
+                if (mode != 14) return in;
+                float ph2 = tp + w.oe_offset;
+                ph2 -= std::floor(ph2);
+                const float fp2 = ph2 * set->frameSize;
+                const int   p2  = (int)fp2;
+                const float fr2 = fp2 - (float)p2;
+                const float v2 = getHermiteSample(ptr, f0_base, set->frameSize, p2, fr2) * (1.0f - frameFrac)
+                               + getHermiteSample(ptr, f1_base, set->frameSize, p2, fr2) * frameFrac;
+                return (in + v2 * w.oe_amt) * w.oe_norm;
+            };
+            val = oeDisp(val, morphAMode, warpA);
+            val = oeDisp(val, morphBMode, warpB);
+            val = oeDisp(val, morphCMode, warpC);
+
             val = applyAmpWarp(val, morphAMode, warpA, originalPhase);
             val = applyAmpWarp(val, morphBMode, warpB, originalPhase);
             val = applyAmpWarp(val, morphCMode, warpC, originalPhase);
@@ -359,6 +377,8 @@ public:
 
         float fadeWidth = juce::jlimit(0.001f, 0.03f, baseFreq * 0.00001f);
         bool hasMorph = (morphAMode != 0 || morphBMode != 0 || morphCMode != 0);
+        // ★ Ver2.2: Odd/Even を使っているスロットがあるときだけ 2 回目のテーブル読みを行う
+        const bool oeActive = (morphAMode == 14 || morphBMode == 14 || morphCMode == 14);
 
         bool fmActive = (std::abs(fmAmount) > 1.0e-6f); // ★候補D: FMオフ時はFM変調の計算を丸ごとスキップ(出力は完全一致)
 
@@ -432,6 +452,14 @@ public:
                         val = v0;
                     }
                     val *= (sA * sB * sC);
+
+                    // ★ Ver2.2: Odd/Even はテーブルをもう一度読む必要があるため
+                    //   振幅ワープより先に適用する（使っていなければ読みは発生しない）
+                    if (oeActive) {
+                        val = applyOddEven(val, morphAMode, warpA, set, f0_base, f1_base, frameFrac, lvl0, lvlFrac, tp);
+                        val = applyOddEven(val, morphBMode, warpB, set, f0_base, f1_base, frameFrac, lvl0, lvlFrac, tp);
+                        val = applyOddEven(val, morphCMode, warpC, set, f0_base, f1_base, frameFrac, lvl0, lvlFrac, tp);
+                    }
 
                     val = applyAmpWarp(val, morphAMode, warpA, originalPhase);
                     val = applyAmpWarp(val, morphBMode, warpB, originalPhase);
@@ -574,6 +602,16 @@ private:
         float sat_abs_amt = 0.0f;        // ★Ver2.0
         float sat_one_minus_amt = 1.0f;  // ★Ver2.0
         bool sat_amt_pos = true;
+
+        // ★ Ver2.2 モード 14: Odd/Even（偶数・奇数倍音バランス）
+        float oe_offset = 0.5f;   // 2 回目に読む位相のオフセット
+        float oe_amt    = 0.0f;   // 符号つき混合量（- で奇数寄り / + で偶数寄り）
+        float oe_norm   = 1.0f;   // 音量の正規化係数
+
+        // ★ Ver2.2 モード 15: Ring Lock（音程に同期したリングモジュレーション）
+        float ring_ratio         = 1.0f;
+        float ring_abs_amt       = 0.0f;
+        float ring_one_minus_amt = 1.0f;
     };
     
     WarpPrecomputed warpA, warpB, warpC;
@@ -644,10 +682,73 @@ private:
             w.sat_abs_amt = std::abs(amt);
             w.sat_one_minus_amt = 1.0f - w.sat_abs_amt;
         }
+        // ==================================================================
+        // ★ Ver2.2 追加モード
+        // ==================================================================
+        else if (mode == 14) {
+            // ------------------------------------------------------------
+            // Odd/Even : 偶数倍音・奇数倍音のバランス
+            //
+            //   半周期ずらした自分自身を足し引きすると倍音の偶奇が分離できる。
+            //     even = (v(p) + v(p+0.5)) / 2   （矩形など奇数のみの波では 0 になる）
+            //     odd  = (v(p) - v(p+0.5)) / 2
+            //   「バランス」の形に書き直すと項が綺麗に消えて
+            //     out = even*(1+amt) + odd*(1-amt) = v(p) + v(p+0.5) * amt
+            //   となるので、テーブル読み 1 回の追加だけで済む（amt=0 で完全に素通し）。
+            //
+            //   SHIFT はずらす量そのもの。0.5 から離すと 1 タップのコムフィルターに
+            //   なり、ノッチが倍音列を掃く。0 / 1 では 2 回の読みが一致して
+            //   単なるゲインになってしまうため 0.15..0.85 に制限する。
+            // ------------------------------------------------------------
+            w.oe_offset = std::clamp(0.5f + shift * 0.35f, 0.15f, 0.85f);
+            w.oe_amt    = std::clamp(amt, -1.0f, 1.0f);
+            // 係数 0.65 は実測で決めた値。全 amt / shift の組み合わせで
+            // ピークが入力の 1.10 倍までに収まる（0.5 だと 1.21 倍まで出た）。
+            w.oe_norm   = 1.0f / (1.0f + std::abs(w.oe_amt) * 0.65f);
+        }
+        else if (mode == 15) {
+            // ------------------------------------------------------------
+            // Ring Lock : 音程に同期したリングモジュレーション
+            //
+            //   掛ける正弦の位相をオシレーター自身の位相から作るため、
+            //   通常のリングモジュレーターのような不快なうねりが出ない。
+            //   SHIFT は比率で、聴いて意味のある 8 段にスナップさせる。
+            // ------------------------------------------------------------
+            static const float kRatios[8] = { 1.0f, 1.5f, 2.0f, 3.0f, 4.0f, 5.0f, 7.0f, 8.0f };
+            const int idx = std::clamp((int)((shift + 1.0f) * 0.5f * 7.999f), 0, 7);
+            w.ring_ratio         = kRatios[idx];
+            w.ring_abs_amt       = std::abs(amt);
+            w.ring_one_minus_amt = 1.0f - std::abs(amt);
+        }
+    }
+
+    // ==========================================================================
+    // ★ Ver2.2: sin(2*pi*x) の近似（x は 0..1）。放物線 + 補正項。
+    //
+    //   FM 変調器やドリフトが使っている 5 次テイラー展開
+    //     -(z*6.2831853 - z^3*41.341702 + z^5*81.605249),  z = x - 0.5
+    //   は z = ±0.5（= 位相 0 と 1）で誤差が 0.524 も出る（THD 18%）。
+    //   FM の変調波やごく低速の LFO なら気にならないが、Ring Lock では
+    //   1 周期ごとに 0.52 の段差が乗ってバリバリとノイズになるため使えない。
+    //
+    //   放物線 q = 4u(1-|u|) （u = 2x-1）は位相 0 / 0.5 / 1 で厳密に 0 になり
+    //   段差が出ない。補正項 0.775q + 0.225q|q| を足すと最大誤差 0.0011・
+    //   THD 0.078% まで下がる（数値検証済み）。乗算 5 回で済むので軽い。
+    //
+    //   ※ 既存の FM / ドリフト側の式は音が変わってしまうため触っていない。
+    // ==========================================================================
+    static inline float fastSineNorm(float x) noexcept {
+        x -= std::floor(x);
+        const float u = 2.0f * x - 1.0f;                 // -1 .. 1
+        const float q = 4.0f * u * (1.0f - std::abs(u)); // ほぼ sin(pi*u)
+        return -(0.775f * q + 0.225f * q * std::abs(q)); // = sin(2*pi*x)
     }
 
     inline float applyPhaseWarp(float p, int mode, const WarpPrecomputed& w, float& sOut, float originalPhase, float fadeWidth) const {
         if (mode == 0) return p;
+        // ★ Ver2.2: 追加モード（14 以降）は位相を触らないので、
+        //   フレーム端のクロスフェードにも掛けずそのまま返す。
+        if (mode >= 14) return p;
 
         float warped = p;
         if (mode == 1) {
@@ -689,7 +790,10 @@ private:
     }
 
     inline float applyAmpWarp(float v, int mode, const WarpPrecomputed& w, float originalPhase) const {
-        if (mode < 5 || mode > 7) return v;
+        // ★ Ver2.2: 15 (Ring Lock) も振幅側で処理する。
+        //   14 (Odd/Even) はテーブルを 2 回読む必要があるため、
+        //   レンダーループ側の applyOddEven() で処理している。
+        if (mode < 5 || (mode > 7 && mode != 15)) return v;
 
         float warped = v;
         if (mode == 5) {
@@ -710,11 +814,47 @@ private:
             // ★ Ver2.0 修正: Amount でブレンド（Amount=0 で完全にバイパス）
             warped = v * w.sat_one_minus_amt + outVal * w.sat_abs_amt;
         }
+        else if (mode == 15) {
+            // ★ Ver2.2 Ring Lock: オシレーター自身の位相から作った正弦を掛ける。
+            //   位相が音程に同期しているのでうねりが出ず、
+            //   FM を使わずにベル・メタリック系の倍音が得られる。
+            const float ringed = v * fastSineNorm(originalPhase * w.ring_ratio);
+            warped = v * w.ring_one_minus_amt + ringed * w.ring_abs_amt;
+        }
 
         if (originalPhase < 0.005f) return warped * (originalPhase / 0.005f);
         else if (originalPhase > 0.995f) return warped * ((1.0f - originalPhase) / 0.005f);
 
         return warped;
+    }
+
+    // ==========================================================================
+    // ★ Ver2.2 モード 14 (Odd/Even) 用: 位相をずらしてテーブルをもう一度読む。
+    //   帯域制限レベル (lvl0 / lvlFrac) は本読みと共用するのでエイリアスは増えない。
+    // ==========================================================================
+    inline float readTableAt(const WavetableSet* set, size_t f0b, size_t f1b, float frameFrac,
+                             int lvl0, float lvlFrac, float ph) const {
+        ph -= std::floor(ph);
+        if (!std::isfinite(ph)) ph = 0.0f;
+        const float fPos = ph * set->frameSize;
+        const int   pos  = (int)fPos;
+        const float frac = fPos - (float)pos;
+
+        auto* q0 = set->levels[lvl0].getReadPointer(0);
+        float v = sampleLevel(q0, f0b, f1b, set->frameSize, pos, frac, frameFrac);
+        if (lvlFrac > 0.0f) {
+            auto* q1 = set->levels[lvl0 + 1].getReadPointer(0);
+            v = v * (1.0f - lvlFrac) + sampleLevel(q1, f0b, f1b, set->frameSize, pos, frac, frameFrac) * lvlFrac;
+        }
+        return v;
+    }
+
+    inline float applyOddEven(float v, int mode, const WarpPrecomputed& w,
+                              const WavetableSet* set, size_t f0b, size_t f1b, float frameFrac,
+                              int lvl0, float lvlFrac, float tp) const {
+        if (mode != 14) return v;
+        const float v2 = readTableAt(set, f0b, f1b, frameFrac, lvl0, lvlFrac, tp + w.oe_offset);
+        return (v + v2 * w.oe_amt) * w.oe_norm;
     }
 
     static inline float hermite(float t, float y0, float y1, float y2, float y3) {

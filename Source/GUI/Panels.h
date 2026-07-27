@@ -83,6 +83,14 @@ public:
 private:
     // ★ Ver2.0: DISTORTION / AMP ENVELOPE は MAIN タブへ移設
 
+    // ★ Ver2.2: ROUTING の状態を監視してラベル差し替え & 図の再描画を行う
+    void panelTimerTick() override;
+    void drawRoutingDiagram(juce::Graphics& g, juce::Rectangle<int> area) const;
+
+    int   lastRouting = -1;
+    bool  lastAOn = true, lastBOn = true;
+    float lastMix  = -1.0f;
+
     // ROUTING
     juce::ComboBox routingC; juce::Label routingL;
     ValueKnob fltMixK; juce::Label fltMixL;
