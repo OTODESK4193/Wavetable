@@ -109,6 +109,33 @@ private:
 };
 
 // ==========================================
+// ★ Ver2.2b: LFO の波形と現在位置を表示する小さなスコープ
+//
+//   1 周期ぶんの波形を描き、その上を再生ヘッド（縦線 + ドット）が走る。
+//   位置は PluginProcessor が公開する位相（発音中はボイス、無音時は
+//   グローバル・クロック）を読むだけなので、オーディオ処理には影響しない。
+// ==========================================
+class LfoCurveDisplay : public juce::Component
+{
+public:
+    LfoCurveDisplay() { setInterceptsMouseClicks(false, false); }
+
+    // waveform: 0=Sine 1=Saw 2=Pulse 3=Random 4=Triangle
+    void setState(int waveform, float phase01, float depth, bool isOn);
+    void paint(juce::Graphics& g) override;
+
+    // 表示用の波形値（Lfo::getWaveformValue と同じ式。Random だけは
+    // 実際の乱数列を持てないので階段状のプレースホルダを描く）
+    static float waveValue(int waveform, float p);
+
+private:
+    int   wave = 0;
+    float phase = 0.0f;
+    float amt = 1.0f;
+    bool  on = true;
+};
+
+// ==========================================
 // LFO : 3 基
 // ==========================================
 class LfoPanel : public WTPanel
@@ -120,6 +147,9 @@ public:
     void resized() override;
     void applyModRings(const float* minD, const float* maxD, const float* live);
 
+    // ★ Ver2.2b: エディタのタイマーから毎フレーム呼ばれる（表示専用）
+    void updateCurves(const float* phases);
+
 private:
     struct LfoUI
     {
@@ -128,6 +158,7 @@ private:
         juce::Label    waveL, trigL, beatL;
         ValueKnob      rate, amt;
         juce::Label    rateL, amtL;
+        LfoCurveDisplay curve; // ★ Ver2.2b
     };
     std::array<LfoUI, 3> lfos;
 };
@@ -147,11 +178,18 @@ public:
     void mouseDoubleClick(const juce::MouseEvent& e) override;
     void loadState(const MsegState& newState);
 
+    // ★ Ver2.2b: 再生ヘッド（0..1）。変化したときだけ再描画する。
+    void setPlayPhase(float p);
+
+    // 現在の位相に対応する Y 値（再生ヘッドのドット位置）
+    float valueAtPhase(float p) const;
+
 private:
     Mseg& msegEngine;
     MsegState& state;
     int draggingNodeIndex = -1;
     bool draggingCurve = false;
+    float playPhase = 0.0f; // ★ Ver2.2b
 
     float getXPos(float x) const;
     float getYPos(float y) const;
@@ -171,11 +209,13 @@ public:
     void updateFromProcessor();
 
 private:
+    void panelTimerTick() override; // ★ Ver2.2b: 再生ヘッドの更新
+
     WavetableAudioProcessor& processor;
 
     struct MsegUI
     {
-        std::unique_ptr<GlowToggle> onBtn, syncBtn;
+        std::unique_ptr<GlowToggle> onBtn, syncBtn, loopBtn; // ★ Ver2.2b LOOP
         juce::ComboBox trig, beat;
         juce::Label    trigL, beatL;
         ValueKnob      rate, amt;

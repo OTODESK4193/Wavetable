@@ -43,12 +43,16 @@ public:
     }
 
     // パラメータの設定 (Lfo.h と完全互換の設計)
-    void setParameters(bool sync, float rate, int beat, float amt, int tMode) {
+    //   ★ Ver2.2b: loop を追加。ON のとき LFO と同じく無限に周回する
+    //   （TRIG が OneShot でも止まらない）。OFF なら 1 周で終端値を保持。
+    void setParameters(bool sync, float rate, int beat, float amt, int tMode, bool loopOn = true) {
         isSync = sync;
         rateHz = rate;
         beatIdx = beat;
         depth = std::clamp(amt, 0.0f, 1.0f);
         trigMode = std::clamp(tMode, 0, 2);
+        loop = loopOn;
+        if (loop) oneShotDone = false; // LOOP を入れた瞬間に走り出せるように
     }
 
     // ★ GUIスレッドから呼ばれる安全なデータ更新（ダブルバッファリング）
@@ -104,7 +108,8 @@ public:
             activeState = pendingState;
         }
 
-        if (trigMode == 2 && oneShotDone) {
+        // ★ Ver2.2b: LOOP が ON なら OneShot でも止めない（LFO と同じ挙動）
+        if (!loop && trigMode == 2 && oneShotDone) {
             return evaluateMseg(1.0f) * depth; // One-Shot 完了時は終端の値を維持
         }
 
@@ -112,7 +117,7 @@ public:
         phase += static_cast<double>(currentFreq(bpm)) / sampleRate;
 
         if (phase >= 1.0) {
-            if (trigMode == 2) {
+            if (!loop && trigMode == 2) {
                 phase = 1.0;
                 oneShotDone = true;
             }
@@ -134,6 +139,7 @@ private:
     float depth = 1.0f;
     int trigMode = 0;     // 0:Free, 1:Retrig, 2:One-Shot
     bool oneShotDone = false;
+    bool loop = true;     // ★ Ver2.2b: ON なら LFO と同じく無限に周回する
 
     MsegState activeState;
     MsegState pendingState;
@@ -160,16 +166,39 @@ private:
                 // セグメント内の正規化された進行度 (0.0 ~ 1.0)
                 float t = (p - p0.x) / rangeX;
 
-                // ★ カーブ（曲率）の適用
-                if (p0.curve > 0.001f) {
-                    // Exponential: 曲率がプラスの場合、急激に立ち上がる/落ちる
-                    float expFactor = 1.0f + p0.curve * 5.0f;
-                    t = std::pow(t, expFactor);
-                }
-                else if (p0.curve < -0.001f) {
-                    // Logarithmic: 曲率がマイナスの場合、ゆっくり立ち上がる/落ちる
-                    float logFactor = 1.0f / (1.0f - p0.curve * 5.0f);
-                    t = std::pow(t, logFactor);
+                // ==========================================================
+                // ★ Ver2.2b: カーブ（曲率）の式を「停滞しない」形へ変更
+                //
+                //   旧: curve > 0 -> t = pow(t, 1 + curve*5)   （最大 t^6）
+                //       curve < 0 -> t = pow(t, 1/(1 - curve*5))
+                //
+                //   pow(t, e) は e > 1 のとき t = 0 での傾きが厳密に 0 になる。
+                //   つまりノードの値に達したあと、しばらく値がまったく動かない
+                //   区間ができる。カーブを付けたジグザグ MSEG で
+                //   「最小/最大値に達してから動き出すまでに間がある」と
+                //   感じられていたのはこれが原因。
+                //   （curve < 0 側は逆に「次のノードへ着く手前」で停滞する）
+                //
+                //   新: 直線成分を必ず 15% 残したブレンドにする。
+                //       t' = t*(1-a) + curved*a      a = |curve| * 0.85
+                //   これで傾きの最小値が直線の 0.15 倍で下げ止まり、
+                //   どの位置でも必ず動き続ける。pow を使わないので軽い
+                //   （乗算 4 回）。曲率の最大は t^6 から t^4 相当へ緩めた。
+                // ==========================================================
+                const float c = p0.curve;
+                if (c > 0.001f || c < -0.001f) {
+                    const float a = std::min(std::abs(c), 1.0f) * 0.85f;
+                    float curved;
+                    if (c > 0.0f) {
+                        const float q = t * t;      // 立ち上がりが遅い
+                        curved = q * q;
+                    }
+                    else {
+                        const float u = 1.0f - t;   // 立ち上がりが速い
+                        const float q = u * u;
+                        curved = 1.0f - q * q;
+                    }
+                    t = t * (1.0f - a) + curved * a;
                 }
 
                 // Y値の線形補間（カーブ適用後の t を使用）

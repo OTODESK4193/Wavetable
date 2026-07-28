@@ -111,6 +111,7 @@ WavetableAudioProcessor::WavetableAudioProcessor()
         pMsegBeat[i] = apvts.getRawParameterValue(msegId + "beat");
         pMsegAmt[i] = apvts.getRawParameterValue(msegId + "amt");
         pMsegTrig[i] = apvts.getRawParameterValue(msegId + "trig");
+        pMsegLoop[i] = apvts.getRawParameterValue(msegId + "loop"); // ★ Ver2.2b
     }
 
     pMaxVoices = apvts.getRawParameterValue("max_voices");
@@ -160,6 +161,7 @@ WavetableAudioProcessor::WavetableAudioProcessor()
     for (int i = 0; i < 2; ++i) {
         vp.pMsegOn[i] = pMsegOn[i]; vp.pMsegSync[i] = pMsegSync[i]; vp.pMsegRate[i] = pMsegRate[i];
         vp.pMsegBeat[i] = pMsegBeat[i]; vp.pMsegAmt[i] = pMsegAmt[i]; vp.pMsegTrig[i] = pMsegTrig[i];
+        vp.pMsegLoop[i] = pMsegLoop[i]; // ★ Ver2.2b
     }
     for (int i = 0; i < kNumMatrixSlots; ++i) {
         vp.pMatrixSrc[i] = pMatrixSrc[i]; vp.pMatrixDest[i] = pMatrixDest[i];
@@ -420,7 +422,8 @@ juce::AudioProcessorValueTreeState::ParameterLayout WavetableAudioProcessor::cre
         params.push_back(std::make_unique<juce::AudioParameterInt>(pfx + "wave", nm + "Wave", 0, 4, 0));
         params.push_back(std::make_unique<juce::AudioParameterBool>(pfx + "sync", nm + "Sync", false));
         params.push_back(std::make_unique<juce::AudioParameterFloat>(pfx + "rate", nm + "Rate", lfoHzRange, 1.0f));
-        params.push_back(std::make_unique<juce::AudioParameterInt>(pfx + "beat", nm + "Beat", 0, 8, 2));
+        // ★ Ver2.2b: 9..12 = 2/1 / 4/1 / 8/1 / 16/1 を追加（0..8 は据え置き＝プリセット互換）
+        params.push_back(std::make_unique<juce::AudioParameterInt>(pfx + "beat", nm + "Beat", 0, 12, 2));
         params.push_back(std::make_unique<juce::AudioParameterFloat>(pfx + "amt", nm + "Amt", 0.0f, 1.0f, 1.0f));
         params.push_back(std::make_unique<juce::AudioParameterInt>(pfx + "trig", nm + "Trig", 0, 2, 0));
     }
@@ -430,8 +433,11 @@ juce::AudioProcessorValueTreeState::ParameterLayout WavetableAudioProcessor::cre
         juce::String nm = "MSEG" + juce::String(i) + " ";
         params.push_back(std::make_unique<juce::AudioParameterBool>(pfx + "on", nm + "On", true));
         params.push_back(std::make_unique<juce::AudioParameterBool>(pfx + "sync", nm + "Sync", false));
+        // ★ Ver2.2b: LOOP。ON で LFO と同じく周回し続ける（既定 ON = 従来の Free/Retrig と同じ挙動）
+        params.push_back(std::make_unique<juce::AudioParameterBool>(pfx + "loop", nm + "Loop", true));
         params.push_back(std::make_unique<juce::AudioParameterFloat>(pfx + "rate", nm + "Rate", lfoHzRange, 1.0f));
-        params.push_back(std::make_unique<juce::AudioParameterInt>(pfx + "beat", nm + "Beat", 0, 8, 2));
+        // ★ Ver2.2b: 9..12 = 2/1 / 4/1 / 8/1 / 16/1 を追加（0..8 は据え置き＝プリセット互換）
+        params.push_back(std::make_unique<juce::AudioParameterInt>(pfx + "beat", nm + "Beat", 0, 12, 2));
         params.push_back(std::make_unique<juce::AudioParameterFloat>(pfx + "amt", nm + "Amt", 0.0f, 1.0f, 1.0f));
         params.push_back(std::make_unique<juce::AudioParameterInt>(pfx + "trig", nm + "Trig", 0, 2, 0));
     }
@@ -699,7 +705,7 @@ void WavetableAudioProcessor::advanceGlobalModClocks(int numSamples, double bpm)
             pMsegRate[s]->load(std::memory_order_relaxed),
             (int)pMsegBeat[s]->load(std::memory_order_relaxed),
             pMsegAmt[s]->load(std::memory_order_relaxed),
-            0);
+            0, true); // グローバル・クロックは常に周回させる
         // GUI 表示用に形状も渡す（固定長のコピーのみ。ヒープ確保は起きない）
         globalMsegs[s].pushNewState(msegStates[m]);
         globalMsegs[s].advanceBlock(numSamples, bpm);
@@ -745,6 +751,12 @@ void WavetableAudioProcessor::publishIdleModsForDisplay()
     }
 
     voiceManager.setIdleDestMods(dm);
+
+    // ★ Ver2.2b: カーブ表示の再生位置もグローバル・クロックから供給する
+    float lp[3], mp[2];
+    for (int m = 0; m < 3; ++m) lp[m] = (float)globalLfos[(size_t)m].getPhase();
+    for (int m = 0; m < 2; ++m) mp[m] = (float)globalMsegs[(size_t)m].getPhase();
+    voiceManager.setIdleModPhases(lp, mp);
 }
 
 void WavetableAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::MidiBuffer& midiMessages)

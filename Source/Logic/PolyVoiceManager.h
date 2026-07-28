@@ -173,6 +173,9 @@ public:
                 liveDestMods[(size_t)d].store(src[d], std::memory_order_relaxed);
             liveFltEnvA.store(v->getLastFilterEnvA(), std::memory_order_relaxed);
             liveFltEnvB.store(v->getLastFilterEnvB(), std::memory_order_relaxed);
+            // ★ Ver2.2b: LFO / MSEG のカーブ表示用の再生位置
+            for (int i = 0; i < 3; ++i) liveLfoPhase[(size_t)i].store(v->getLfoPhase(i), std::memory_order_relaxed);
+            for (int i = 0; i < 2; ++i) liveMsegPhase[(size_t)i].store(v->getMsegPhase(i), std::memory_order_relaxed);
         }
         else {
             // ★ Ver2.2: 発音していなくても Free の LFO / MSEG は回り続けている。
@@ -184,6 +187,9 @@ public:
                 liveDestMods[(size_t)d].store(idleDestMods[(size_t)d], std::memory_order_relaxed);
             liveFltEnvA.store(0.0f, std::memory_order_relaxed);
             liveFltEnvB.store(0.0f, std::memory_order_relaxed);
+            // 発音していないときはグローバル・クロックの位置を見せる
+            for (int i = 0; i < 3; ++i) liveLfoPhase[(size_t)i].store(idleLfoPhase[(size_t)i], std::memory_order_relaxed);
+            for (int i = 0; i < 2; ++i) liveMsegPhase[(size_t)i].store(idleMsegPhase[(size_t)i], std::memory_order_relaxed);
         }
 
         // 固定ヘッドルームゲインの適用（ブロック境界のゲイン不連続クリックノイズを100%防止）
@@ -199,6 +205,19 @@ public:
     // ★ Ver2.2: 発音していないときに GUI へ見せる変調量（PluginProcessor が毎ブロック更新）
     void setIdleDestMods(const float* src) noexcept {
         for (int d = 0; d < BassSynthVoice::kNumDests; ++d) idleDestMods[(size_t)d] = src[d];
+    }
+
+    // ★ Ver2.2b: 発音していないときのカーブ表示位置（グローバル・クロックの位相）
+    void setIdleModPhases(const float* lfo3, const float* mseg2) noexcept {
+        for (int i = 0; i < 3; ++i) idleLfoPhase[(size_t)i] = lfo3[i];
+        for (int i = 0; i < 2; ++i) idleMsegPhase[(size_t)i] = mseg2[i];
+    }
+
+    float getLiveLfoPhase(int i) const noexcept {
+        return (i >= 0 && i < 3) ? liveLfoPhase[(size_t)i].load(std::memory_order_relaxed) : 0.0f;
+    }
+    float getLiveMsegPhase(int i) const noexcept {
+        return (i >= 0 && i < 2) ? liveMsegPhase[(size_t)i].load(std::memory_order_relaxed) : 0.0f;
     }
 
     // ★ Ver2.0: GUI スレッドから読む（表示専用。ロックフリー）
@@ -293,5 +312,10 @@ private:
     // ★ Ver2.0: 表示専用のライブ変調量
     std::array<std::atomic<float>, BassSynthVoice::kNumDests> liveDestMods = {};
     std::array<float, BassSynthVoice::kNumDests> idleDestMods = { 0.0f }; // ★ Ver2.2
+    // ★ Ver2.2b: カーブ表示用の再生位置
+    std::array<std::atomic<float>, 3> liveLfoPhase = {};
+    std::array<std::atomic<float>, 2> liveMsegPhase = {};
+    std::array<float, 3> idleLfoPhase = { 0.0f };
+    std::array<float, 2> idleMsegPhase = { 0.0f };
     std::atomic<float> liveFltEnvA { 0.0f }, liveFltEnvB { 0.0f };
 };

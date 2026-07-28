@@ -8,7 +8,13 @@ using namespace WTUI;
 
 namespace
 {
-    const juce::StringArray kBeats  { "1/1", "1/2", "1/4", "1/8", "1/16", "1/32", "1/4T", "1/8T", "1/16T" };
+    // ★ Ver2.2b: Sync の拍。内部値（= Lfo::beatsPerCycleFor の引数）はプリセット互換のため
+    //   従来の 0..8 を据え置き、超低速側の 2/1・4/1・8/1・16/1 を 9..12 として追加した。
+    //   表示は「遅い → 速い」の音楽的な順に並べ替える（addOrderedCombo が値と順序を分離する）。
+    const juce::StringArray kBeatNames { "16/1", "8/1", "4/1", "2/1", "1/1", "1/2", "1/4", "1/8", "1/16", "1/32",
+                                         "1/4T", "1/8T", "1/16T" };
+    const juce::Array<int>  kBeatValues {  12,     11,    10,    9,     0,     1,     2,     3,     4,      5,
+                                            6,      7,     8 };
     const juce::StringArray kTrigs  { "Free", "Retrig", "OneShot" };
     const juce::StringArray kLfoWav { "Sine", "Saw", "Pulse", "Random", "Triangle" };
     const juce::StringArray kFmWav  { "Sine", "Saw", "Pulse", "Triangle" };
@@ -501,10 +507,12 @@ LfoPanel::LfoPanel(juce::AudioProcessorValueTreeState& vts) : WTPanel(vts)
 
         addCombo(u.wave, u.waveL, "WAVE", kLfoWav, pfx + "wave");
         addCombo(u.trig, u.trigL, "TRIG", kTrigs,  pfx + "trig");
-        addCombo(u.beat, u.beatL, "BEAT", kBeats,  pfx + "beat");
+        addOrderedCombo(u.beat, u.beatL, "BEAT", kBeatNames, kBeatValues, pfx + "beat");
 
         addKnob(u.rate, u.rateL, "RATE (Hz)", pfx + "rate", mod);
         addKnob(u.amt,  u.amtL,  "AMOUNT",    pfx + "amt",  mod);
+
+        addAndMakeVisible(u.curve); // ★ Ver2.2b
     }
 }
 
@@ -534,6 +542,9 @@ void LfoPanel::resized()
         placeCombo(u.beatL, u.beat, 512, y + 10, 100);
         placeKnob(u.rate, u.rateL, 630, y + 18);
         placeKnob(u.amt,  u.amtL,  630 + kKnobW, y + 18);
+
+        // ★ Ver2.2b: 右側の余白へ波形と再生位置を表示
+        u.curve.setBounds(800, y + 12, getWidth() - 830, 96);
     }
 }
 
@@ -541,6 +552,116 @@ void LfoPanel::applyModRings(const float* mn, const float* mx, const float* lv)
 {
     for (int i = 0; i < 3; ++i)
         WTUI::applyModRing(lfos[(size_t)i].rate, mn[20 + i], mx[20 + i], lv[20 + i]);
+}
+
+// ★ Ver2.2b: カーブ表示の更新（エディタのタイマーから毎フレーム）
+void LfoPanel::updateCurves(const float* phases)
+{
+    if (!isVisible()) return;
+
+    for (int i = 0; i < 3; ++i)
+    {
+        const juce::String pfx = "lfo" + juce::String(i + 1) + "_";
+        lfos[(size_t)i].curve.setState(
+            (int)apvts.getRawParameterValue(pfx + "wave")->load(),
+            phases[i],
+            apvts.getRawParameterValue(pfx + "amt")->load(),
+            apvts.getRawParameterValue(pfx + "on")->load() > 0.5f);
+    }
+}
+
+// ==========================================================================
+// LfoCurveDisplay
+// ==========================================================================
+float LfoCurveDisplay::waveValue(int waveform, float p)
+{
+    p -= std::floor(p);
+    switch (waveform)
+    {
+        case 0: return std::sin(p * juce::MathConstants<float>::twoPi);
+        case 1: return 1.0f - 2.0f * p;
+        case 2: return p < 0.5f ? 1.0f : -1.0f;
+        case 3: // Random は実際の乱数列を持てないので、S&H であることが分かる階段を描く
+        {
+            static const float steps[8] = { 0.62f, -0.35f, 0.88f, -0.72f, 0.15f, -0.95f, 0.45f, -0.18f };
+            return steps[juce::jlimit(0, 7, (int)(p * 8.0f))];
+        }
+        case 4: return (p < 0.5f) ? (4.0f * p - 1.0f) : (3.0f - 4.0f * p);
+        default: return 0.0f;
+    }
+}
+
+void LfoCurveDisplay::setState(int waveform, float phase01, float depth, bool isOn)
+{
+    phase01 -= std::floor(phase01);
+    const bool moved = std::abs(phase01 - phase) > 0.002f;
+    if (waveform == wave && !moved && std::abs(depth - amt) < 0.002f && isOn == on) return;
+
+    wave = waveform; phase = phase01; amt = depth; on = isOn;
+    repaint();
+}
+
+void LfoCurveDisplay::paint(juce::Graphics& g)
+{
+    auto r = getLocalBounds().toFloat().reduced(1.0f);
+    if (r.getWidth() < 20.0f || r.getHeight() < 16.0f) return;
+
+    const auto accent = on ? WTColors::accentMod : WTColors::grid;
+
+    // 枠と中心線
+    g.setColour(WTColors::text.withAlpha(0.035f));
+    g.fillRoundedRectangle(r, 5.0f);
+    g.setColour(WTColors::panelLine);
+    g.drawRoundedRectangle(r.reduced(0.5f), 5.0f, 1.0f);
+
+    auto plot = r.reduced(6.0f, 8.0f);
+    const float cy = plot.getCentreY();
+    const float halfH = plot.getHeight() * 0.5f;
+
+    g.setColour(WTColors::text.withAlpha(0.14f));
+    g.drawHorizontalLine((int)cy, plot.getX(), plot.getRight());
+
+    // AMOUNT で実際に届く範囲を薄く塗る
+    const float d = juce::jlimit(0.0f, 1.0f, amt);
+    if (d > 0.001f)
+    {
+        g.setColour(accent.withAlpha(0.07f));
+        g.fillRect(plot.getX(), cy - halfH * d, plot.getWidth(), halfH * d * 2.0f);
+    }
+
+    // 波形（Pulse だけは縦の段差も描きたいので直線でつなぐ）
+    const int n = juce::jlimit(48, 256, (int)plot.getWidth());
+    juce::Path path;
+    for (int i = 0; i < n; ++i)
+    {
+        const float t = (float)i / (float)(n - 1);
+        const float y = cy - waveValue(wave, t) * halfH * 0.92f;
+        const float x = plot.getX() + t * plot.getWidth();
+        if (i == 0) path.startNewSubPath(x, y);
+        else        path.lineTo(x, y);
+    }
+    g.setColour(accent.withAlpha(0.22f));
+    g.strokePath(path, juce::PathStrokeType(4.0f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+    g.setColour(accent.withAlpha(on ? 0.95f : 0.5f));
+    g.strokePath(path, juce::PathStrokeType(1.6f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+
+    // 再生ヘッド
+    const float px = plot.getX() + phase * plot.getWidth();
+    const float v  = waveValue(wave, phase);
+    const float py = cy - v * halfH * 0.92f;
+
+    g.setColour(juce::Colours::white.withAlpha(0.22f));
+    g.drawVerticalLine((int)px, plot.getY(), plot.getBottom());
+    g.setColour(juce::Colours::white.withAlpha(0.30f));
+    g.fillEllipse(px - 5.0f, py - 5.0f, 10.0f, 10.0f);
+    g.setColour(juce::Colours::white);
+    g.fillEllipse(px - 2.6f, py - 2.6f, 5.2f, 5.2f);
+
+    // 現在値（AMOUNT 込みの実効値）
+    g.setFont(juce::Font(juce::FontOptions(9.5f, juce::Font::bold)));
+    g.setColour(WTColors::text.withAlpha(0.85f));
+    g.drawText(juce::String(v * d, 2), (int)r.getX() + 6, (int)r.getY() + 3, 46, 12,
+               juce::Justification::centredLeft, false);
 }
 
 // ==========================================================================
@@ -609,6 +730,62 @@ void MsegEditorComponent::paint(juce::Graphics& g)
         g.setColour((i == draggingNodeIndex) ? WTColors::pink : WTColors::text);
         g.fillEllipse(nx - 4.0f, ny - 4.0f, 8.0f, 8.0f);
     }
+
+    // ★ Ver2.2b: 再生ヘッド（縦線 + 現在値のドット）
+    {
+        const float px = getXPos(playPhase);
+        const float py = getYPos(valueAtPhase(playPhase));
+
+        g.setColour(juce::Colours::white.withAlpha(0.22f));
+        g.drawVerticalLine((int)px, 0.0f, (float)getHeight());
+        g.setColour(juce::Colours::white.withAlpha(0.30f));
+        g.fillEllipse(px - 5.5f, py - 5.5f, 11.0f, 11.0f);
+        g.setColour(juce::Colours::white);
+        g.fillEllipse(px - 3.0f, py - 3.0f, 6.0f, 6.0f);
+    }
+}
+
+// ★ Ver2.2b: 位相に対応する Y 値。
+//   Mseg::evaluateMseg() と同じ規則（カーブのブレンド式も同一）で計算するため、
+//   表示のドットは実際に出ている変調値と必ず一致する。
+float MsegEditorComponent::valueAtPhase(float p) const
+{
+    if (state.numPoints == 0) return 0.0f;
+    if (state.numPoints == 1) return state.points[0].y;
+    if (p <= state.points[0].x) return state.points[0].y;
+    if (p >= state.points[state.numPoints - 1].x) return state.points[state.numPoints - 1].y;
+
+    for (int i = 0; i < state.numPoints - 1; ++i)
+    {
+        const auto& p0 = state.points[i];
+        const auto& p1 = state.points[i + 1];
+        if (p >= p0.x && p <= p1.x)
+        {
+            const float rangeX = p1.x - p0.x;
+            if (rangeX <= 0.0f) return p1.y;
+            float t = (p - p0.x) / rangeX;
+
+            const float c = p0.curve;
+            if (c > 0.001f || c < -0.001f)
+            {
+                const float a = std::min(std::abs(c), 1.0f) * 0.85f;
+                float curved;
+                if (c > 0.0f) { const float q = t * t; curved = q * q; }
+                else          { const float u = 1.0f - t; const float q = u * u; curved = 1.0f - q * q; }
+                t = t * (1.0f - a) + curved * a;
+            }
+            return p0.y + (p1.y - p0.y) * t;
+        }
+    }
+    return 0.0f;
+}
+
+void MsegEditorComponent::setPlayPhase(float p)
+{
+    p -= std::floor(p);
+    if (std::abs(p - playPhase) < 0.002f) return;
+    playPhase = p;
+    repaint();
 }
 
 void MsegEditorComponent::mouseDown(const juce::MouseEvent& e)
@@ -691,8 +868,13 @@ MsegPanel::MsegPanel(WavetableAudioProcessor& p, juce::AudioProcessorValueTreeSt
         addToggle(*u.onBtn,   pfx + "on",   mod);
         addToggle(*u.syncBtn, pfx + "sync", mod);
 
+        // ★ Ver2.2b: LOOP。ON なら LFO と同じく無限に周回する
+        //   （TRIG が OneShot でも止まらない）。OFF なら 1 周で終端値を保持。
+        u.loopBtn = std::make_unique<GlowToggle>("LOOP");
+        addToggle(*u.loopBtn, pfx + "loop", mod);
+
         addCombo(u.trig, u.trigL, "TRIG", kTrigs, pfx + "trig");
-        addCombo(u.beat, u.beatL, "BEAT", kBeats, pfx + "beat");
+        addOrderedCombo(u.beat, u.beatL, "BEAT", kBeatNames, kBeatValues, pfx + "beat");
 
         addKnob(u.rate, u.rateL, "RATE (Hz)", pfx + "rate", mod);
         addKnob(u.amt,  u.amtL,  "AMOUNT",    pfx + "amt",  mod);
@@ -706,6 +888,14 @@ void MsegPanel::updateFromProcessor()
 {
     for (int i = 0; i < 2; ++i)
         msegs[(size_t)i].editor->loadState(processor.msegStates[i]);
+}
+
+// ★ Ver2.2b: 再生ヘッドの更新（20Hz。表示専用でオーディオには影響しない）
+void MsegPanel::panelTimerTick()
+{
+    if (!isVisible()) return;
+    for (int i = 0; i < 2; ++i)
+        msegs[(size_t)i].editor->setPlayPhase(processor.getLiveMsegPhase(i));
 }
 
 void MsegPanel::paint(juce::Graphics& g)
@@ -734,6 +924,7 @@ void MsegPanel::resized()
 
         u.editor->setBounds(110, y + 20, 420, 126);
         u.onBtn->setBounds(548, y + 20, 70, 24);
+        u.loopBtn->setBounds(548, y + 50, 70, 24); // ★ Ver2.2b
         placeCombo(u.trigL, u.trig, 636, y + 14, 100);
         u.syncBtn->setBounds(748, y + 36, 70, 24);
         placeCombo(u.beatL, u.beat, 830, y + 14, 100);

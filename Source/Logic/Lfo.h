@@ -56,17 +56,25 @@ public:
     //   三連は「4 分音符 3 連 = 1 拍の 2/3」なので 2/3。
     //   BPM 40..220 の全組み合わせで DAW のグリッドと一致することを検証済み。
     // ==========================================================================
+    //   ★ Ver2.2b: 9..12 に 2/1・4/1・8/1・16/1（超低速側）を追加。
+    //     番号はプリセット互換のため必ず末尾へ足すこと（表示順は GUI 側で並べ替える）。
+    static constexpr int kNumBeats = 13;
+
     static float beatsPerCycleFor(int beatIdx) noexcept {
         switch (beatIdx) {
-        case 0: return 4.0f;        // 1/1
-        case 1: return 2.0f;        // 1/2
-        case 2: return 1.0f;        // 1/4
-        case 3: return 0.5f;        // 1/8
-        case 4: return 0.25f;       // 1/16
-        case 5: return 0.125f;      // 1/32
-        case 6: return 2.0f / 3.0f; // 1/4T
-        case 7: return 1.0f / 3.0f; // 1/8T
-        case 8: return 0.5f / 3.0f; // 1/16T
+        case 0:  return 4.0f;        // 1/1   = 1 小節
+        case 1:  return 2.0f;        // 1/2
+        case 2:  return 1.0f;        // 1/4
+        case 3:  return 0.5f;        // 1/8
+        case 4:  return 0.25f;       // 1/16
+        case 5:  return 0.125f;      // 1/32
+        case 6:  return 2.0f / 3.0f; // 1/4T
+        case 7:  return 1.0f / 3.0f; // 1/8T
+        case 8:  return 0.5f / 3.0f; // 1/16T
+        case 9:  return 8.0f;        // 2/1   = 2 小節  ★Ver2.2b
+        case 10: return 16.0f;       // 4/1   = 4 小節  ★Ver2.2b
+        case 11: return 32.0f;       // 8/1   = 8 小節  ★Ver2.2b
+        case 12: return 64.0f;       // 16/1  = 16 小節 ★Ver2.2b
         default: return 1.0f;
         }
     }

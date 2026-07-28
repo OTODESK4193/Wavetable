@@ -88,6 +88,10 @@ public:
     // ★ Ver2.0: フィルターカーブをエンベロープに追従させるためのライブ値
     float getLiveFilterEnv(int ab) const noexcept { return voiceManager.getLiveFilterEnv(ab); }
 
+    // ★ Ver2.2b: LFO / MSEG のカーブ表示用の再生位置（0..1。表示専用・ロックフリー）
+    float getLiveLfoPhase(int i) const noexcept { return voiceManager.getLiveLfoPhase(i); }
+    float getLiveMsegPhase(int i) const noexcept { return voiceManager.getLiveMsegPhase(i); }
+
     // ★ Ver2.0: getActiveMidiNotes() は未使用かつ
     //   「オーディオスレッドが握るロックを GUI から奪う + vector のコピー」で
     //   リアルタイム性を損なうため削除した。Arp へは processBlock 内で
@@ -243,6 +247,7 @@ private:
     std::array<std::atomic<float>*, 3> pModOn, pModAtk, pModDec, pModSus, pModRel, pModAmt;
     std::array<std::atomic<float>*, 3> pLfoOn, pLfoWave, pLfoSync, pLfoRate, pLfoBeat, pLfoAmt, pLfoTrig;
     std::array<std::atomic<float>*, 2> pMsegOn, pMsegSync, pMsegRate, pMsegBeat, pMsegAmt, pMsegTrig;
+    std::array<std::atomic<float>*, 2> pMsegLoop; // ★ Ver2.2b
 
     std::array<std::atomic<float>*, kNumMatrixSlots> pMatrixSrc;
     std::array<std::atomic<float>*, kNumMatrixSlots> pMatrixDest;

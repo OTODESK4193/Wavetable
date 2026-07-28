@@ -479,6 +479,16 @@ void WavetableAudioProcessorEditor::timerCallback()
         filterCurve.setLiveValues(lv);
     }
 
+    // ★ Ver2.2b: LFO のカーブ表示（再生位置は発音中ならボイス、無音時は
+    //   グローバル・クロックの位相。どちらも表示専用でロックフリー）
+    if (lfoPanel.isVisible())
+    {
+        const float lfoPhases[3] = { audioProcessor.getLiveLfoPhase(0),
+                                     audioProcessor.getLiveLfoPhase(1),
+                                     audioProcessor.getLiveLfoPhase(2) };
+        lfoPanel.updateCurves(lfoPhases);
+    }
+
     mainPanel  .applyModRings(modMin, modMax, modLive);
     filterPanel.applyModRings(modMin, modMax, modLive);
     lfoPanel   .applyModRings(modMin, modMax, modLive);

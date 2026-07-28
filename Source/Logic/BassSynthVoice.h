@@ -89,6 +89,7 @@ struct VoiceParams {
     std::array<std::atomic<float>*, 3> pModOn, pModAtk, pModDec, pModSus, pModRel, pModAmt;
     std::array<std::atomic<float>*, 3> pLfoOn, pLfoWave, pLfoSync, pLfoRate, pLfoBeat, pLfoAmt, pLfoTrig;
     std::array<std::atomic<float>*, 2> pMsegOn, pMsegSync, pMsegRate, pMsegBeat, pMsegAmt, pMsegTrig;
+    std::array<std::atomic<float>*, 2> pMsegLoop; // ★ Ver2.2b
 
     // ★ Ver2.0: 18 レーン + レーン毎の極性
     static constexpr int kNumMatrixSlots = 18;
@@ -409,7 +410,8 @@ public:
             modEnvs[i].setParameters(p.pModAtk[i]->load(), p.pModDec[i]->load(), p.pModSus[i]->load(), p.pModRel[i]->load());
         }
         for (int i = 0; i < 2; ++i) {
-            msegs[i].setParameters(p.pMsegSync[i]->load() > 0.5f, p.pMsegRate[i]->load(), (int)p.pMsegBeat[i]->load(), p.pMsegAmt[i]->load(), (int)p.pMsegTrig[i]->load());
+            msegs[i].setParameters(p.pMsegSync[i]->load() > 0.5f, p.pMsegRate[i]->load(), (int)p.pMsegBeat[i]->load(), p.pMsegAmt[i]->load(), (int)p.pMsegTrig[i]->load(),
+                                   p.pMsegLoop[i] == nullptr || p.pMsegLoop[i]->load() > 0.5f); // ★ Ver2.2b LOOP
         }
 
         // バッファのリサイズ
@@ -497,8 +499,16 @@ public:
         // ★ Ver2.0: ソースは「自然な形（ENV/Vel系=0..1、LFO/MSEG=-1..1）」のまま保持し、
         //   極性変換は MATRIX のレーン毎に行う。
         float srcVelocity_ = currentVelocity;
-        float velGateRamp_ = (currentVelocity >= velGateThr_) ? (currentVelocity - velGateThr_) / std::max(1.0e-4f, 1.0f - velGateThr_) : 0.0f;
-        float srcVelGate_  = velGateRamp_; // 閾値未満は 0（＝無効）のまま
+        // ★ Ver2.2b: Vel>n は「二値ゲート」に変更。
+        //   従来は閾値から 127 までを線形ランプにしていたため、
+        //   Vel>120 の設定で 121 を受けても 0.14 にしかならなかった
+        //   （127 でようやく 1.0）。
+        //   本来この機能は「閾値を超えたか否か」のスイッチなので、
+        //   超えていれば 121 でも 127 でも一律 1.0 を返す。
+        //   0 -> 1 への移動速度は CONFIG の Vel>n Smooth が決める
+        //   （modSourceStates[10] の一次ローパス。時定数 0.5ms 〜 200ms）。
+        //   1/127 = 0.00787 なので、しきい値の比較には十分小さい余裕を持たせる。
+        float srcVelGate_ = (currentVelocity > velGateThr_ + 1.0e-4f) ? 1.0f : 0.0f;
         float srcTrigRan_  = trigRandomValue;
 
         // ★ Ver2.0 CPU: AudioBuffer::setSample/getSample を生ポインタ書き込みに置き換え
@@ -552,9 +562,17 @@ public:
             //   これをやらないと前のノートの残り値から滑り込むことになり、
             //   「0 に戻ったはずの LFO が別の値から始まる」「トリガー毎にワープする」
             //   という症状になる（実測で初期誤差 0.894 / 追従に 8.9ms）。
+            //   ★ Ver2.2b: 初期化するのは 1..8（Mod Env / LFO / MSEG）だけ。
+            //   9..11（Velocity / Vel>n / Trig.Ran）は CONFIG の Smooth ノブで
+            //   「設定した時間をかけて新しい値へ動く」のが仕様なので、
+            //   ここで初期化してしまうとスムージングが効かなくなる。
             if (seedModStates) {
-                for (int s = 1; s < kNumSources; ++s) modSourceStates[s] = rawSources[s];
+                for (int s = 1; s < 9; ++s) modSourceStates[s] = rawSources[s];
                 seedModStates = false;
+
+                modSourceStates[9]  = velAlpha_     * modSourceStates[9]  + (1.0f - velAlpha_)     * rawSources[9];
+                modSourceStates[10] = velGateAlpha_ * modSourceStates[10] + (1.0f - velGateAlpha_) * rawSources[10];
+                modSourceStates[11] = trigRanAlpha_ * modSourceStates[11] + (1.0f - trigRanAlpha_) * rawSources[11];
             }
             else {
                 // ★ Ver2.2: LFO は波形ごとに時定数を変える。
@@ -790,6 +808,10 @@ public:
 
     // ★ Ver2.0: GUI の「変調後ライブ値」表示用。ブロック最後の変調量を返す。
     const float* getLastDestMods() const noexcept { return lastDestMods.data(); }
+
+    // ★ Ver2.2b: GUI のカーブ表示用。位相だけ渡せば形は GUI 側で描ける。
+    float getLfoPhase(int i)  const noexcept { return (float)lfos[(size_t)i].getPhase(); }
+    float getMsegPhase(int i) const noexcept { return (float)msegs[(size_t)i].getPhase(); }
     float getLastFilterEnvA() const noexcept { return lastFltEnvA; }
     float getLastFilterEnvB() const noexcept { return lastFltEnvB; }
 

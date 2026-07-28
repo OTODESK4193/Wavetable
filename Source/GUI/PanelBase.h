@@ -156,6 +156,7 @@ protected:
     std::vector<std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment>>   sliderAtts;
     std::vector<std::unique_ptr<juce::AudioProcessorValueTreeState::ComboBoxAttachment>> comboAtts;
     std::vector<std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment>>   btnAtts;
+    std::vector<std::unique_ptr<juce::ParameterAttachment>>                              paramAtts; // ★ Ver2.2b
 
     void addKnob(juce::Slider& s, juce::Label& l, const juce::String& text,
                  const juce::String& paramID, std::function<juce::Colour()> accent)
@@ -215,6 +216,60 @@ protected:
 
         if (paramID.isNotEmpty())
             comboAtts.push_back(std::make_unique<juce::AudioProcessorValueTreeState::ComboBoxAttachment>(apvts, paramID, c));
+    }
+
+    // ==========================================================================
+    // ★ Ver2.2b: 表示順とパラメータ値を切り離したコンボボックス
+    //
+    //   JUCE の ComboBoxAttachment は「表示位置(index)」をそのままパラメータ値に
+    //   使うため、リストの並びを変えると既存プリセットが別の項目を指してしまう。
+    //   ここでは item ID に「本来の値 + 1」を持たせ、juce::ParameterAttachment で
+    //   自前に橋渡しすることで、値を変えずに好きな順序で並べられるようにする。
+    //
+    //   Sync の BEAT に 2/1・4/1・8/1・16/1（内部値 9..12）を足しつつ、
+    //   表示は 16/1 → 1/32 の音楽的な順に並べるために使う。
+    // ==========================================================================
+    void addOrderedCombo(juce::ComboBox& c, juce::Label& l, const juce::String& text,
+                         const juce::StringArray& itemNames, const juce::Array<int>& itemValues,
+                         const juce::String& paramID)
+    {
+        jassert(itemNames.size() == itemValues.size());
+        for (int i = 0; i < itemNames.size(); ++i)
+            c.addItem(itemNames[i], itemValues[i] + 1); // itemID は 1 以上でなければならない
+
+        c.setJustificationType(juce::Justification::centred);
+        addAndMakeVisible(c);
+
+        l.setText(text, juce::dontSendNotification);
+        l.setJustificationType(juce::Justification::centredLeft);
+        l.setFont(juce::Font(juce::FontOptions(10.5f, juce::Font::bold)));
+        l.setColour(juce::Label::textColourId, WTColors::textDim);
+        addAndMakeVisible(l);
+
+        if (auto* prm = apvts.getParameter(paramID))
+        {
+            // ParameterAttachment は非同期更新を挟むので、コンボが先に破棄されても
+            // 安全なように SafePointer 経由で触る（基底クラスの paramAtts は
+            // 派生クラスのコンボより後に破棄されるため）
+            juce::Component::SafePointer<juce::ComboBox> safeBox(&c);
+            auto att = std::make_unique<juce::ParameterAttachment>(
+                *prm,
+                [safeBox](float newValue)
+                {
+                    if (safeBox != nullptr)
+                        safeBox->setSelectedId(juce::roundToInt(newValue) + 1, juce::dontSendNotification);
+                });
+
+            auto* attPtr = att.get();
+            c.onChange = [attPtr, &c]
+            {
+                const int id = c.getSelectedId();
+                if (id > 0) attPtr->setValueAsCompleteGesture((float)(id - 1));
+            };
+
+            att->sendInitialUpdate();
+            paramAtts.push_back(std::move(att));
+        }
     }
 
     void addToggle(GlowToggle& b, const juce::String& paramID, std::function<juce::Colour()> accent)
