@@ -214,11 +214,11 @@ private:
     std::atomic<float>* pUni = nullptr; std::atomic<float>* pDetune = nullptr; std::atomic<float>* pWidth = nullptr; std::atomic<float>* pDrift = nullptr;
     std::atomic<float>* pDetuneMode = nullptr; // ★Ver2.0
     std::atomic<float>* pSubOn = nullptr; std::atomic<float>* pSubWave = nullptr; std::atomic<float>* pSubVol = nullptr; std::atomic<float>* pSubPitch = nullptr;
-    std::atomic<float>* pSubBypassFx = nullptr;
-    // ★ Ver2.2f: SUB 専用バスへ個別に掛ける効果（本線の fx_*_on とは独立）
-    std::atomic<float>* pSubFxCho = nullptr; std::atomic<float>* pSubFxDly = nullptr;
-    std::atomic<float>* pSubFxRev = nullptr; std::atomic<float>* pSubFxAmp = nullptr;
-    std::atomic<float>* pSubFxOtt = nullptr; std::atomic<float>* pSubFxSth = nullptr; // ★Ver2.0
+    // ★ Ver2.3: ルーティング。添字は 0=DIST 1=FILTER 2=OTT 3=SOOTHE 4=CHORUS 5=DELAY 6=REVERB 7=AMP
+    enum RouteSlot { RtDist = 0, RtFilter, RtOtt, RtSoothe, RtChorus, RtDelay, RtReverb, RtAmp, RtCount };
+    std::array<std::atomic<float>*, RtCount> pRouteOsc {}, pRouteSub {};
+    bool routeOsc(int slot) const noexcept { return pRouteOsc[(size_t)slot]->load(std::memory_order_relaxed) > 0.5f; }
+    bool routeSub(int slot) const noexcept { return pRouteSub[(size_t)slot]->load(std::memory_order_relaxed) > 0.5f; } // ★Ver2.0
 
     std::atomic<float>* pFltAType = nullptr; std::atomic<float>* pFltACutoff = nullptr; std::atomic<float>* pFltAReso = nullptr;
     std::atomic<float>* pFltBType = nullptr; std::atomic<float>* pFltBCutoff = nullptr; std::atomic<float>* pFltBReso = nullptr;

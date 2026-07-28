@@ -273,6 +273,35 @@ protected:
         }
     }
 
+    // ==========================================================================
+    // ★ Ver2.3: 「OSC / SUB のどちらのバスへ掛けるか」の 2 連ボタン
+    //
+    //   同じパラメータを MAIN のルーティング表と、各エフェクトのカード
+    //   （FX / DYN / FILTER タブ）の両方に置く。APVTS を経由するので
+    //   どちらで操作しても自動的に同期する。
+    //   点灯 = そのバスへ掛かる（パネル内の他のボタンと同じ向き）。
+    //
+    //   slotId は "cho" / "dly" / "rev" / "amp" / "ott" / "sth" / "flt" / "dst"。
+    // ==========================================================================
+    struct RoutePair
+    {
+        GlowToggle osc { "OSC" };
+        GlowToggle sub { "SUB" };
+    };
+
+    void addRoutePair(RoutePair& rp, const juce::String& slotId, std::function<juce::Colour()> accent)
+    {
+        addToggle(rp.osc, "rt_" + slotId + "_osc", accent);
+        addToggle(rp.sub, "rt_" + slotId + "_sub", accent);
+    }
+
+    // 2 段（縦）に並べる標準配置
+    static void placeRoutePair(RoutePair& rp, int x, int y, int w = 62, int h = 22, int gap = 4)
+    {
+        rp.osc.setBounds(x, y, w, h);
+        rp.sub.setBounds(x, y + h + gap, w, h);
+    }
+
     void addToggle(GlowToggle& b, const juce::String& paramID, std::function<juce::Colour()> accent)
     {
         if (accent) b.setAccentProvider(accent);

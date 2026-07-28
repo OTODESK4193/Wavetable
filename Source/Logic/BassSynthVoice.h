@@ -37,7 +37,9 @@ struct VoiceParams {
     std::atomic<float>* pSubWave = nullptr;
     std::atomic<float>* pSubVol = nullptr;
     std::atomic<float>* pSubPitch = nullptr;
-    std::atomic<float>* pSubBypassFx = nullptr; // ★Ver2.0 サブを FX チェーンから外す
+    // ★ Ver2.3: ボイス段のルーティング（点灯 = そのバスへ掛ける）
+    std::atomic<float>* pDstOsc = nullptr; std::atomic<float>* pDstSub = nullptr; // DIST / SHAPER
+    std::atomic<float>* pFltOsc = nullptr; std::atomic<float>* pFltSub = nullptr; // FILTER A/B
     std::atomic<float>* pMasterPitch = nullptr; // ★①マスターピッチ(半音)
     std::atomic<float>* pScaleOn = nullptr;     // ★Ver2.0 スケール量子化
     std::atomic<float>* pScaleKey = nullptr;
@@ -133,6 +135,7 @@ public:
         oscillator.prepare(sampleRate);
         spectralMorph.prepare(sampleRate, maxBlockSize);
         dualFilter.prepare(sampleRate, maxBlockSize);
+        subFilter.prepare(sampleRate, maxBlockSize); // ★ Ver2.3
         shaper.prepare(sampleRate);
         subShaper.prepare(sampleRate); // ★ Ver2.2c
         ampEnv.setSampleRate(sampleRate);
@@ -486,6 +489,7 @@ public:
         const bool fltAOn_ = p.pFltAOn->load(std::memory_order_relaxed) > 0.5f; // ★Ver2.0
         const bool fltBOn_ = p.pFltBOn->load(std::memory_order_relaxed) > 0.5f;
         dualFilter.setEnabled(fltAOn_, fltBOn_);
+        subFilter.setEnabled(fltAOn_, fltBOn_); // ★ Ver2.3
 
         // ★ Ver2.0: Master Pitch のスケール量子化 (LIFT-X 移植)
         const bool scaleOn_  = p.pScaleOn->load(std::memory_order_relaxed) > 0.5f;
@@ -751,37 +755,36 @@ public:
             spectralMorph.process(tempWavetableBuffer, currentModeA, stft_aA, stft_sA, currentModeB, stft_aB, stft_sB, currentModeC, stft_aC, stft_sC);
         }
 
-        // ★ Ver2.0: ON のときサブはフィルターも FX も通さず、専用バスへ出す
-        const bool subBypass = p.pSubBypassFx->load(std::memory_order_relaxed) > 0.5f;
+        // ==================================================================
+        // ★ Ver2.3: SUB は常に独立したバスとして扱う（"NO FX" は廃止）
+        //
+        //   OSC と SUB で別々のエフェクトを掛けるには、その時点で 2 つの信号が
+        //   分かれている必要がある。従来のように途中で合算してしまうと
+        //   そこから先は原理的に分離できない。そこで
+        //     WT  -> outputBuffer
+        //     SUB -> subOutBuffer
+        //   と最後まで別々に流し、マスター段でも段ごとに掛け分ける。
+        //   合流はマスターゲインの直前（PluginProcessor 側）。
+        //
+        //   ボイス段のルーティングは DIST/SHAPER と FILTER の 2 つ。
+        //   「点灯 = そのバスへ掛ける」。既定は
+        //     DIST : OSC=ON  SUB=ON   （Ver2.2c でサブにも掛ける仕様にしたため）
+        //     FLT  : OSC=ON  SUB=OFF  （従来の NO FX = ON と同じ）
+        // ==================================================================
+        const bool dstOsc = p.pDstOsc == nullptr || p.pDstOsc->load(std::memory_order_relaxed) > 0.5f;
+        const bool dstSub = p.pDstSub == nullptr || p.pDstSub->load(std::memory_order_relaxed) > 0.5f;
+        const bool fltOsc = p.pFltOsc == nullptr || p.pFltOsc->load(std::memory_order_relaxed) > 0.5f;
+        const bool fltSub = p.pFltSub != nullptr && p.pFltSub->load(std::memory_order_relaxed) > 0.5f;
 
-        // ==================================================================
-        // ボイス個別でウェーブシェーピング (DISTORTION & SHAPER) の処理
-        //
-        // ★ Ver2.2c: サブオシレーターにもシェイパーが掛かるようにした。
-        //   従来はサブをシェイパーの「後ろ」で足していたため、
-        //   DRIVE / SHAPER / RATE / BITS がサブにまったく効いていなかった。
-        //   DISTORTION & SHAPER は MAIN タブのオシレーター段にあるもので、
-        //   SUB の "NO FX"（＝フィルター / COLOR / DYN / FX を迂回する設定）が
-        //   対象にしているチェーンには含まれない。よって NO FX の有無に関わらず掛ける。
-        //
-        //   NO FX が OFF のときはサブを先に混ぜて 1 回の処理で済ませる。
-        //   ON のときはサブが別バスへ行くので、状態（ビット/レート）を汚さないよう
-        //   専用のシェイパー・インスタンスで独立に処理する。
-        // ==================================================================
-        if (!subBypass) {
+        // --- DISTORTION & SHAPER（バス毎に専用インスタンスで処理）---
+        if (dstOsc) {
             for (int i = 0; i < numSamples; ++i) {
-                wtL[i] += subLBuf[i];
-                wtR[i] += subRBuf[i];
+                float sL = wtL[i]; float sR = wtR[i];
+                shaper.processStereo(sL, sR, env[8][i], env[9][i], env[10][i], env[11][i], sL, sR);
+                wtL[i] = sL; wtR[i] = sR;
             }
         }
-
-        for (int i = 0; i < numSamples; ++i) {
-            float sL = wtL[i]; float sR = wtR[i];
-            shaper.processStereo(sL, sR, env[8][i], env[9][i], env[10][i], env[11][i], sL, sR);
-            wtL[i] = sL; wtR[i] = sR;
-        }
-
-        if (subBypass) {
+        if (dstSub) {
             for (int i = 0; i < numSamples; ++i) {
                 float sL = subLBuf[i]; float sR = subRBuf[i];
                 subShaper.processStereo(sL, sR, env[8][i], env[9][i], env[10][i], env[11][i], sL, sR);
@@ -789,7 +792,7 @@ public:
             }
         }
 
-        // ボイス個別でフィルター (dualFilter) の処理
+        // --- FILTER A/B ---
         auto* outL = outputBuffer.getWritePointer(0);
         auto* outR = outputBuffer.getWritePointer(1);
         auto* subOutL = subOutBuffer.getWritePointer(0);
@@ -807,30 +810,38 @@ public:
             const float cutModB = env[5][i];
             const float resModB = env[6][i];
 
-            // ★ Ver2.2c: サブはシェイパー段で既に wtL/wtR へ混ぜてあるので、ここでは足さない
             float sL = wtL[i];
             float sR = wtR[i];
+            float bL = subLBuf[i];
+            float bR = subRBuf[i];
 
             float mcA = ccA * std::exp2(cutModA * 8.0f); mcA += (fValA * env[17][i] * 10000.0f);
             float mcB = ccB * std::exp2(cutModB * 8.0f); mcB += (fValB * env[18][i] * 10000.0f);
+            const float mix19 = juce::jlimit(0.0f, 1.0f, smoothedFltMix.getNextValue() + env[19][i]);
 
-            dualFilter.setFilterA(fltAType_, mcA, crA + resModA, env[13][i], env[14][i], fltASlope_);
-            dualFilter.setFilterB(fltBType_, mcB, crB + resModB, env[15][i], env[16][i], fltBSlope_);
-            // ★ Ver2.1: MIX (B) を変調宛先 29 として受け付ける
-            dualFilter.setRouting(fltRouting_,
-                juce::jlimit(0.0f, 1.0f, smoothedFltMix.getNextValue() + env[19][i]));
-
-            dualFilter.processStereo(sL, sR);
+            if (fltOsc) {
+                dualFilter.setFilterA(fltAType_, mcA, crA + resModA, env[13][i], env[14][i], fltASlope_);
+                dualFilter.setFilterB(fltBType_, mcB, crB + resModB, env[15][i], env[16][i], fltBSlope_);
+                // ★ Ver2.1: MIX (B) を変調宛先 29 として受け付ける
+                dualFilter.setRouting(fltRouting_, mix19);
+                dualFilter.processStereo(sL, sR);
+            }
+            // ★ Ver2.3: SUB にもフィルターを掛ける場合だけ 2 基目を動かす。
+            //   設定は本線と共通（FILTER タブのノブがそのまま効く）。
+            //   OFF のときは一切呼ばれないので CPU コストはゼロ。
+            if (fltSub) {
+                subFilter.setFilterA(fltAType_, mcA, crA + resModA, env[13][i], env[14][i], fltASlope_);
+                subFilter.setFilterB(fltBType_, mcB, crB + resModB, env[15][i], env[16][i], fltBSlope_);
+                subFilter.setRouting(fltRouting_, mix19);
+                subFilter.processStereo(bL, bR);
+            }
 
             // ボイス出力を加算ミックス（★Velocity感度を適用）
             const float vg = aVal * velGain_;
             outL[i] += sL * vg;
             outR[i] += sR * vg;
-
-            if (subBypass) {
-                subOutL[i] += subLBuf[i] * vg;
-                subOutR[i] += subRBuf[i] * vg;
-            }
+            subOutL[i] += bL * vg;
+            subOutR[i] += bR * vg;
         }
 
         // ★ Ver2.0: GUI 表示用にブロック最後の変調量を保存（オーディオ処理には影響しない）
@@ -880,7 +891,8 @@ private:
     SpectralMorphProcessor spectralMorph;
     DualFilterEngine dualFilter;
     SineShaper shaper;
-    SineShaper subShaper; // ★ Ver2.2c: SUB NO FX 時にサブへ独立に掛けるシェイパー
+    SineShaper subShaper;      // ★ Ver2.2c: サブ専用シェイパー
+    DualFilterEngine subFilter; // ★ Ver2.3: サブ専用フィルター（FLT->SUB が ON のときだけ動く）
     
     AdsrEnvelope ampEnv, filterEnvA, filterEnvB;
     std::array<AdsrEnvelope, 3> modEnvs;

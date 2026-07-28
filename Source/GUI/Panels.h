@@ -33,10 +33,6 @@ public:
     void applyModRings(const float* minD, const float* maxD, const float* live);
 
 private:
-    // ★ Ver2.2f: NO FX の状態で SUB FX ボタンの有効/無効を切り替える
-    void panelTimerTick() override;
-    int lastSubNoFx = -1;
-
     // WAVETABLE
     GlowToggle oscOn { "OSC" };
     ValueKnob levelK, posK, pitchK, pDecayK, pTimeK, driftK, uniK, detuneK, widthK, fmAmtK;
@@ -53,10 +49,7 @@ private:
 
     // SUB
     GlowToggle subOn { "SUB" };
-    GlowToggle subBypassFx { "NO FX" }; // ★Ver2.0 サブを FX チェーンから外す
-    // ★ Ver2.2f: SUB 専用バスへ「掛ける」効果（点灯 = 掛かる）。本線とは独立。
-    GlowToggle subFxCho { "CHORUS" }, subFxDly { "DELAY" }, subFxRev { "REVERB" };
-    GlowToggle subFxAmp { "AMP" },    subFxOtt { "OTT" },   subFxSth { "SOOTHE" };
+    // ★ Ver2.3: "NO FX" は廃止。SUB は常に独立バスで、経路は ROUTING 表で決める。
     juce::ComboBox subWaveC; juce::Label subWaveL;
     ValueKnob subVolK, subPitchK;
     juce::Label subVolL, subPitchL;
@@ -72,8 +65,14 @@ private:
     juce::Label gainL, mPitchL, polyL, velSensL, glideL, ceilL;
     GlowToggle legatoOn { "LEGATO" }, limitOn { "LIMITER" };
 
-    // ★ Ver2.0: FX の個別バイパス（FX タブの ON と同じパラメータを共有）
-    GlowToggle fxChoOn { "CHORUS" }, fxDlyOn { "DELAY" }, fxRevOn { "REVERB" }, fxAmpOn { "AMP" };
+    // ==========================================================================
+    // ★ Ver2.3: ROUTING 表（8 段 x OSC/SUB）
+    //   エフェクトの ON / OFF は FX / DYN タブのカード側にしか無い。
+    //   ここは「どのバスへ掛けるか」だけを決める。各タブのボタンと同じ
+    //   パラメータなので、どちらで操作しても同期する。
+    // ==========================================================================
+    static constexpr int kNumRoutes = 8;
+    std::array<WTPanel::RoutePair, kNumRoutes> routes;
 };
 
 // ==========================================
@@ -102,6 +101,7 @@ private:
     // ROUTING
     juce::ComboBox routingC; juce::Label routingL;
     ValueKnob fltMixK; juce::Label fltMixL;
+    WTPanel::RoutePair fltRoute; // ★ Ver2.3: フィルターを OSC / SUB のどちらへ掛けるか
 
     // FILTER A / B（両方を同時表示）
     std::array<juce::ComboBox, 2> typeC;
@@ -342,6 +342,7 @@ private:
     static constexpr int kNumFx = 4; // 0=Chorus 1=Delay 2=Reverb 3=Amp
 
     std::unique_ptr<GlowToggle> choOn, dlyOn, dlyPing, revOn, ampOn;
+    std::array<WTPanel::RoutePair, kNumFx> fxRoutes; // ★ Ver2.3 OSC / SUB
 
     ValueKnob choMixK, choDepthK, choSpeedK;
     juce::Label choMixL, choDepthL, choSpeedL;
@@ -425,6 +426,9 @@ private:
     // 3 バンド個別 (Low / Mid / High)
     std::array<ValueKnob, 3>   bandUpK, bandDnK, bandGainK;
     std::array<juce::Label, 3> bandUpL, bandDnL, bandGainL;
+
+    // ★ Ver2.3: OSC / SUB のルーティング（MAIN の ROUTING 表と同期）
+    WTPanel::RoutePair ottRoute, sootheRoute;
 
     // Soothe
     ValueKnob sootheDepthK, sootheSelK, sootheShpK, sootheFocK;

@@ -18,6 +18,14 @@ namespace
     const juce::StringArray kTrigs  { "Free", "Retrig", "OneShot" };
     const juce::StringArray kLfoWav { "Sine", "Saw", "Pulse", "Random", "Triangle" };
     const juce::StringArray kFmWav  { "Sine", "Saw", "Pulse", "Triangle" };
+
+    // ★ Ver2.3: ROUTING 表の並び（＝実際の信号順）。ID は APVTS の "rt_<id>_osc/sub"。
+    const char* kRouteIds[8]   = { "dst",  "flt",  "ott", "sth",    "cho",    "dly",   "rev",    "amp" };
+    const char* kRouteNames[8] = { "DIST", "FILT", "OTT", "SOOTHE", "CHORUS", "DELAY", "REVERB", "AMP" };
+    constexpr int kRouteX      = 700; // 表の左端
+    constexpr int kRouteLabelW = 40;  // "OSC" / "SUB" の行見出し幅
+    constexpr int kRoutePitch  = 54;  // 1 列の幅
+    constexpr int kRouteW      = kRouteLabelW + 8 * kRoutePitch; // = 480
     const juce::StringArray kSubWav { "Sine", "Triangle", "Pulse", "Saw" };
     // ★ Ver2.0: 6=Vowel / 7=Comb+ を追加（0..5 は BassSynth と同じ並び＝プリセット互換）
     const juce::StringArray kFltTyp { "LPF", "HPF", "BPF", "Notch", "Comb", "Analog LPF", "Vowel", "Comb+", "Phaser" };
@@ -82,14 +90,13 @@ MainPanel::MainPanel(juce::AudioProcessorValueTreeState& vts) : WTPanel(vts)
 
     addToggle(subOn, "sub_on", env);
     // ★ Ver2.0: ON でサブがフィルター / COLOR / OTT / Soothe / FX をすべて迂回する
-    addToggle(subBypassFx, "sub_bypass_fx", env);
-    // ★ Ver2.2f: SUB 専用バスへ掛ける効果（点灯 = 掛かる）。本線の ON/OFF とは独立。
-    addToggle(subFxCho, "sub_fx_cho", env);
-    addToggle(subFxDly, "sub_fx_dly", env);
-    addToggle(subFxRev, "sub_fx_rev", env);
-    addToggle(subFxAmp, "sub_fx_amp", env);
-    addToggle(subFxOtt, "sub_fx_ott", env);
-    addToggle(subFxSth, "sub_fx_sth", env);
+    // ★ Ver2.3: ROUTING 表。エフェクトの ON/OFF はここには置かない
+    //   （FX / DYN タブのカード側だけで操作する）。
+    {
+        auto rtCol = [] { return WTColors::accentMaster; };
+        for (int i = 0; i < kNumRoutes; ++i)
+            addRoutePair(routes[(size_t)i], kRouteIds[i], rtCol);
+    }
     addCombo(subWaveC, subWaveL, "WAVE", kSubWav, "sub_wave");
     addKnob(subVolK,   subVolL,   "LEVEL", "sub_vol",   env);
     addKnob(subPitchK, subPitchL, "PITCH", "sub_pitch", env);
@@ -115,11 +122,9 @@ MainPanel::MainPanel(juce::AudioProcessorValueTreeState& vts) : WTPanel(vts)
     addToggle(legatoOn, "m_legato", master);
     addToggle(limitOn,  "limit_on", master);
 
-    // ★ Ver2.0: FX 個別バイパス（FX タブのカード ON と同一パラメータ）
-    addToggle(fxChoOn, "fx_cho_on", fxCol);
-    addToggle(fxDlyOn, "fx_dly_on", fxCol);
-    addToggle(fxRevOn, "fx_rev_on", fxCol);
-    addToggle(fxAmpOn, "fx_amp_on", fxCol);
+    // ★ Ver2.3: エフェクトの ON / OFF は FX / DYN タブのカードだけで操作する。
+    //   MAIN に置くのは「どのバスへ掛けるか」の ROUTING 表のみ。
+    juce::ignoreUnused(fxCol);
 }
 
 namespace
@@ -139,25 +144,37 @@ void MainPanel::paint(juce::Graphics& g)
     drawSection(g, "AMP ENVELOPE",       390, kMainHeadY[2], 300, WTColors::accentEnv);
     drawSection(g, "FX BYPASS  (GLOBAL)", 760, kMainHeadY[2], 220, WTColors::accentFx);
 
-    // ★ FX BYPASS は「グローバルの FX チェーン」を切るもので、SUB OSC 専用ではない。
-    //   誤解を避けるため (GLOBAL) を明記する。
-    // ★ Ver2.2e: SUB を広げて個別バイパスを収め、PERFORMANCE を右へ寄せた
-    drawSection(g, "SUB OSC",     20, kMainHeadY[3], 560, WTColors::accentEnv);
-    drawSection(g, "PERFORMANCE", 600, kMainHeadY[3], 560, WTColors::accentMaster);
+    // ★ Ver2.3: SUB は元の幅に戻し、4 行目の右は PERFORMANCE
+    drawSection(g, "SUB OSC",     20, kMainHeadY[3], 320, WTColors::accentEnv);
+    drawSection(g, "PERFORMANCE", 390, kMainHeadY[3], 770, WTColors::accentMaster);
 
-    // ★ Ver2.2f: SUB FX の説明。NO FX が OFF のときは 6 ボタンが効かないので明示する。
+    // ==================================================================
+    // ★ Ver2.3: ROUTING 表（3 行目の右）
+    //   列 = エフェクト（実際の信号順）／ 行 = OSC / SUB
+    //   点灯しているバスにだけ、そのエフェクトが掛かる。
+    //   エフェクト自体の ON / OFF は FX / DYN タブのカードにしか無い。
+    // ==================================================================
     {
-        const bool noFx = apvts.getRawParameterValue("sub_bypass_fx")->load() > 0.5f;
-        g.setColour(WTColors::accentEnv.withAlpha(noFx ? 0.9f : 0.45f));
-        g.setFont(juce::Font(juce::FontOptions(9.5f, juce::Font::bold)));
-        g.drawText("SUB FX  (independent of the master FX on/off)",
-                   344, kMainHeadY[3] - 2, 240, 12, juce::Justification::centredLeft);
+        const int hx = kRouteX, hy = kMainHeadY[2];
+        drawSection(g, "ROUTING   (which bus each effect is applied to)",
+                    hx, hy, kRouteW, WTColors::accentMaster);
 
-        g.setColour(WTColors::textDim.withAlpha(0.7f));
-        g.setFont(juce::Font(juce::FontOptions(9.0f)));
-        g.drawText(noFx ? "Lit = applied to SUB only."
-                        : "Turn NO FX on to use these.",
-                   344, kMainHeadY[3] + 92, 240, 12, juce::Justification::centredLeft);
+        g.setFont(juce::Font(juce::FontOptions(8.5f, juce::Font::bold)));
+        for (int i = 0; i < kNumRoutes; ++i)
+        {
+            const int cx = hx + kRouteLabelW + i * kRoutePitch;
+            const bool anyOn = apvts.getRawParameterValue(juce::String("rt_") + kRouteIds[i] + "_osc")->load() > 0.5f
+                            || apvts.getRawParameterValue(juce::String("rt_") + kRouteIds[i] + "_sub")->load() > 0.5f;
+            g.setColour(anyOn ? WTColors::text : WTColors::textDim.withAlpha(0.55f));
+            g.drawText(kRouteNames[i], cx, kMainRowY[2] + 2, kRoutePitch - 4, 12,
+                       juce::Justification::centred, false);
+        }
+
+        g.setFont(juce::Font(juce::FontOptions(9.5f, juce::Font::bold)));
+        g.setColour(WTColors::accentOsc);
+        g.drawText("OSC", hx, kMainRowY[2] + 18, kRouteLabelW - 6, 22, juce::Justification::centredRight, false);
+        g.setColour(WTColors::accentEnv);
+        g.drawText("SUB", hx, kMainRowY[2] + 44, kRouteLabelW - 6, 22, juce::Justification::centredRight, false);
     }
 }
 
@@ -206,31 +223,20 @@ void MainPanel::resized()
     placeKnob(ampSK, ampSL, x, r3); x += kKnobW;
     placeKnob(ampRK, ampRL, x, r3);
 
-    fxChoOn.setBounds(760, r3 + 8,  66, 24);
-    fxDlyOn.setBounds(760, r3 + 38, 66, 24);
-    fxRevOn.setBounds(832, r3 + 8,  66, 24);
-    fxAmpOn.setBounds(832, r3 + 38, 66, 24);
+    // ★ Ver2.3: ROUTING 表（列 = エフェクト / 行 = OSC・SUB）
+    for (int i = 0; i < kNumRoutes; ++i)
+        placeRoutePair(routes[(size_t)i],
+                       kRouteX + kRouteLabelW + i * kRoutePitch, r3 + 18,
+                       kRoutePitch - 6, 22, 4);
 
     // --- Row 4: SUB OSC / PERFORMANCE ---
     const int r4 = kMainRowY[3];
-    subOn.setBounds(20, r4 + 8, 62, 24);
-    subBypassFx.setBounds(20, r4 + 38, 62, 24); // ★Ver2.0
+    subOn.setBounds(20, r4 + 22, 62, 24);
     placeCombo(subWaveL, subWaveC, 92, r4 + 18, 82);
     placeKnob(subVolK,   subVolL,   186, r4);
     placeKnob(subPitchK, subPitchL, 186 + kKnobW, r4);
 
-    // ★ Ver2.2e: 個別バイパス（3 列 x 2 行）
-    {
-        const int bx = 344, bw = 70, bpitch = 76;
-        subFxCho.setBounds(bx,              r4 + 6,  bw, 24);
-        subFxDly.setBounds(bx + bpitch,     r4 + 6,  bw, 24);
-        subFxRev.setBounds(bx + bpitch * 2, r4 + 6,  bw, 24);
-        subFxAmp.setBounds(bx,              r4 + 36, bw, 24);
-        subFxOtt.setBounds(bx + bpitch,     r4 + 36, bw, 24);
-        subFxSth.setBounds(bx + bpitch * 2, r4 + 36, bw, 24);
-    }
-
-    int px = 600;
+    int px = 390;
     placeKnob(gainK,    gainL,    px, r4); px += kKnobW;
     placeKnob(mPitchK,  mPitchL,  px, r4); px += kKnobW;
     placeKnob(polyK,    polyL,    px, r4); px += kKnobW;
@@ -240,24 +246,6 @@ void MainPanel::resized()
 
     legatoOn.setBounds(px + 6, r4 + 8,  88, 24);
     limitOn .setBounds(px + 6, r4 + 38, 88, 24);
-}
-
-// ★ Ver2.2f: NO FX が OFF のとき、SUB はウェーブテーブルと同じ経路を通るため
-//   サブだけに効果を掛け分けることが原理的にできない（合算後は分離不能）。
-//   そのぶん 6 個のボタンは押しても意味が無いので、無効化して薄く表示する。
-void MainPanel::panelTimerTick()
-{
-    const int noFx = apvts.getRawParameterValue("sub_bypass_fx")->load() > 0.5f ? 1 : 0;
-    if (noFx == lastSubNoFx) return;
-    lastSubNoFx = noFx;
-
-    GlowToggle* btns[6] = { &subFxCho, &subFxDly, &subFxRev, &subFxAmp, &subFxOtt, &subFxSth };
-    for (auto* b : btns)
-    {
-        b->setEnabled(noFx != 0);
-        b->setAlpha(noFx != 0 ? 1.0f : 0.35f);
-    }
-    repaint(330, kMainHeadY[3] - 6, 260, 110);
 }
 
 void MainPanel::applyModRings(const float* mn, const float* mx, const float* lv)
@@ -294,6 +282,7 @@ FilterPanel::FilterPanel(juce::AudioProcessorValueTreeState& vts) : WTPanel(vts)
     // ★ Ver2.0: DISTORTION / AMP ENVELOPE は MAIN タブへ移設した
     addCombo(routingC, routingL, "ROUTING", { "Serial", "Parallel" }, "flt_routing");
     addKnob(fltMixK, fltMixL, "MIX (B)", "flt_mix", flt);
+    addRoutePair(fltRoute, "flt", flt); // ★ Ver2.3
 
     const char* ids[2][12] = {
         { "flt_a_type", "flt_a_cutoff", "flt_a_res", "flt_a_env_amt", "f_a_atk", "f_a_dec", "f_a_sus", "f_a_rel",
@@ -505,6 +494,7 @@ void FilterPanel::resized()
     const int r1 = 26;
     placeCombo(routingL, routingC, 20, r1 + 18, 120);
     placeKnob(fltMixK, fltMixL, 160, r1);
+    placeRoutePair(fltRoute, 236, r1 + 14, 56, 22, 4); // ★ Ver2.3
 
     // --- FILTER A / B バンド ---
     const int bandY[2] = { 140, 276 };
@@ -1301,6 +1291,13 @@ void MatrixPanel::resized()
 // ==========================================================================
 FxPanel::FxPanel(juce::AudioProcessorValueTreeState& vts) : WTPanel(vts)
 {
+    // ★ Ver2.3: 各カードに OSC / SUB のルーティングを置く（MAIN の表と同期）
+    {
+        static const char* kIds[kNumFx] = { "cho", "dly", "rev", "amp" };
+        auto fxCol = [] { return WTColors::accentFx; };
+        for (int i = 0; i < kNumFx; ++i) addRoutePair(fxRoutes[(size_t)i], kIds[i], fxCol);
+    }
+
     auto fx = [] { return WTColors::accentFx; };
 
     choOn   = std::make_unique<GlowToggle>("ON");
@@ -1420,6 +1417,8 @@ void FxPanel::layoutCard(int effectId, int y)
 {
     const int w = getWidth();
     cardOn[effectId]->setBounds(120, y + 12, 70, 24);
+    // ★ Ver2.3: このエフェクトをどのバスへ掛けるか（MAIN の ROUTING 表と同じパラメータ）
+    placeRoutePair(fxRoutes[(size_t)effectId], w - 292, y + 12, 62, 22, 4);
     presetBtn[effectId].setBounds(w - 190, y + 42, 84, 22); // ★Ver2.0
     upBtn[effectId]  .setBounds(w - 96, y + 12, 32, 24);
     downBtn[effectId].setBounds(w - 58, y + 12, 32, 24);
@@ -1596,6 +1595,10 @@ DynPanel::DynPanel(juce::AudioProcessorValueTreeState& vts) : WTPanel(vts)
     auto fx  = [] { return WTColors::accentFx; };
     auto col = [] { return WTColors::accentColor; };
 
+    // ★ Ver2.3: このエフェクトをどのバスへ掛けるか（MAIN の ROUTING 表と同じパラメータ）
+    addRoutePair(ottRoute,    "ott", fx);
+    addRoutePair(sootheRoute, "sth", col);
+
     addKnob(ottDepthK, ottDepthL, "DEPTH",    "ott_depth", fx);
     addKnob(ottTimeK,  ottTimeL,  "TIME",     "ott_time",  fx);
     addKnob(ottUpK,    ottUpL,    "UPWARD",   "ott_up",    fx);
@@ -1687,6 +1690,7 @@ void DynPanel::resized()
 
     // ★ Ver2.0: OTT の ON/OFF とプリセット（見出しの罫線に重ならない高さに配置）
     ottOn->setBounds(700, r1 + 6, 110, 26);
+    placeRoutePair(ottRoute, 826, r1 + 6, 62, 22, 4); // ★ Ver2.3
     ottPresetBtn.setBounds(700, r1 + 40, 110, 24);
 
     // Row 2: バンド個別 (ラベル下端 = 156 + 66 + 15 = 237)
@@ -1711,6 +1715,7 @@ void DynPanel::resized()
 
     // ★ Ver2.0: Soothe の ON/OFF とプリセット
     sootheOn->setBounds(360, r3 + 6, 120, 26);
+    placeRoutePair(sootheRoute, 496, r3 + 6, 62, 22, 4); // ★ Ver2.3
     soothePresetBtn.setBounds(360, r3 + 40, 120, 24);
 }
 
@@ -1786,13 +1791,19 @@ ConfigPanel::ConfigPanel(juce::AudioProcessorValueTreeState& vts) : WTPanel(vts)
 // ★ Ver2.0: 選択中の Key + Scale の構成音を表示する
 void ConfigPanel::panelTimerTick()
 {
-    // ★ Ver2.2e: SUB のルーティングが変わったらフロー図を描き直す
-    //   （6 個の個別バイパス + NO FX をビットにまとめて比較する）
-    int flowBits = (apvts.getRawParameterValue("sub_bypass_fx")->load() > 0.5f) ? 1 : 0;
-    static const char* kIds[6] = { "sub_fx_ott", "sub_fx_sth", "sub_fx_cho",
-                                   "sub_fx_dly", "sub_fx_rev", "sub_fx_amp" };
-    for (int i = 0; i < 6; ++i)
-        if (apvts.getRawParameterValue(kIds[i])->load() > 0.5f) flowBits |= (1 << (i + 1));
+    // ★ Ver2.3: ルーティングか各エフェクトの ON/OFF が変わったらフロー図を描き直す
+    int flowBits = 0, bit = 0;
+    for (int i = 0; i < 8; ++i) {
+        if (apvts.getRawParameterValue(juce::String("rt_") + kRouteIds[i] + "_osc")->load() > 0.5f) flowBits |= (1 << bit);
+        ++bit;
+        if (apvts.getRawParameterValue(juce::String("rt_") + kRouteIds[i] + "_sub")->load() > 0.5f) flowBits |= (1 << bit);
+        ++bit;
+    }
+    static const char* kOnIds[6] = { "color_on", "ott_on", "soothe_on",
+                                    "fx_cho_on", "fx_dly_on", "fx_rev_on" };
+    for (int i = 0; i < 6; ++i, ++bit)
+        if (apvts.getRawParameterValue(kOnIds[i])->load() > 0.5f) flowBits |= (1 << bit);
+    if (apvts.getRawParameterValue("fx_amp_on")->load() > 0.5f) flowBits |= (1 << bit);
 
     if (flowBits != lastFlowBits)
     {
@@ -1858,151 +1869,100 @@ void ConfigPanel::paint(juce::Graphics& g)
 // ==========================================================================
 void ConfigPanel::drawSignalFlow(juce::Graphics& g, juce::Rectangle<int> area) const
 {
-    const bool subNoFx = apvts.getRawParameterValue("sub_bypass_fx")->load() > 0.5f;
-
     drawSection(g, "SIGNAL FLOW", area.getX(), area.getY(), area.getWidth(), WTColors::accentMaster);
 
-    const auto r = area.withTrimmedTop(24).toFloat();
-    const float boxH = 26.0f;
-    const float yMain = r.getY() + 26.0f;   // メイン経路
-    const float ySub  = r.getY() + 78.0f;   // サブ経路
+    const auto r = area.withTrimmedTop(22).toFloat();
+    const float boxH  = 22.0f;
+    const float yOsc  = r.getY() + 24.0f;
+    const float ySub  = r.getY() + 74.0f;
 
-    auto box = [&](float x, float w, float y, const char* txt, juce::Colour col)
+    const auto cOsc = WTColors::accentOsc;
+    const auto cSub = WTColors::accentEnv;
+    const auto cOff = WTColors::grid;
+
+    auto box = [&](float x, float w, float y, const char* txt, juce::Colour col, bool live)
     {
         juce::Rectangle<float> b(x, y - boxH * 0.5f, w, boxH);
-        g.setColour(col.withAlpha(0.18f));
-        g.fillRoundedRectangle(b, 5.0f);
-        g.setColour(col);
-        g.drawRoundedRectangle(b.reduced(0.5f), 5.0f, 1.0f);
-        g.setFont(juce::Font(juce::FontOptions(10.0f, juce::Font::bold)));
-        g.setColour(WTColors::text);
+        g.setColour(live ? col.withAlpha(0.18f) : cOff.withAlpha(0.08f));
+        g.fillRoundedRectangle(b, 4.0f);
+        g.setColour(live ? col : cOff);
+        g.drawRoundedRectangle(b.reduced(0.5f), 4.0f, 1.0f);
+        g.setFont(juce::Font(juce::FontOptions(8.5f, juce::Font::bold)));
+        g.setColour(live ? WTColors::text : WTColors::textDim.withAlpha(0.45f));
         g.drawText(txt, b, juce::Justification::centred, false);
         return b;
     };
 
-    auto arrow = [&](float x1, float y1, float x2, float y2, juce::Colour col)
+    auto wire = [&](float x1, float y, float x2, juce::Colour col)
     {
         g.setColour(col.withAlpha(0.8f));
-        g.drawLine(x1, y1, x2, y2, 1.6f);
-
-        // 水平で右向きのときだけ矢印の頭を付ける
-        if (std::abs(y2 - y1) < 0.5f && x2 > x1)
-        {
-            juce::Path head;
-            head.addTriangle(x2, y2, x2 - 5.0f, y2 - 3.2f, x2 - 5.0f, y2 + 3.2f);
-            g.fillPath(head);
-        }
+        g.drawLine(x1, y, x2, y, 1.5f);
+        juce::Path head;
+        head.addTriangle(x2, y, x2 - 4.5f, y - 3.0f, x2 - 4.5f, y + 3.0f);
+        g.fillPath(head);
     };
 
-    const auto cOsc = WTColors::accentOsc;
-    const auto cFlt = WTColors::accentFilter;
-    const auto cMst = WTColors::accentMaster;
+    auto on = [&](const char* id) { return apvts.getRawParameterValue(id)->load() > 0.5f; };
 
-    // ---- ボイス段（1 ノートごとに独立して処理される）----
+    // 段の定義。live = その段が実際に音へ効いているか。
+    struct Stage { const char* name; const char* rtId; const char* onId; float w; };
+    const Stage stages[] = {
+        { "MORPH",  nullptr,       nullptr,     52.0f },
+        { "DIST",   "dst",         nullptr,     46.0f },
+        { "FILTER", "flt",         nullptr,     52.0f },
+        { "COLOR",  nullptr,       "color_on",  50.0f },
+        { "OTT",    "ott",         "ott_on",    40.0f },
+        { "SOOTHE", "sth",         "soothe_on", 54.0f },
+        { "CHORUS", "cho",         "fx_cho_on", 54.0f },
+        { "DELAY",  "dly",         "fx_dly_on", 48.0f },
+        { "REVERB", "rev",         "fx_rev_on", 54.0f },
+        { "AMP",    "amp",         "fx_amp_on", 40.0f }
+    };
+    constexpr int kNumStages = 10;
+
     const float x0 = r.getX() + 4.0f;
-    const float w1 = 88.0f, gap = 26.0f;
+    const float srcW = 62.0f, gap = 9.0f;
 
-    struct Node { const char* name; float w; juce::Colour col; };
-    const Node voiceNodes[4] = {
-        { "WT OSC",      w1,   cOsc },
-        { "MORPH",       76.0f, cOsc },
-        { "DIST/SHAPER", 96.0f, cOsc },
-        { "FILTER A/B",  88.0f, cFlt }
-    };
+    auto oscSrc = box(x0, srcW, yOsc, "WT OSC",  cOsc, true);
+    auto subSrc = box(x0, srcW, ySub, "SUB OSC", cSub, true);
 
-    float x = x0;
-    float lastRight = x;
-    for (int i = 0; i < 4; ++i)
+    float x = oscSrc.getRight() + gap;
+    float lastOsc = oscSrc.getRight(), lastSub = subSrc.getRight();
+
+    for (int i = 0; i < kNumStages; ++i)
     {
-        auto b = box(x, voiceNodes[i].w, yMain, voiceNodes[i].name, voiceNodes[i].col);
-        if (i > 0) arrow(lastRight, yMain, b.getX() - 2.0f, yMain, voiceNodes[i].col);
-        lastRight = b.getRight() + 2.0f;
-        x = b.getRight() + gap;
+        const auto& st = stages[i];
+        const bool effectOn = (st.onId == nullptr) || on(st.onId);
+        // COLOR / MORPH は本線専用（畳み込みの複製が重いため SUB へは出さない）
+        const bool toOsc = effectOn && (st.rtId == nullptr ? true
+                                        : on((juce::String("rt_") + st.rtId + "_osc").toRawUTF8()));
+        const bool toSub = effectOn && (st.rtId == nullptr ? false
+                                        : on((juce::String("rt_") + st.rtId + "_sub").toRawUTF8()));
+
+        auto bo = box(x, st.w, yOsc, st.name, cOsc, toOsc);
+        auto bs = box(x, st.w, ySub, st.name, cSub, toSub);
+        wire(lastOsc + 1.0f, yOsc, bo.getX() - 1.0f, toOsc ? cOsc : cOff);
+        wire(lastSub + 1.0f, ySub, bs.getX() - 1.0f, toSub ? cSub : cOff);
+        lastOsc = bo.getRight(); lastSub = bs.getRight();
+        x = bo.getRight() + gap;
     }
 
-    // ---- マスター段（全ボイスをミックスしたあと 1 回だけ）----
-    const Node masterNodes[5] = {
-        { "COLOR",   68.0f, cMst },
-        { "DYN",     58.0f, cMst },
-        { "FX",      48.0f, cMst },
-        { "GAIN",    56.0f, cMst },
-        { "LIMITER", 72.0f, cMst }
-    };
-    for (int i = 0; i < 5; ++i)
-    {
-        auto b = box(x, masterNodes[i].w, yMain, masterNodes[i].name, masterNodes[i].col);
-        arrow(lastRight, yMain, b.getX() - 2.0f, yMain, cMst);
-        lastRight = b.getRight() + 2.0f;
-        x = b.getRight() + gap;
-    }
+    // 合流 -> GAIN -> LIMITER
+    auto gain = box(x, 46.0f, (yOsc + ySub) * 0.5f, "GAIN", WTColors::accentMaster, true);
+    wire(lastOsc + 1.0f, yOsc, gain.getX() - 1.0f, cOsc);
+    wire(lastSub + 1.0f, ySub, gain.getX() - 1.0f, cSub);
+    g.setColour(WTColors::accentMaster.withAlpha(0.8f));
+    g.drawLine(gain.getX() - 1.0f, yOsc, gain.getX() - 1.0f, ySub, 1.5f);
 
-    // ---- SUB OSC の経路 ----
-    auto subBox = box(x0, w1, ySub, "SUB OSC", cOsc);
-    const float distX = x0 + w1 + gap + 76.0f + gap; // DIST/SHAPER の左端
+    auto lim = box(gain.getRight() + gap, 58.0f, gain.getCentreY(), "LIMITER", WTColors::accentMaster, true);
+    wire(gain.getRight() + 1.0f, gain.getCentreY(), lim.getX() - 1.0f, WTColors::accentMaster);
 
-    // SUB -> DIST/SHAPER（NO FX の有無に関わらず必ず通る）
-    arrow(subBox.getRight() + 2.0f, ySub, distX + 46.0f, ySub, cOsc);
-    g.setColour(cOsc.withAlpha(0.8f));
-    g.drawLine(distX + 46.0f, ySub, distX + 46.0f, yMain + boxH * 0.5f, 1.6f);
-
-    if (subNoFx)
-    {
-        // NO FX: シェイパーの後で分岐し、GAIN の直前で合流する。
-        // ★ Ver2.2e: 途中に「サブへ掛け戻す効果」を小さな箱で並べる。
-        const float gainX = x - masterNodes[4].w - gap - masterNodes[3].w - gap + 10.0f;
-        const float tapX  = distX + 96.0f + 10.0f;
-
-        g.setColour(cOsc.withAlpha(0.75f));
-        g.drawLine(tapX, yMain + boxH * 0.5f, tapX, ySub, 1.4f);
-
-        // 有効になっている（＝バイパスされていない）効果だけを並べる。順序は本線と同じ。
-        struct SubFx { const char* id; const char* name; };
-        static const SubFx kSubFx[6] = {
-            { "sub_fx_ott", "OTT"    }, { "sub_fx_sth", "SOOTHE" },
-            { "sub_fx_cho", "CHORUS" }, { "sub_fx_dly", "DELAY"  },
-            { "sub_fx_rev", "REVERB" }, { "sub_fx_amp", "AMP"    }
-        };
-
-        float sx = tapX + 10.0f;
-        int   shown = 0;
-        for (const auto& f : kSubFx)
-        {
-            if (apvts.getRawParameterValue(f.id)->load() <= 0.5f) continue; // OFF のものは描かない
-            const float w = 58.0f;
-            if (sx + w > gainX - 14.0f) break; // 収まらない場合は打ち切る
-            auto b = box(sx, w, ySub, f.name, cMst);
-            if (shown == 0) arrow(tapX, ySub, b.getX() - 2.0f, ySub, cOsc);
-            else            arrow(sx - 12.0f, ySub, b.getX() - 2.0f, ySub, cMst);
-            sx = b.getRight() + 12.0f;
-            ++shown;
-        }
-
-        arrow(shown > 0 ? sx - 12.0f : tapX, ySub, gainX, ySub, shown > 0 ? cMst : cOsc);
-        g.setColour(cOsc.withAlpha(0.75f));
-        g.drawLine(gainX, ySub, gainX, yMain + boxH * 0.5f, 1.4f);
-
-        g.setFont(juce::Font(juce::FontOptions(9.5f, juce::Font::bold)));
-        g.setColour(cOsc);
-        g.drawText(shown > 0
-                     ? "SUB: NO FX = ON  -  own bus. Only the SUB FX above are applied (master FX on/off is ignored here)."
-                     : "SUB: NO FX = ON  -  own bus, straight to GAIN. Enable SUB FX buttons on the MAIN tab to add effects.",
-                   (int)tapX, (int)ySub + 22, 660, 14, juce::Justification::centredLeft, false);
-    }
-    else
-    {
-        g.setFont(juce::Font(juce::FontOptions(9.5f, juce::Font::bold)));
-        g.setColour(WTColors::textDim);
-        g.drawText("SUB: NO FX = OFF  -  summed with the wavetable before FILTER, so it gets exactly the same effects.",
-                   (int)subBox.getX(), (int)ySub + 22, 660, 14, juce::Justification::centredLeft, false);
-    }
-
-    // ---- 区分けの注記 ----
+    // 凡例
     g.setFont(juce::Font(juce::FontOptions(9.0f, juce::Font::bold)));
-    g.setColour(WTColors::textDim.withAlpha(0.75f));
-    g.drawText("PER VOICE", (int)x0, (int)yMain - 34, 200, 12, juce::Justification::centredLeft, false);
-    const float mstX = x0 + w1 + 76.0f + 96.0f + 88.0f + gap * 4.0f;
-    g.drawText("MASTER (once per block)", (int)mstX, (int)yMain - 34, 260, 12,
-               juce::Justification::centredLeft, false);
+    g.setColour(WTColors::textDim.withAlpha(0.8f));
+    g.drawText("Lit = the effect is ON and routed to that bus.  Dim = not applied.  "
+               "MORPH and COLOR are main-path only.",
+               (int)r.getX(), (int)ySub + 22, 900, 12, juce::Justification::centredLeft, false);
 }
 
 void ConfigPanel::resized()
