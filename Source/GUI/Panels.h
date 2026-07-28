@@ -364,6 +364,19 @@ private:
 
     static constexpr int kCardH = 104;
     int curOrder[kNumFx] = { 0, 1, 2, 3 };
+
+    // ==========================================================================
+    // ★ Ver2.3: 各 FX の効きを右側の余白へ図示する（表示専用）
+    //
+    //   Chorus : 2 系統の遅延がうねる様子（DEPTH = 振れ幅 / SPEED = 速さ）
+    //   Delay  : タップの減衰列（TIME = 間隔 / FBACK = 残り方 / PING = 左右交互）
+    //   Reverb : 密度が上がっていく残響の包絡（SIZE = 長さ / DECAY = 尾の伸び）
+    //   Amp    : キャビネットの周波数特性（CABINET の 3 タイプ + DRIVE）
+    //
+    //   いずれもノブの値から形を描くだけで、音声処理には一切関与しない。
+    // ==========================================================================
+    void drawFxVisual(juce::Graphics& g, int effectId, juce::Rectangle<int> area) const;
+    float visPhase = 0.0f; // Chorus のうねりを動かすための位相（20Hz で進む）
 };
 
 // ==========================================

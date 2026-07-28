@@ -24,7 +24,7 @@ JUCE は `C:/JUCE`（CMakeLists.txt の `JUCE_DIR`）を参照します。
 ├──────────────────────────────────────────────────────┤
 │  SOURCE (ライン波形)  │  OUTPUT (ドットマトリクス)      │
 ├──────────────────────────────────────────────────────┤
-│ MAIN FILTER LFO MSEG ENV MATRIX FX COLOR CONFIG       │
+│ MAIN FILTER LFO MSEG ENV MATRIX COLOR DYN FX CONFIG   │
 ├──────────────────────────────────────────────────────┤
 │              選択中のタブのパネル                       │
 └──────────────────────────────────────────────────────┘
@@ -32,16 +32,20 @@ JUCE は `C:/JUCE`（CMakeLists.txt の `JUCE_DIR`）を参照します。
 
 | タブ | 内容 |
 |---|---|
-| MAIN | WAVETABLE / MORPH A・B・C / SUB OSC / PERFORMANCE |
-| FILTER | DISTORTION・AMP ENV・ROUTING / FILTER A・B（同時表示、8タイプ + 12/24dB） |
-| LFO | LFO 1–3 |
-| MSEG | MSEG 1–2（ダブルクリックで点の追加削除、Alt+ドラッグでカーブ） |
-| ENV | Mod Envelope 1–3 |
+| MAIN | WAVETABLE（FM RATIO 含む）/ MORPH A・B・C / DISTORTION & SHAPER / AMP ENV / **ROUTING 表** / SUB OSC / PERFORMANCE |
+| FILTER | ROUTING（Serial・Parallel の図示 + OSC/SUB）/ FILTER A・B（同時表示、9タイプ + 12/24dB） |
+| LFO | LFO 1–3（波形と再生位置の表示つき） |
+| MSEG | MSEG 1–2（ダブルクリックで点の追加削除、Alt+ドラッグでカーブ、LOOP、再生ヘッド） |
+| ENV | Mod Envelope 1–3（SPEED ノブ + ADSR カーブ表示） |
 | MATRIX | 変調マトリクス 18 レーン（2列表示、レーン毎に Uni/Bip） |
-| FX | Chorus / Delay / Reverb / Amp（▲▼で順序入れ替え） |
 | COLOR | Color IR ジェネレータ（8タイプ）+ Sparkle Arp |
-| DYN | 3バンド OTT + Soothe（レゾナンス抑制） |
-| CONFIG | Velocity・Vel>n・Trig.Ran 設定、FM Ratio、カラーテーマ |
+| DYN | 3バンド OTT + Soothe（レゾナンス抑制）。各 OSC/SUB ルーティングつき |
+| FX | Chorus / Delay / Reverb / Amp（▲▼で順序入れ替え、OSC/SUB、効きのビジュアル表示） |
+| CONFIG | Velocity・Vel>n・Trig.Ran 設定、スケール量子化、カラーテーマ、**シグナルフロー図** |
+
+> タブの並びは実際の信号順（… → COLOR → DYN → FX）に合わせてある。
+> エフェクトの ON / OFF は FX / DYN タブのカードにしか無く、
+> 「どのバスへ掛けるか（OSC / SUB）」は各カードと MAIN の ROUTING 表の両方から操作できる。
 
 ## カラーテーマ
 
@@ -1639,3 +1643,77 @@ CONFIG タブの図を **OSC レーンと SUB レーンの 2 段**にした。
 | ボイス段 | WT / SUB の合算コードを削除し、常に別バスへ。DIST・FILTER がバス毎に分岐 |
 | MAIN レイアウト | ROUTING 表 x 700–1172、AMP ENV ノブ右端 694（6px の余白、パネル幅 1180 内） |
 | 全ソースの UTF-8 / 括弧バランス / 非 ASCII 文字列リテラル | 42 ファイルで問題 0 |
+
+---
+
+## Ver 2.3a — レイアウトの仕上げと全体の整合性チェック
+
+### 1. MAIN 3 行目：見出しの重なりを解消し、ROUTING に余裕を持たせた
+
+`FX BYPASS (GLOBAL)` の `drawSection()` が消し忘れで残っていて、
+ROUTING の見出しと**同じ場所に青文字で重なって**描かれていた。これを削除。
+あわせて左の 2 セクションを詰めて、ROUTING 表を左へ広げた。
+
+| | 旧 | 新 |
+|---|---|---|
+| DISTORTION & SHAPER | x 20–324 | x 20–324（変更なし） |
+| AMP ENVELOPE | x 390–694 | **x 334–638** |
+| ROUTING 表 | x 700–1172（列幅 54） | **x 648–1178（列幅 61）** |
+
+列幅が 54 → 61px に広がり、`SOOTHE` / `CHORUS` / `REVERB` の文字も窮屈でなくなった。
+見出しも長い説明文をやめて `ROUTING` だけにした（説明は CONFIG のフロー図が担う）。
+
+### 2. FX タブのカードを整理
+
+操作系を左へ、スロット操作を右端へ、空いた中央〜右をビジュアルに使う配置へ変えた。
+
+```
+[CHORUS]  (ON)          [MIX] [DEPTH] [SPEED]      ┌── ビジュアル ──┐   SLOT 1  [▲][▼]
+          (OSC)(SUB)                               └────────────────┘          [PRESET]
+```
+
+| 位置 | 内容 |
+|---|---|
+| x 118–180 | ON / OSC / SUB（Delay は下に PING、Amp は右に CABINET） |
+| x 250–554 | ノブ（最大 4 個） |
+| **x 610–1072** | **ビジュアル表示** |
+| x 1088–1152 | SLOT 表示・▲▼、その下に PRESET |
+
+### 3. 各 FX の効きを図で表示
+
+`FxPanel::drawFxVisual()` を新設。ノブの値から形を描くだけで、**音声処理には一切関与しない。**
+
+| FX | 表示内容 |
+|---|---|
+| **CHORUS** | 2 系統の遅延が揺れる波。DEPTH が振れ幅、SPEED が波の細かさ。20Hz で実際に動く |
+| **DELAY** | タップの減衰列。TIME がタップ間隔、FBACK が減り方、PING ON で上下交互に振れる |
+| **REVERB** | 残響の包絡（SIZE + DECAY で尾の長さ）と、密度が上がっていく初期反射 |
+| **AMP** | キャビネットの周波数特性。`AmpSim.h` の Stack / Modern / Vintage の設計値をそのまま折れ線に。DRIVE で強調され、100 / 1k / 10k の目盛りつき |
+
+いずれも該当 FX が OFF のときはグレーで描かれる。
+
+### 4. 全体の整合性チェック（総点検）
+
+変更が広範囲に及んだので、機械的に一括検証した。
+
+| 検証項目 | 結果 |
+|---|---|
+| **パラメータ ID の宣言 / 参照突合** | 全 335 個。未宣言の参照 **0 件** |
+| **ルーティングの AND 条件** | 本線 6 段 + SUB 6 段 + ボイス段 2 段のすべてで `ON AND バス` を確認 |
+| **宣言と定義の対応** | 新規 API 15 件すべて一致（`drawFxVisual` / `addRoutePair` / `addOrderedCombo` ほか） |
+| **削除済み機能の残骸** | `sub_bypass_fx` / `sub_byp_*` / `sub_fx_*` / `fxChoOn` / `FX BYPASS` / `lastSubNoFx` / `velGateRamp_` / `createDashedStroke` すべて 0 件 |
+| **GUI レイアウトの衝突** | MAIN 4 行 + FX カードの全要素がパネル幅 1180 内。隣接要素の重なり 0 |
+| **リアルタイム安全性** | `advanceGlobalModClocks` / `publishIdleModsForDisplay` / `processSubBusFx` のいずれも `juce::String` 生成・文字列によるパラメータ検索・ヒープ確保が **0 件** |
+| **タブ順と実処理順の一致** | タブ列挙・表示名ともに `COLOR → DYN → FX`。実処理も `COLOR → DYN → FX → GAIN → LIMITER` |
+| **ボイス段の処理順** | `OSC → MORPH → DIST → FILTER`（コード上の出現順で機械抽出） |
+| **UTF-8 / 括弧バランス / 非 ASCII 文字列リテラル** | 42 ファイルで問題 0 |
+
+### 5. 文書側の矛盾も修正
+
+README 冒頭の「現在の画面構成」は Ver2.0 当時のままだったので更新した。
+
+- タブの並びの図を `MAIN FILTER LFO MSEG ENV MATRIX COLOR DYN FX CONFIG` に修正
+- タブ内容の表を現状に更新（MAIN の ROUTING 表、ENV の SPEED、MSEG の LOOP、
+  FX のビジュアル、CONFIG のシグナルフロー図など）
+- 「ON / OFF は FX・DYN タブのカードのみ、OSC / SUB は各カードと MAIN の両方から操作」という
+  基本ルールを冒頭に明記

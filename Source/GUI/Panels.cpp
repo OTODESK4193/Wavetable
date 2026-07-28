@@ -22,9 +22,15 @@ namespace
     // ★ Ver2.3: ROUTING 表の並び（＝実際の信号順）。ID は APVTS の "rt_<id>_osc/sub"。
     const char* kRouteIds[8]   = { "dst",  "flt",  "ott", "sth",    "cho",    "dly",   "rev",    "amp" };
     const char* kRouteNames[8] = { "DIST", "FILT", "OTT", "SOOTHE", "CHORUS", "DELAY", "REVERB", "AMP" };
-    constexpr int kRouteX      = 700; // 表の左端
-    constexpr int kRouteLabelW = 40;  // "OSC" / "SUB" の行見出し幅
-    constexpr int kRoutePitch  = 54;  // 1 列の幅
+
+    // ★ Ver2.3: FX カードの列位置
+    constexpr int kFxColOn  = 118; // 左列: ON / PING
+    constexpr int kFxCol2   = 186; // 右列: OSC / SUB
+    constexpr int kFxKnobX  = 262; // ノブの開始 x
+    constexpr int kFxVisX   = 610; // ビジュアル表示の左端
+    constexpr int kRouteX      = 648; // 表の左端
+    constexpr int kRouteLabelW = 42;  // "OSC" / "SUB" の行見出し幅
+    constexpr int kRoutePitch  = 61;  // 1 列の幅
     constexpr int kRouteW      = kRouteLabelW + 8 * kRoutePitch; // = 480
     const juce::StringArray kSubWav { "Sine", "Triangle", "Pulse", "Saw" };
     // ★ Ver2.0: 6=Vowel / 7=Comb+ を追加（0..5 は BassSynth と同じ並び＝プリセット互換）
@@ -140,9 +146,10 @@ void MainPanel::paint(juce::Graphics& g)
     drawSection(g, "WAVETABLE",  20, kMainHeadY[0], 1020, WTColors::accentOsc);
     drawSection(g, "MORPH",      20, kMainHeadY[1], 940, WTColors::accentOsc);
 
+    // ★ Ver2.3: DIST と AMP ENV を詰めて、右の ROUTING 表に余裕を持たせた。
+    //   旧 "FX BYPASS (GLOBAL)" の見出しは ROUTING と重なっていたので削除。
     drawSection(g, "DISTORTION & SHAPER", 20, kMainHeadY[2], 300, WTColors::accentFx);
-    drawSection(g, "AMP ENVELOPE",       390, kMainHeadY[2], 300, WTColors::accentEnv);
-    drawSection(g, "FX BYPASS  (GLOBAL)", 760, kMainHeadY[2], 220, WTColors::accentFx);
+    drawSection(g, "AMP ENVELOPE",       334, kMainHeadY[2], 300, WTColors::accentEnv);
 
     // ★ Ver2.3: SUB は元の幅に戻し、4 行目の右は PERFORMANCE
     drawSection(g, "SUB OSC",     20, kMainHeadY[3], 320, WTColors::accentEnv);
@@ -156,8 +163,7 @@ void MainPanel::paint(juce::Graphics& g)
     // ==================================================================
     {
         const int hx = kRouteX, hy = kMainHeadY[2];
-        drawSection(g, "ROUTING   (which bus each effect is applied to)",
-                    hx, hy, kRouteW, WTColors::accentMaster);
+        drawSection(g, "ROUTING", hx, hy, kRouteW, WTColors::accentMaster);
 
         g.setFont(juce::Font(juce::FontOptions(8.5f, juce::Font::bold)));
         for (int i = 0; i < kNumRoutes; ++i)
@@ -209,7 +215,7 @@ void MainPanel::resized()
         placeKnob(morphShiftK[(size_t)i], morphShiftL[(size_t)i], gx + 140 + kKnobW, r2);
     }
 
-    // --- Row 3: DISTORTION / AMP ENVELOPE / FX BYPASS ---
+    // --- Row 3: DISTORTION / AMP ENVELOPE / ROUTING（★Ver2.3） ---
     const int r3 = kMainRowY[2];
     x = 20;
     placeKnob(driveK,  driveL,  x, r3); x += kKnobW;
@@ -217,7 +223,7 @@ void MainPanel::resized()
     placeKnob(rateK,   rateL,   x, r3); x += kKnobW;
     placeKnob(bitK,    bitL,    x, r3);
 
-    x = 390;
+    x = 334;
     placeKnob(ampAK, ampAL, x, r3); x += kKnobW;
     placeKnob(ampDK, ampDL, x, r3); x += kKnobW;
     placeKnob(ampSK, ampSL, x, r3); x += kKnobW;
@@ -1397,6 +1403,16 @@ void FxPanel::moveEffect(int effectId, int dir)
 
 void FxPanel::panelTimerTick()
 {
+    // ★ Ver2.3: ビジュアル表示の更新（表示専用。20Hz）
+    if (isVisible())
+    {
+        // Chorus のうねりを動かす。SPEED ノブに追従させる。
+        visPhase += 0.18f * juce::jlimit(0.05f, 8.0f, apvts.getRawParameterValue("fx_cho_speed")->load());
+        if (visPhase > juce::MathConstants<float>::twoPi)
+            visPhase -= juce::MathConstants<float>::twoPi;
+        repaint(kFxVisX, 0, getWidth() - kFxVisX - 100, getHeight());
+    }
+
     int prev[kNumFx];
     for (int s = 0; s < kNumFx; ++s) prev[s] = curOrder[s];
 
@@ -1416,15 +1432,25 @@ void FxPanel::panelTimerTick()
 void FxPanel::layoutCard(int effectId, int y)
 {
     const int w = getWidth();
-    cardOn[effectId]->setBounds(120, y + 12, 70, 24);
-    // ★ Ver2.3: このエフェクトをどのバスへ掛けるか（MAIN の ROUTING 表と同じパラメータ）
-    placeRoutePair(fxRoutes[(size_t)effectId], w - 292, y + 12, 62, 22, 4);
-    presetBtn[effectId].setBounds(w - 190, y + 42, 84, 22); // ★Ver2.0
-    upBtn[effectId]  .setBounds(w - 96, y + 12, 32, 24);
-    downBtn[effectId].setBounds(w - 58, y + 12, 32, 24);
+    // ==================================================================
+    // ★ Ver2.3: カードのレイアウトを整理
+    //   左   : ON / OSC / SUB（+ Delay の PING、Amp の CABINET）
+    //   中央 : ノブ
+    //   右端 : スロットの上下ボタン、その下に PRESET
+    //   右余白: そのエフェクトの効きを示すビジュアル（drawFxVisual）
+    // ==================================================================
+    // ★ Ver2.3a: 2 列 x 2 行に整理して重なりを解消
+    //   左列  : ON  /  PING（Delay のみ）
+    //   右列  : OSC / SUB
+    cardOn[effectId]->setBounds(kFxColOn, y + 12, 62, 22);
+    placeRoutePair(fxRoutes[(size_t)effectId], kFxCol2, y + 12, 62, 22, 4);
 
-    const int ky = y + 14;
-    int x = 300;
+    upBtn[effectId]  .setBounds(w - 92, y + 12, 30, 22);
+    downBtn[effectId].setBounds(w - 58, y + 12, 30, 22);
+    presetBtn[effectId].setBounds(w - 92, y + 40, 64, 22);
+
+    const int ky = y + 12;
+    int x = kFxKnobX;
     if (effectId == 0) // Chorus
     {
         placeKnob(choMixK,   choMixL,   x, ky); x += kKnobW;
@@ -1433,7 +1459,7 @@ void FxPanel::layoutCard(int effectId, int y)
     }
     else if (effectId == 1) // Delay
     {
-        dlyPing->setBounds(120, y + 42, 70, 24);
+        dlyPing->setBounds(kFxColOn, y + 38, 62, 22); // ★ Ver2.3a: ON の真下（SUB とは別の列）
         placeKnob(dlyTimeK, dlyTimeL, x, ky); x += kKnobW;
         placeKnob(dlyFbK,   dlyFbL,   x, ky); x += kKnobW;
         placeKnob(dlyMixK,  dlyMixL,  x, ky); x += kKnobW;
@@ -1448,9 +1474,10 @@ void FxPanel::layoutCard(int effectId, int y)
     }
     else // Amp (★Ver2.0)
     {
-        placeCombo(ampTypeL, ampTypeC, 200, y + 10, 92);
         placeKnob(ampDriveK, ampDriveL, x, ky); x += kKnobW;
-        placeKnob(ampMixK,   ampMixL,   x, ky);
+        placeKnob(ampMixK,   ampMixL,   x, ky); x += kKnobW;
+        // ★ Ver2.3a: CABINET はノブ列の続きへ。旧位置はカードの下端をはみ出していた。
+        placeCombo(ampTypeL, ampTypeC, x, y + 22, 96);
     }
 }
 
@@ -1473,9 +1500,192 @@ void FxPanel::paint(juce::Graphics& g)
         g.setFont(juce::Font(juce::FontOptions(13.0f, juce::Font::bold)));
         g.drawText(names[e], 34, y + 12, 80, 22, juce::Justification::centredLeft);
 
+        // ★ Ver2.3a: SLOT はビジュアルと重なっていたので FX 名の真下へ
         g.setColour(WTColors::textDim.withAlpha(0.7f));
-        g.setFont(juce::Font(juce::FontOptions(10.0f, juce::Font::bold)));
-        g.drawText("SLOT " + juce::String(slot + 1), getWidth() - 190, y + 14, 80, 18, juce::Justification::centredRight);
+        g.setFont(juce::Font(juce::FontOptions(9.5f, juce::Font::bold)));
+        g.drawText("SLOT " + juce::String(slot + 1), 34, y + 36, 80, 16,
+                   juce::Justification::centredLeft);
+
+        // ★ Ver2.3: 右の余白へそのエフェクトの効きを図示
+        drawFxVisual(g, e, { kFxVisX, y + 10, getWidth() - kFxVisX - 108, kCardH - 30 });
+    }
+}
+
+// ==========================================================================
+// ★ Ver2.3: FX ビジュアル（表示専用。ノブの値から形を描くだけ）
+// ==========================================================================
+void FxPanel::drawFxVisual(juce::Graphics& g, int effectId, juce::Rectangle<int> area) const
+{
+    const auto r = area.toFloat();
+    if (r.getWidth() < 40.0f || r.getHeight() < 24.0f) return;
+
+    static const char* kOnIds[4] = { "fx_cho_on", "fx_dly_on", "fx_rev_on", "fx_amp_on" };
+    const bool on = apvts.getRawParameterValue(kOnIds[effectId])->load() > 0.5f;
+    const auto accent = on ? WTColors::accentFx : WTColors::grid;
+    auto get = [&](const char* id) { return apvts.getRawParameterValue(id)->load(); };
+
+    g.setColour(WTColors::text.withAlpha(0.035f));
+    g.fillRoundedRectangle(r, 5.0f);
+    g.setColour(WTColors::panelLine);
+    g.drawRoundedRectangle(r.reduced(0.5f), 5.0f, 1.0f);
+
+    auto plot = r.reduced(8.0f, 7.0f);
+    const float cy = plot.getCentreY();
+
+    if (effectId == 0) // ---------------- Chorus ----------------
+    {
+        // 2 系統の遅延がうねる様子。DEPTH = 振れ幅、SPEED = 波の細かさ。
+        const float depth = get("fx_cho_depth");
+        const float speed = get("fx_cho_speed");
+        const float mix   = get("fx_cho_mix");
+        const float amp   = plot.getHeight() * 0.34f * (0.25f + depth * 0.75f);
+        const float cycles = 0.6f + speed * 0.5f;
+
+        g.setColour(WTColors::text.withAlpha(0.12f));
+        g.drawHorizontalLine((int)cy, plot.getX(), plot.getRight());
+
+        for (int lane = 0; lane < 2; ++lane)
+        {
+            juce::Path p;
+            const int n = juce::jlimit(32, 200, (int)plot.getWidth() / 2);
+            for (int i = 0; i < n; ++i)
+            {
+                const float t = (float)i / (float)(n - 1);
+                const float ph = t * cycles * juce::MathConstants<float>::twoPi
+                               + visPhase + (lane == 0 ? 0.0f : 2.2f);
+                const float yy = cy + std::sin(ph) * amp;
+                const float xx = plot.getX() + t * plot.getWidth();
+                if (i == 0) p.startNewSubPath(xx, yy); else p.lineTo(xx, yy);
+            }
+            g.setColour(accent.withAlpha(on ? (lane == 0 ? 0.9f : 0.55f) : 0.35f));
+            g.strokePath(p, juce::PathStrokeType(1.6f, juce::PathStrokeType::curved));
+        }
+        g.setFont(juce::Font(juce::FontOptions(9.0f, juce::Font::bold)));
+        g.setColour(WTColors::textDim.withAlpha(0.8f));
+        g.drawText("MIX " + juce::String(juce::roundToInt(mix * 100.0f)) + "%",
+                   (int)plot.getX(), (int)plot.getY(), 70, 12, juce::Justification::centredLeft, false);
+    }
+    else if (effectId == 1) // ---------------- Delay ----------------
+    {
+        // タップの減衰列。TIME = 間隔、FBACK = 減り方、PING = 左右交互。
+        const float timeS = get("fx_dly_time");
+        const float fb    = get("fx_dly_fb");
+        const bool  ping  = get("fx_dly_pingpong") > 0.5f;
+        const float mix   = get("fx_dly_mix");
+
+        g.setColour(WTColors::text.withAlpha(0.12f));
+        g.drawHorizontalLine((int)cy, plot.getX(), plot.getRight());
+
+        // 2 秒ぶんの窓に、TIME 間隔でタップを並べる
+        const float win = 2.0f;
+        float lvl = 1.0f;
+        for (int k = 0; k < 24; ++k)
+        {
+            const float tSec = timeS * (float)(k + 1);
+            if (tSec > win) break;
+            const float xx = plot.getX() + (tSec / win) * plot.getWidth();
+            const float h  = plot.getHeight() * 0.42f * lvl;
+            const float yy = ping ? (k % 2 == 0 ? cy - h : cy + h) : cy - h;
+            g.setColour(accent.withAlpha(on ? juce::jlimit(0.25f, 0.95f, lvl) : 0.3f));
+            g.drawLine(xx, cy, xx, yy, 2.0f);
+            g.fillEllipse(xx - 2.0f, yy - 2.0f, 4.0f, 4.0f);
+            lvl *= juce::jlimit(0.0f, 0.95f, fb);
+            if (lvl < 0.02f) break;
+        }
+        g.setFont(juce::Font(juce::FontOptions(9.0f, juce::Font::bold)));
+        g.setColour(WTColors::textDim.withAlpha(0.8f));
+        g.drawText(juce::String(ping ? "PING-PONG   MIX " : "MIX ")
+                   + juce::String(juce::roundToInt(mix * 100.0f)) + "%",
+                   (int)plot.getX(), (int)plot.getY(), 150, 12, juce::Justification::centredLeft, false);
+    }
+    else if (effectId == 2) // ---------------- Reverb ----------------
+    {
+        // 残響の包絡。SIZE で長さ、DECAY で尾の伸び、WIDTH で上下の広がり。
+        const float size  = get("fx_rev_size");
+        const float decay = get("fx_rev_decay");
+        const float width = get("fx_rev_width");
+        const float mix   = get("fx_rev_mix");
+        const float tau   = 0.12f + size * 0.25f + decay * 0.60f;
+
+        juce::Path up, dn;
+        const int n = juce::jlimit(32, 200, (int)plot.getWidth() / 2);
+        for (int i = 0; i < n; ++i)
+        {
+            const float t = (float)i / (float)(n - 1);
+            const float e = std::exp(-t / juce::jmax(0.05f, tau));
+            const float h = plot.getHeight() * 0.42f * e;
+            const float xx = plot.getX() + t * plot.getWidth();
+            if (i == 0) { up.startNewSubPath(xx, cy - h); dn.startNewSubPath(xx, cy + h * (0.3f + width * 0.7f)); }
+            else        { up.lineTo(xx, cy - h);          dn.lineTo(xx, cy + h * (0.3f + width * 0.7f)); }
+        }
+        g.setColour(accent.withAlpha(on ? 0.9f : 0.35f));
+        g.strokePath(up, juce::PathStrokeType(1.6f, juce::PathStrokeType::curved));
+        g.setColour(accent.withAlpha(on ? 0.55f : 0.25f));
+        g.strokePath(dn, juce::PathStrokeType(1.6f, juce::PathStrokeType::curved));
+
+        // 初期反射のイメージ（密度が上がっていく縦線）
+        juce::Random rng(0x5EED);
+        for (int k = 0; k < 26; ++k)
+        {
+            const float t = std::pow(rng.nextFloat(), 0.7f);
+            const float e = std::exp(-t / juce::jmax(0.05f, tau));
+            const float xx = plot.getX() + t * plot.getWidth();
+            g.setColour(accent.withAlpha(on ? e * 0.35f : 0.08f));
+            g.drawLine(xx, cy - plot.getHeight() * 0.4f * e, xx, cy + plot.getHeight() * 0.4f * e, 1.0f);
+        }
+        g.setColour(WTColors::text.withAlpha(0.12f));
+        g.drawHorizontalLine((int)cy, plot.getX(), plot.getRight());
+        g.setFont(juce::Font(juce::FontOptions(9.0f, juce::Font::bold)));
+        g.setColour(WTColors::textDim.withAlpha(0.8f));
+        g.drawText("MIX " + juce::String(juce::roundToInt(mix * 100.0f)) + "%",
+                   (int)plot.getX(), (int)plot.getY(), 70, 12, juce::Justification::centredLeft, false);
+    }
+    else // ---------------- Amp ----------------
+    {
+        // キャビネットの周波数特性。AmpSim.h の 3 タイプの狙いをそのまま線にする。
+        const int   type  = juce::jlimit(1, 3, (int)get("fx_amp_type"));
+        const float drive = get("fx_amp_drive");
+        const float mix   = get("fx_amp_mix");
+
+        // {周波数, dB} の折れ線（AmpSim の設計値に対応）
+        struct Pt { float hz; float db; };
+        static const Pt kStack[]   = { {20,-24}, {120,-6}, {400,0}, {900,9}, {2500,4}, {4500,0}, {12000,-18} };
+        static const Pt kModern[]  = { {20,-6},  {150,0},  {400,-5}, {1500,0}, {8000,4}, {12000,0}, {18000,-8} };
+        static const Pt kVintage[] = { {20,-8},  {200,4},  {400,8},  {1200,0}, {2000,-4}, {3500,-2}, {9000,-20} };
+        const Pt* tbl = (type == 1) ? kStack : (type == 2) ? kModern : kVintage;
+        const int nPt = 7;
+
+        auto xOf = [&](float hz) {
+            return plot.getX() + (std::log10(juce::jlimit(20.0f, 20000.0f, hz) / 20.0f) / 3.0f) * plot.getWidth();
+        };
+        auto yOf = [&](float db) {
+            return cy - juce::jlimit(-26.0f, 14.0f, db) * (plot.getHeight() / 44.0f);
+        };
+
+        g.setColour(WTColors::text.withAlpha(0.12f));
+        g.drawHorizontalLine((int)cy, plot.getX(), plot.getRight());
+
+        juce::Path p;
+        for (int i = 0; i < nPt; ++i)
+        {
+            const float xx = xOf(tbl[i].hz);
+            const float yy = yOf(tbl[i].db * (0.7f + drive * 0.6f));
+            if (i == 0) p.startNewSubPath(xx, yy); else p.lineTo(xx, yy);
+        }
+        g.setColour(accent.withAlpha(on ? 0.25f : 0.1f));
+        g.strokePath(p, juce::PathStrokeType(4.5f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+        g.setColour(accent.withAlpha(on ? 0.95f : 0.4f));
+        g.strokePath(p, juce::PathStrokeType(1.8f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+
+        g.setFont(juce::Font(juce::FontOptions(9.0f, juce::Font::bold)));
+        g.setColour(WTColors::textDim.withAlpha(0.8f));
+        g.drawText(juce::String(type == 1 ? "STACK" : type == 2 ? "MODERN" : "VINTAGE")
+                   + "   MIX " + juce::String(juce::roundToInt(mix * 100.0f)) + "%",
+                   (int)plot.getX(), (int)plot.getY(), 160, 12, juce::Justification::centredLeft, false);
+        g.setColour(WTColors::textDim.withAlpha(0.5f));
+        g.drawText("100", (int)xOf(100.0f) - 14, (int)plot.getBottom() - 11, 28, 10, juce::Justification::centred, false);
+        g.drawText("1k",  (int)xOf(1000.0f) - 14, (int)plot.getBottom() - 11, 28, 10, juce::Justification::centred, false);
+        g.drawText("10k", (int)xOf(10000.0f) - 14, (int)plot.getBottom() - 11, 28, 10, juce::Justification::centred, false);
     }
 }
 
@@ -1667,10 +1877,11 @@ void DynPanel::paint(juce::Graphics& g)
                840, 100, 320, 14, juce::Justification::centredRight);
     g.drawText("UPWARD / DOWNWARD are master amounts - the per-band knobs scale them.",
                840, 114, 320, 14, juce::Justification::centredRight);
+    // ★ Ver2.3a: OSC / SUB ボタン（x 496..558）と重なっていたので右へ寄せた
     g.drawText("SOOTHE ducks bands that stick out of the local spectral average.",
-               500, 300, 660, 14, juce::Justification::centredLeft);
+               580, 300, 580, 14, juce::Justification::centredLeft);
     g.drawText("FOCUS:  - = low band emphasis  /  + = high band emphasis.",
-               500, 316, 660, 14, juce::Justification::centredLeft);
+               580, 316, 580, 14, juce::Justification::centredLeft);
 }
 
 void DynPanel::resized()
@@ -1871,10 +2082,11 @@ void ConfigPanel::drawSignalFlow(juce::Graphics& g, juce::Rectangle<int> area) c
 {
     drawSection(g, "SIGNAL FLOW", area.getX(), area.getY(), area.getWidth(), WTColors::accentMaster);
 
+    // ★ Ver2.3a: 文字が小さくて読みづらかったので、箱・フォントとも拡大した
     const auto r = area.withTrimmedTop(22).toFloat();
-    const float boxH  = 22.0f;
-    const float yOsc  = r.getY() + 24.0f;
-    const float ySub  = r.getY() + 74.0f;
+    const float boxH  = 28.0f;
+    const float yOsc  = r.getY() + 26.0f;
+    const float ySub  = r.getY() + 80.0f;
 
     const auto cOsc = WTColors::accentOsc;
     const auto cSub = WTColors::accentEnv;
@@ -1887,8 +2099,8 @@ void ConfigPanel::drawSignalFlow(juce::Graphics& g, juce::Rectangle<int> area) c
         g.fillRoundedRectangle(b, 4.0f);
         g.setColour(live ? col : cOff);
         g.drawRoundedRectangle(b.reduced(0.5f), 4.0f, 1.0f);
-        g.setFont(juce::Font(juce::FontOptions(8.5f, juce::Font::bold)));
-        g.setColour(live ? WTColors::text : WTColors::textDim.withAlpha(0.45f));
+        g.setFont(juce::Font(juce::FontOptions(10.5f, juce::Font::bold)));
+        g.setColour(live ? WTColors::text : WTColors::textDim.withAlpha(0.5f));
         g.drawText(txt, b, juce::Justification::centred, false);
         return b;
     };
@@ -1898,7 +2110,7 @@ void ConfigPanel::drawSignalFlow(juce::Graphics& g, juce::Rectangle<int> area) c
         g.setColour(col.withAlpha(0.8f));
         g.drawLine(x1, y, x2, y, 1.5f);
         juce::Path head;
-        head.addTriangle(x2, y, x2 - 4.5f, y - 3.0f, x2 - 4.5f, y + 3.0f);
+        head.addTriangle(x2, y, x2 - 5.5f, y - 3.6f, x2 - 5.5f, y + 3.6f);
         g.fillPath(head);
     };
 
@@ -1907,21 +2119,21 @@ void ConfigPanel::drawSignalFlow(juce::Graphics& g, juce::Rectangle<int> area) c
     // 段の定義。live = その段が実際に音へ効いているか。
     struct Stage { const char* name; const char* rtId; const char* onId; float w; };
     const Stage stages[] = {
-        { "MORPH",  nullptr,       nullptr,     52.0f },
-        { "DIST",   "dst",         nullptr,     46.0f },
-        { "FILTER", "flt",         nullptr,     52.0f },
-        { "COLOR",  nullptr,       "color_on",  50.0f },
-        { "OTT",    "ott",         "ott_on",    40.0f },
-        { "SOOTHE", "sth",         "soothe_on", 54.0f },
-        { "CHORUS", "cho",         "fx_cho_on", 54.0f },
-        { "DELAY",  "dly",         "fx_dly_on", 48.0f },
-        { "REVERB", "rev",         "fx_rev_on", 54.0f },
-        { "AMP",    "amp",         "fx_amp_on", 40.0f }
+        { "MORPH",  nullptr,       nullptr,     70.0f },
+        { "DIST",   "dst",         nullptr,     58.0f },
+        { "FILTER", "flt",         nullptr,     70.0f },
+        { "COLOR",  nullptr,       "color_on",  66.0f },
+        { "OTT",    "ott",         "ott_on",    52.0f },
+        { "SOOTHE", "sth",         "soothe_on", 72.0f },
+        { "CHORUS", "cho",         "fx_cho_on", 72.0f },
+        { "DELAY",  "dly",         "fx_dly_on", 62.0f },
+        { "REVERB", "rev",         "fx_rev_on", 72.0f },
+        { "AMP",    "amp",         "fx_amp_on", 52.0f }
     };
     constexpr int kNumStages = 10;
 
     const float x0 = r.getX() + 4.0f;
-    const float srcW = 62.0f, gap = 9.0f;
+    const float srcW = 78.0f, gap = 10.0f;
 
     auto oscSrc = box(x0, srcW, yOsc, "WT OSC",  cOsc, true);
     auto subSrc = box(x0, srcW, ySub, "SUB OSC", cSub, true);
@@ -1948,21 +2160,21 @@ void ConfigPanel::drawSignalFlow(juce::Graphics& g, juce::Rectangle<int> area) c
     }
 
     // 合流 -> GAIN -> LIMITER
-    auto gain = box(x, 46.0f, (yOsc + ySub) * 0.5f, "GAIN", WTColors::accentMaster, true);
+    auto gain = box(x, 58.0f, (yOsc + ySub) * 0.5f, "GAIN", WTColors::accentMaster, true);
     wire(lastOsc + 1.0f, yOsc, gain.getX() - 1.0f, cOsc);
     wire(lastSub + 1.0f, ySub, gain.getX() - 1.0f, cSub);
     g.setColour(WTColors::accentMaster.withAlpha(0.8f));
     g.drawLine(gain.getX() - 1.0f, yOsc, gain.getX() - 1.0f, ySub, 1.5f);
 
-    auto lim = box(gain.getRight() + gap, 58.0f, gain.getCentreY(), "LIMITER", WTColors::accentMaster, true);
+    auto lim = box(gain.getRight() + gap, 74.0f, gain.getCentreY(), "LIMITER", WTColors::accentMaster, true);
     wire(gain.getRight() + 1.0f, gain.getCentreY(), lim.getX() - 1.0f, WTColors::accentMaster);
 
     // 凡例
-    g.setFont(juce::Font(juce::FontOptions(9.0f, juce::Font::bold)));
-    g.setColour(WTColors::textDim.withAlpha(0.8f));
-    g.drawText("Lit = the effect is ON and routed to that bus.  Dim = not applied.  "
+    g.setFont(juce::Font(juce::FontOptions(10.5f, juce::Font::bold)));
+    g.setColour(WTColors::textDim.withAlpha(0.85f));
+    g.drawText("Lit = the effect is ON and routed to that bus.   Dim = not applied.   "
                "MORPH and COLOR are main-path only.",
-               (int)r.getX(), (int)ySub + 22, 900, 12, juce::Justification::centredLeft, false);
+               (int)r.getX(), (int)ySub + 26, 1000, 14, juce::Justification::centredLeft, false);
 }
 
 void ConfigPanel::resized()
