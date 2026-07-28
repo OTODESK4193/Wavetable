@@ -256,8 +256,29 @@ public:
         filterEnvA.noteOn(isLegato);
         filterEnvB.noteOn(isLegato);
         for (auto& env : modEnvs) env.noteOn(isLegato);
-        for (auto& lfo : lfos) lfo.noteOn(isLegato);
-        for (auto& ms : msegs) ms.noteOn(isLegato);
+
+        // ★ Ver2.2: Free モードのときはグローバル・クロックへ位相を合わせる。
+        //   これでノート非再生中も位相が進み、全ボイスの位相が揃う。
+        for (int i = 0; i < 3; ++i)
+            lfos[(size_t)i].noteOn(isLegato, globalLfos != nullptr ? &globalLfos[i] : nullptr);
+        for (int i = 0; i < 2; ++i)
+            msegs[(size_t)i].noteOn(isLegato, globalMsegs != nullptr ? &globalMsegs[i] : nullptr);
+
+        // ★ Ver2.2: 変調ソースの一次ローパス (tau 3ms) の状態を初期化させる。
+        //   従来はここをリセットしていなかったため、ボイスを使い回すと
+        //   前のノートの最終値から新しい値へ約 9ms かけて滑り込んでいた。
+        //   「LFO が 0 に戻ったのに、そこから動き出すまでラグがある」
+        //   「トリガー毎に現在値がワープする」の直接の原因。
+        //   実測: sine を +0.9 の位置から Retrig すると初期誤差 0.894、
+        //         誤差 0.01 未満になるまで 8.9ms。
+        if (!isLegato) seedModStates = true;
+    }
+
+    // ★ Ver2.2: グローバル（ノート非依存）の LFO / MSEG クロックへの参照。
+    //   PluginProcessor が所有し、prepareToPlay で一度だけ渡される。
+    void setGlobalModClocks(const Lfo* lfo3, const Mseg* mseg2) noexcept {
+        globalLfos = lfo3;
+        globalMsegs = mseg2;
     }
 
     void noteOff(bool isLegato) {
@@ -402,13 +423,15 @@ public:
         float stft_aA = 0.0f, stft_sA = 0.0f, stft_aB = 0.0f, stft_sB = 0.0f, stft_aC = 0.0f, stft_sC = 0.0f;
 
         float modAlpha = std::exp(-1.0f / static_cast<float>(sampleRate * 0.003));
+        // ★ Ver2.2: 連続波形 (Sine / Triangle) 用の短い時定数 (0.5ms)
+        float contAlpha = std::exp(-1.0f / static_cast<float>(sampleRate * 0.0005));
         // ★+M.Pitch(23)/P.Decay(24)/P.Time(25)/FM Ratio(26)/FltA Vowel(27)/FltB Vowel(28)
         float destMods[kNumDests] = { 0.0f };
 
         // ★候補H: ブロック内で不変のパラメータはここで1回だけ読み込む（毎サンプルのatomic読み込みを排除。出力は完全一致）
         int   lfoWave_[3], lfoBeat_[3], lfoTrig_[3];
         bool  lfoSync_[3];
-        float lfoAmt_[3];
+        float lfoAmt_[3], lfoAlpha_[3];
         bool  modOn_[3], lfoOn_[3];
         for (int m = 0; m < 3; ++m) {
             lfoWave_[m] = (int)p.pLfoWave[m]->load(std::memory_order_relaxed);
@@ -418,6 +441,8 @@ public:
             lfoTrig_[m] = (int)p.pLfoTrig[m]->load(std::memory_order_relaxed);
             modOn_[m]   = p.pModOn[m]->load(std::memory_order_relaxed) > 0.5f;
             lfoOn_[m]   = p.pLfoOn[m]->load(std::memory_order_relaxed) > 0.5f;
+            // ★ Ver2.2: 連続波形 (Sine / Triangle) は 0.5ms、段差のある波形は従来の 3ms
+            lfoAlpha_[m] = Lfo::waveformIsContinuous(lfoWave_[m]) ? contAlpha : modAlpha;
         }
         bool msegOn_[2];
         for (int k = 0; k < 2; ++k) {
@@ -523,13 +548,37 @@ public:
                 srcTrigRan_   // 11: Trig.Ran
             };
 
-            for (int s = 1; s < 9; ++s) {
-                modSourceStates[s] = modAlpha * modSourceStates[s] + (1.0f - modAlpha) * rawSources[s];
+            // ★ Ver2.2: ノートオン直後の 1 サンプルだけは、平滑化せず実測値をそのまま入れる。
+            //   これをやらないと前のノートの残り値から滑り込むことになり、
+            //   「0 に戻ったはずの LFO が別の値から始まる」「トリガー毎にワープする」
+            //   という症状になる（実測で初期誤差 0.894 / 追従に 8.9ms）。
+            if (seedModStates) {
+                for (int s = 1; s < kNumSources; ++s) modSourceStates[s] = rawSources[s];
+                seedModStates = false;
             }
-            // ★新ソースはソース毎のスムーズ係数で処理
-            modSourceStates[9]  = velAlpha_     * modSourceStates[9]  + (1.0f - velAlpha_)     * rawSources[9];
-            modSourceStates[10] = velGateAlpha_ * modSourceStates[10] + (1.0f - velGateAlpha_) * rawSources[10];
-            modSourceStates[11] = trigRanAlpha_ * modSourceStates[11] + (1.0f - trigRanAlpha_) * rawSources[11];
+            else {
+                // ★ Ver2.2: LFO は波形ごとに時定数を変える。
+                //   Sine / Triangle は数学的に連続なので平滑化は不要で、
+                //   3ms を掛けると 50Hz で -2.8dB も痩せてしまう（実測）。
+                //   0.5ms なら 50Hz でも -0.12dB。
+                //   段差を持つ Saw / Pulse / Random は従来どおり 3ms のまま
+                //   （＝既存プリセットの音は変わらない）。
+                for (int s = 1; s < 4; ++s) // Mod Env 1-3
+                    modSourceStates[s] = modAlpha * modSourceStates[s] + (1.0f - modAlpha) * rawSources[s];
+
+                for (int m = 0; m < 3; ++m) { // LFO 1-3
+                    const float a = lfoAlpha_[m];
+                    modSourceStates[4 + m] = a * modSourceStates[4 + m] + (1.0f - a) * rawSources[4 + m];
+                }
+
+                for (int s = 7; s < 9; ++s) // MSEG 1-2
+                    modSourceStates[s] = modAlpha * modSourceStates[s] + (1.0f - modAlpha) * rawSources[s];
+
+                // ★新ソースはソース毎のスムーズ係数で処理
+                modSourceStates[9]  = velAlpha_     * modSourceStates[9]  + (1.0f - velAlpha_)     * rawSources[9];
+                modSourceStates[10] = velGateAlpha_ * modSourceStates[10] + (1.0f - velGateAlpha_) * rawSources[10];
+                modSourceStates[11] = trigRanAlpha_ * modSourceStates[11] + (1.0f - trigRanAlpha_) * rawSources[11];
+            }
 
             std::fill(std::begin(destMods), std::end(destMods), 0.0f);
             for (int lane = 0; lane < numActiveLanes; ++lane) {
@@ -783,6 +832,9 @@ private:
     std::array<juce::SmoothedValue<float>, 3> smoothedLfoRates;
 
     std::array<float, kNumSources> modSourceStates = { 0.0f }; // ★+Velocity/Vel>n/Trig.Ran
+    bool seedModStates = true;                                 // ★ Ver2.2 ノートオン時に実測値で初期化する
+    const Lfo*  globalLfos  = nullptr;                         // ★ Ver2.2 グローバル・クロック（所有しない）
+    const Mseg* globalMsegs = nullptr;
     float trigRandomValue = 0.0f;                      // ★Trig.Ran: ノート毎の乱数
     int currentModeA = 0, currentModeB = 0, currentModeC = 0;
 

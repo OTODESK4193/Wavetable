@@ -175,7 +175,13 @@ public:
             liveFltEnvB.store(v->getLastFilterEnvB(), std::memory_order_relaxed);
         }
         else {
-            for (auto& a : liveDestMods) a.store(0.0f, std::memory_order_relaxed);
+            // ★ Ver2.2: 発音していなくても Free の LFO / MSEG は回り続けている。
+            //   従来はここで一律 0 を書いていたため、ノートを離した瞬間に
+            //   GUI の白ドットが中央へ飛び、次のノートでまた別の位置へワープしていた。
+            //   PluginProcessor がグローバル・クロックから計算した値を
+            //   setIdleDestMods() で渡してくれるので、それをそのまま公開する。
+            for (int d = 0; d < BassSynthVoice::kNumDests; ++d)
+                liveDestMods[(size_t)d].store(idleDestMods[(size_t)d], std::memory_order_relaxed);
             liveFltEnvA.store(0.0f, std::memory_order_relaxed);
             liveFltEnvB.store(0.0f, std::memory_order_relaxed);
         }
@@ -183,6 +189,16 @@ public:
         // 固定ヘッドルームゲインの適用（ブロック境界のゲイン不連続クリックノイズを100%防止）
         outputBuffer.applyGain(0.25f);
         subOutBuffer.applyGain(0.25f); // サブバスも同じヘッドルームに揃える
+    }
+
+    // ★ Ver2.2: グローバル LFO / MSEG クロックへの参照を全ボイスへ配る（所有権は移らない）
+    void setGlobalModClocks(const Lfo* lfo3, const Mseg* mseg2) {
+        for (auto& v : voices) v.setGlobalModClocks(lfo3, mseg2);
+    }
+
+    // ★ Ver2.2: 発音していないときに GUI へ見せる変調量（PluginProcessor が毎ブロック更新）
+    void setIdleDestMods(const float* src) noexcept {
+        for (int d = 0; d < BassSynthVoice::kNumDests; ++d) idleDestMods[(size_t)d] = src[d];
     }
 
     // ★ Ver2.0: GUI スレッドから読む（表示専用。ロックフリー）
@@ -276,5 +292,6 @@ private:
 
     // ★ Ver2.0: 表示専用のライブ変調量
     std::array<std::atomic<float>, BassSynthVoice::kNumDests> liveDestMods = {};
+    std::array<float, BassSynthVoice::kNumDests> idleDestMods = { 0.0f }; // ★ Ver2.2
     std::atomic<float> liveFltEnvA { 0.0f }, liveFltEnvB { 0.0f };
 };

@@ -7,6 +7,7 @@
 #include <atomic>
 #include <cmath>
 #include <algorithm>
+#include "Lfo.h" // ★ Ver2.2: Sync の拍換算 (Lfo::beatsPerCycleFor) を共有する
 
 // ★ 最大32ノード（固定長）でリアルタイム安全性を確保
 constexpr int MAX_MSEG_POINTS = 32;
@@ -56,11 +57,44 @@ public:
         hasNewState.store(true, std::memory_order_release);
     }
 
-    void noteOn(bool isLegato = false) {
-        if (isLegato) return;
-        if (trigMode == 0) return; // Free モード時は位相リセットを無視
+    // ==========================================================================
+    // ★ Ver2.2: Lfo と同じくグローバル・クロック対応。
+    //   Free モードでもノート非再生中に位相が止まらないようにする。
+    //   Sync の拍換算は Lfo::beatsPerCycleFor() と完全に共通。
+    // ==========================================================================
+    inline float currentFreq(double bpm) const noexcept {
+        if (isSync && bpm > 0.0)
+            return static_cast<float>(bpm / 60.0) / Lfo::beatsPerCycleFor(beatIdx);
+        return rateHz;
+    }
 
-        phase = 0.0f;
+    void advanceBlock(int numSamples, double bpm) noexcept {
+        // getNextSample() を通らないので、ここでも保留中の形状を取り込む
+        if (hasNewState.exchange(false, std::memory_order_acquire)) activeState = pendingState;
+        if (numSamples <= 0) return;
+        phase += static_cast<double>(currentFreq(bpm)) * static_cast<double>(numSamples) / sampleRate;
+        if (phase >= 1.0) phase -= std::floor(phase);
+        if (!std::isfinite(phase)) phase = 0.0;
+    }
+
+    double getPhase() const noexcept { return phase; }
+
+    // GUI ライブ表示用（位相は進めない）
+    float getCurrentValue() const {
+        return evaluateMseg((float)phase) * depth;
+    }
+
+    void syncToGlobal(const Mseg& g) noexcept { phase = g.phase; }
+
+    void noteOn(bool isLegato = false, const Mseg* globalRef = nullptr) {
+        if (isLegato) return;
+        if (trigMode == 0) {
+            // Free: 位相はリセットしないが、グローバル・クロックへは合わせる
+            if (globalRef != nullptr) syncToGlobal(*globalRef);
+            return;
+        }
+
+        phase = 0.0;
         oneShotDone = false;
     }
 
@@ -74,30 +108,12 @@ public:
             return evaluateMseg(1.0f) * depth; // One-Shot 完了時は終端の値を維持
         }
 
-        float freq = rateHz;
+        // ★ Ver2.2: Lfo と同じく位相の累積は double（float だと長時間でドリフトする）
+        phase += static_cast<double>(currentFreq(bpm)) / sampleRate;
 
-        if (isSync && bpm > 0.0) {
-            float beatsPerCycle = 1.0f;
-            switch (beatIdx) {
-            case 0: beatsPerCycle = 4.0f; break;
-            case 1: beatsPerCycle = 2.0f; break;
-            case 2: beatsPerCycle = 1.0f; break;
-            case 3: beatsPerCycle = 0.5f; break;
-            case 4: beatsPerCycle = 0.25f; break;
-            case 5: beatsPerCycle = 0.125f; break;
-            case 6: beatsPerCycle = 2.0f / 3.0f; break;
-            case 7: beatsPerCycle = 1.0f / 3.0f; break;
-            case 8: beatsPerCycle = 0.5f / 3.0f; break;
-            }
-            freq = static_cast<float>(bpm / 60.0) / beatsPerCycle;
-        }
-
-        float inc = freq / static_cast<float>(sampleRate);
-        phase += inc;
-
-        if (phase >= 1.0f) {
+        if (phase >= 1.0) {
             if (trigMode == 2) {
-                phase = 1.0f;
+                phase = 1.0;
                 oneShotDone = true;
             }
             else {
@@ -105,12 +121,12 @@ public:
             }
         }
 
-        return evaluateMseg(phase) * depth;
+        return evaluateMseg((float)phase) * depth;
     }
 
 private:
     double sampleRate = 44100.0;
-    float phase = 0.0f;
+    double phase = 0.0; // ★ Ver2.2
 
     bool isSync = false;
     float rateHz = 1.0f;

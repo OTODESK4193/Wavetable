@@ -124,6 +124,26 @@ private:
     ZeroLatencyLimiter masterLimiter;
     SpectralMorphProcessor displaySpectralMorph;
 
+    // ==========================================================================
+    // ★ Ver2.2: ノートに依存しないグローバル LFO / MSEG クロック
+    //
+    //   LFO / MSEG の実体はボイスのメンバーなので、従来はボイスが発音中しか
+    //   位相が進まなかった。Free モードなのに
+    //     - ノートを離すと位相が止まる
+    //     - ボイスごとに位相が発散する
+    //     - GUI のライブ表示がノート毎にワープし、無音時は 0 へ落ちる
+    //   という状態だったため、ここに「常に回り続ける基準クロック」を持つ。
+    //
+    //   用途は 2 つ。
+    //     1) Free モードのノートオン時、ボイス側の位相をここへ合わせる
+    //     2) 発音していないときの GUI ライブ表示をここから作る
+    //   音そのものは従来どおりボイス側の LFO が生成する。
+    // ==========================================================================
+    std::array<Lfo, 3>  globalLfos;
+    std::array<Mseg, 2> globalMsegs;
+    void advanceGlobalModClocks(int numSamples, double bpm);
+    void publishIdleModsForDisplay();
+
     // ★④ FX エンジン（最終ミックスに対して1回だけ処理＝軽量）
     DimensionChorus fxChorus;
     StereoDelay fxDelay;

@@ -287,7 +287,10 @@ private:
                 if (v >= 1000.0)  return juce::String(v * 0.001, 2) + "k";
                 if (v >= 100.0)   return juce::String(juce::roundToInt(v));
                 if (v >= 10.0)    return juce::String(v, 1);
-                return juce::String(v, 2);
+                if (v >= 1.0)     return juce::String(v, 2);
+                // ★ Ver2.2: LFO Rate が対数レンジになり 0.01Hz まで連続で動くので、
+                //   1Hz 未満は 3 桁出さないと数字が変わらなくなる
+                return juce::String(v, 3);
 
             case WTUI::Unit::Db:
                 return juce::String(v, 1) + "dB";

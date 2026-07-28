@@ -389,7 +389,30 @@ juce::AudioProcessorValueTreeState::ParameterLayout WavetableAudioProcessor::cre
         params.push_back(std::make_unique<juce::AudioParameterFloat>(pfx + "amt", nm + "Amt", 0.0f, 1.0f, 1.0f));
     }
 
-    auto lfoHzRange = juce::NormalisableRange<float>(0.01f, 50.0f, 0.01f, 0.3f);
+    // ==========================================================================
+    // ★ Ver2.2: LFO / MSEG の Rate を「完全な対数」レンジへ変更
+    //
+    //   旧: NormalisableRange(0.01, 50, 0.01, skew 0.3)
+    //     ノブ位置に対する各ディケードの占有率が
+    //       0.01-0.1Hz : 15.0%   0.1-1Hz : 15.8%   1-10Hz : 30.9%   10-50Hz : 38.3%
+    //     と大きく偏っていて、低速側が窮屈・高速側が間延びしていた。
+    //     さらにステップ 0.01Hz のせいで最低速側は 0.01Hz(周期100秒) の次が
+    //     0.02Hz(周期50秒) と、周期が一気に半分に飛んでいた。
+    //
+    //   新: freq = start * (end/start)^v  の完全対数マッピング。
+    //     どこを回しても「1 オクターブあたりのノブ移動量」が一定になる。
+    //       0.01-0.1Hz : 27.0%   0.1-1Hz : 27.0%   1-10Hz : 27.0%   10-50Hz : 18.9%
+    //     ステップも 0（連続）にして低速側の分解能を確保した。
+    //
+    //   ※ プリセット XML には実値(Hz)が保存されるため、既存プリセットの
+    //      レートは変わらない。ホストのオートメーション曲線（正規化値）だけは
+    //      対応位置が変わる点に注意。
+    // ==========================================================================
+    auto lfoHzRange = juce::NormalisableRange<float>(
+        0.01f, 50.0f,
+        [](float lo, float hi, float v) { return lo * std::pow(hi / lo, v); },
+        [](float lo, float hi, float x) { return std::log(juce::jmax(lo, x) / lo) / std::log(hi / lo); },
+        [](float lo, float hi, float x) { return juce::jlimit(lo, hi, x); });
     for (int i = 1; i <= 3; ++i) {
         juce::String pfx = "lfo" + juce::String(i) + "_";
         juce::String nm = "LFO" + juce::String(i) + " ";
@@ -589,6 +612,12 @@ void WavetableAudioProcessor::prepareToPlay(double sampleRate, int samplesPerBlo
 {
     voiceManager.prepare(sampleRate, samplesPerBlock);
     displaySpectralMorph.prepare(sampleRate, samplesPerBlock);
+
+    // ★ Ver2.2: グローバル LFO / MSEG クロック。
+    //   実体はここが所有し、全ボイスへ「参照だけ」を渡す（所有権は移らない）。
+    for (auto& l : globalLfos)  l.setSampleRate(sampleRate);
+    for (auto& m : globalMsegs) m.setSampleRate(sampleRate);
+    voiceManager.setGlobalModClocks(globalLfos.data(), globalMsegs.data());
     colorEngine.prepare(sampleRate, samplesPerBlock);
     masterLimiter.prepare(sampleRate);
 
@@ -637,6 +666,85 @@ void WavetableAudioProcessor::prepareToPlay(double sampleRate, int samplesPerBlo
     lastOscFreq = -1.0f;
     lastModeA = -1; lastModeB = -1; lastModeC = -1;
     lastWaveIdxProcessor = -2;
+}
+
+// ==============================================================================
+// ★ Ver2.2: グローバル LFO / MSEG クロックをブロック分だけ進める。
+//   ノートが 1 つも鳴っていなくても processBlock は毎回呼ばれるので、
+//   Free モードの位相はここで確実に進み続ける。
+// ==============================================================================
+//   ※ オーディオスレッドから毎ブロック呼ばれるので、juce::String の生成や
+//     apvts.getRawParameterValue()（文字列検索）は使わず、
+//     コンストラクタでキャッシュ済みの atomic ポインタだけを読む。
+void WavetableAudioProcessor::advanceGlobalModClocks(int numSamples, double bpm)
+{
+    for (int m = 0; m < 3; ++m)
+    {
+        const size_t s = (size_t)m;
+        globalLfos[s].setParameters(
+            (int)pLfoWave[s]->load(std::memory_order_relaxed),
+            pLfoSync[s]->load(std::memory_order_relaxed) > 0.5f,
+            pLfoRate[s]->load(std::memory_order_relaxed),
+            (int)pLfoBeat[s]->load(std::memory_order_relaxed),
+            pLfoAmt[s]->load(std::memory_order_relaxed),
+            0); // クロックは常に Free として回す
+        globalLfos[s].advanceBlock(numSamples, bpm);
+    }
+
+    for (int m = 0; m < 2; ++m)
+    {
+        const size_t s = (size_t)m;
+        globalMsegs[s].setParameters(
+            pMsegSync[s]->load(std::memory_order_relaxed) > 0.5f,
+            pMsegRate[s]->load(std::memory_order_relaxed),
+            (int)pMsegBeat[s]->load(std::memory_order_relaxed),
+            pMsegAmt[s]->load(std::memory_order_relaxed),
+            0);
+        // GUI 表示用に形状も渡す（固定長のコピーのみ。ヒープ確保は起きない）
+        globalMsegs[s].pushNewState(msegStates[m]);
+        globalMsegs[s].advanceBlock(numSamples, bpm);
+    }
+}
+
+// ==============================================================================
+// ★ Ver2.2: 発音していないときの GUI ライブ表示用の変調量を作る。
+//   ボイス側 (BassSynthVoice::renderNextBlock) のマトリクス合成と同じ規則で、
+//   ソースは LFO / MSEG のみ（Env と Velocity はノートが無いので 0）。
+// ==============================================================================
+void WavetableAudioProcessor::publishIdleModsForDisplay()
+{
+    float src[BassSynthVoice::kNumSources] = { 0.0f };
+    for (int m = 0; m < 3; ++m) src[4 + m] = globalLfos[(size_t)m].getCurrentValue();
+    for (int m = 0; m < 2; ++m) src[7 + m] = globalMsegs[(size_t)m].getCurrentValue();
+
+    float dm[BassSynthVoice::kNumDests] = { 0.0f };
+
+    for (int lane = 0; lane < kNumMatrixSlots; ++lane)
+    {
+        const size_t L = (size_t)lane;
+        const int srcIdx  = (int)pMatrixSrc[L]->load(std::memory_order_relaxed);
+        const int destIdx = (int)pMatrixDest[L]->load(std::memory_order_relaxed);
+        if (srcIdx <= 0 || srcIdx >= BassSynthVoice::kNumSources) continue;
+        if (destIdx <= 0 || destIdx >= BassSynthVoice::kNumDests) continue;
+
+        const float amt = pMatrixAmt[L]->load(std::memory_order_relaxed);
+        const bool  bip = pMatrixBip[L]->load(std::memory_order_relaxed) > 0.5f;
+
+        float v = src[srcIdx];
+
+        // ボイス側と同じ極性変換
+        if (bip) {
+            if (!BassSynthVoice::kSrcIsNativelyBipolar[srcIdx])
+                if (!(srcIdx == 10 && v <= 0.0f)) v = v * 2.0f - 1.0f;
+        }
+        else {
+            if (BassSynthVoice::kSrcIsNativelyBipolar[srcIdx]) v = (v + 1.0f) * 0.5f;
+        }
+
+        dm[destIdx] += v * amt;
+    }
+
+    voiceManager.setIdleDestMods(dm);
 }
 
 void WavetableAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::MidiBuffer& midiMessages)
@@ -701,8 +809,17 @@ void WavetableAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, juc
         subBusBuffer.setSize(2, numSamples, false, false, true);
     subBusBuffer.clear(0, numSamples);
 
+    // ★ Ver2.2: 発音していないときに GUI へ見せる変調量を先に用意しておく。
+    //   renderNextBlock がアクティブボイス無しと判断したときにこの値が公開される。
+    publishIdleModsForDisplay();
+
     // 全ボイスのレンダリングと加算ミックス
     voiceManager.renderNextBlock(buffer, subBusBuffer, currentBpm);
+
+    // ★ Ver2.2: グローバル・クロックはレンダリングの「後」に進める。
+    //   こうするとこのブロックの noteOn がブロック先頭の位相へ同期し、
+    //   ボイス側が同じブロック分だけ進むので両者が正確に一致する。
+    advanceGlobalModClocks(numSamples, currentBpm);
 
     auto* left = buffer.getWritePointer(0); auto* right = buffer.getWritePointer(1);
 
