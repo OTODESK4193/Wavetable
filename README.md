@@ -1419,3 +1419,105 @@ CONFIG タブの図で、**サブへ掛け戻される効果だけ**が小さな
 | MAIN 4 行目のレイアウト衝突 | SUB 20–580 / 個別ボタン 344–566 / PERFORMANCE 600–1162（幅 1180 内） |
 | ENV・LFO カーブ表示の衝突 | ノブ列は最大 x=714、カーブは x=800 から（重なりなし） |
 | 全ソースの UTF-8 / 括弧バランス / 非 ASCII 文字列リテラル | 42 ファイルで問題 0 |
+
+---
+
+## Ver 2.2f — SUB FX を本線から独立させる / FM RATIO を MAIN へ
+
+### 1. SUB のエフェクト分岐が「本線が ON のとき」しか効かなかった
+
+Ver2.2e で追加した 6 個のボタンには 2 つの問題があった。
+
+```cpp
+// 旧（Ver2.2e）: 本線の fx_*_on が ON でないと、サブ側も動かない
+if (e == 3 && !bypAmp && pAmpOn->load() > 0.5f) { ... }
+```
+
+そのため **「OSC には AMP を掛けず、SUB だけ AMP を通す」が原理的に作れなかった**
+（本線の AMP を OFF にすると、サブ側の AMP も一緒に死ぬ）。
+シグナルフロー図のサブ側に AMP が出てこなかったのも、突き詰めれば同じ話。
+
+あわせて、ボタンの意味が「バイパス」＝**点灯すると効果が消える**という向きで、
+すぐ上の FX BYPASS (GLOBAL) 行（点灯 = 効果が入る）と逆になっていて分かりづらかった。
+
+**修正**: パラメータを `sub_byp_*` → **`sub_fx_*`** に置き換え、意味も反転した。
+
+| | 旧 `sub_byp_*` | 新 `sub_fx_*` |
+|---|---|---|
+| 点灯の意味 | バイパス（掛からない） | **掛かる** |
+| 既定 | true（バイパス） | **false（掛からない）** |
+| 本線 `fx_*_on` との関係 | **AND 条件（従属）** | **完全に独立** |
+
+既定の実効挙動は同じ（サブには何も掛からない）なので、**従来のプリセットの音は変わらない**。
+
+### 2. これでご要望の 2 ケースが両方作れる
+
+| やりたいこと | NO FX | 本線 `fx_*_on` | SUB FX ボタン | 旧 | 新 |
+|---|---|---|---|---|---|
+| OSC にはコーラス、SUB には掛けない | ON | ON | OFF | OK | OK |
+| **OSC は AMP 無し、SUB だけ AMP** | ON | OFF | ON | **作れない** | **OK** |
+
+1 エフェクトぶんの全組み合わせ（機械検証済み）:
+
+| NO FX | `fx_*_on` | SUB FX | OSC | SUB |
+|---|---|---|---|---|
+| ON | OFF | OFF | — | — |
+| ON | OFF | **ON** | — | **掛かる** |
+| ON | **ON** | OFF | **掛かる** | — |
+| ON | ON | ON | 掛かる | 掛かる |
+
+**NO FX = ON のときは 4 通りすべてに到達できる。**
+
+### 3. NO FX = OFF のときは分離できない（原理的な制約）
+
+`NO FX = OFF` だと、サブは**シェイパー段でウェーブテーブルと合算されてから**
+フィルター以降へ進む。一度足してしまった信号は分離できないので、
+**その状態では SUB だけ別のエフェクトを掛けることは原理的に不可能**。
+
+そこで GUI 側で次のようにした。
+
+- `MainPanel::panelTimerTick()` が NO FX を監視し、OFF のときは
+  **6 個のボタンを `setEnabled(false)` + `setAlpha(0.35f)` で無効化**（押せない・薄い）
+- 見出しの下の説明文を切り替える
+  - NO FX = ON : `Lit = applied to SUB only.`
+  - NO FX = OFF: `Turn NO FX on to use these.`
+- シグナルフロー図の文言も
+  `SUB: NO FX = OFF - summed with the wavetable before FILTER, so it gets exactly the same effects.`
+
+### 4. シグナルフロー図
+
+サブの経路上に並ぶ箱の条件を「バイパスされていない」から
+**「SUB FX が点灯している」**へ変更した。AMP だけ点灯していれば AMP だけが出る。
+
+```
+NO FX = ON, SUB FX で AMP だけ点灯:
+  SUB -> DIST/SHAPER -+--------------> GAIN -> LIMITER
+                      +-> [ AMP ] ----^
+```
+
+図の下の注記も更新:
+`SUB: NO FX = ON - own bus. Only the SUB FX above are applied (master FX on/off is ignored here).`
+
+### 5. FM RATIO を CONFIG から MAIN へ移設
+
+`osc_fm_ratio` は FM AMT と一緒に使うノブなのに CONFIG タブにあって離れていたので、
+**MAIN タブの FM AMT の右隣**（右側の余白）へ移した。CONFIG の「FM」セクションは削除。
+
+- MAIN 1 行目はノブ 11 個（x 90–948）＋ FM MOD / DET MODE コンボ（x 948–1034）
+- WAVETABLE の見出し線を 940 → **1020** に伸ばしてコンボまで覆うようにした
+- 変調宛先 26（`WT: FM Ratio`）の白いリング表示も MainPanel 側へ移動
+
+パネル幅 1180 に収まること、`osc_fm_ratio` の参照が 1 箇所だけになったことを機械検証済み。
+
+### 検証結果（Ver 2.2f）
+
+| 項目 | 結果 |
+|---|---|
+| 旧 ID (`sub_byp_*`) の残存 | 0 件（`sub_bypass_fx` = NO FX 本体のみ残置） |
+| `processSubBusFx()` が本線の ON を見ていないこと | `pChoOn` / `pDlyOn` / `pRevOn` / `pAmpOn` / `pOttOn` / `pSootheOn` の参照 0 件 |
+| SUB FX 全 OFF 時 | 関数冒頭で return（CPU コストゼロ） |
+| OSC / SUB の独立性 | NO FX = ON で 4 通りすべて到達可能（真理値表で検証） |
+| NO FX = OFF 時の UI | 6 ボタンを無効化 + 説明文を切替 |
+| FM RATIO の移設 | MainPanel に宣言 / addKnob / 配置 / 変調リング（26）、ConfigPanel から完全に削除 |
+| MAIN 1 行目のレイアウト | ノブ 11 個 + コンボで右端 1034（パネル幅 1180 内） |
+| 全ソースの UTF-8 / 括弧バランス / 非 ASCII 文字列リテラル | 42 ファイルで問題 0 |

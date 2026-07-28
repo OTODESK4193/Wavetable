@@ -33,11 +33,16 @@ public:
     void applyModRings(const float* minD, const float* maxD, const float* live);
 
 private:
+    // ★ Ver2.2f: NO FX の状態で SUB FX ボタンの有効/無効を切り替える
+    void panelTimerTick() override;
+    int lastSubNoFx = -1;
+
     // WAVETABLE
     GlowToggle oscOn { "OSC" };
     ValueKnob levelK, posK, pitchK, pDecayK, pTimeK, driftK, uniK, detuneK, widthK, fmAmtK;
     juce::Label levelL, posL, pitchL, pDecayL, pTimeL, driftL, uniL, detuneL, widthL, fmAmtL;
     juce::ComboBox fmWaveC; juce::Label fmWaveL;
+    ValueKnob fmRatioK; juce::Label fmRatioL; // ★ Ver2.2f: CONFIG から移設
     juce::ComboBox detModeC; juce::Label detModeL; // ★Ver2.0 デチューン分散モード
 
     // MORPH A/B/C
@@ -49,9 +54,9 @@ private:
     // SUB
     GlowToggle subOn { "SUB" };
     GlowToggle subBypassFx { "NO FX" }; // ★Ver2.0 サブを FX チェーンから外す
-    // ★ Ver2.2e: NO FX が ON のとき、どの効果をサブへ掛け戻すかを個別に選ぶ
-    GlowToggle subBypCho { "CHORUS" }, subBypDly { "DELAY" }, subBypRev { "REVERB" };
-    GlowToggle subBypAmp { "AMP" },    subBypOtt { "OTT" },   subBypSth { "SOOTHE" };
+    // ★ Ver2.2f: SUB 専用バスへ「掛ける」効果（点灯 = 掛かる）。本線とは独立。
+    GlowToggle subFxCho { "CHORUS" }, subFxDly { "DELAY" }, subFxRev { "REVERB" };
+    GlowToggle subFxAmp { "AMP" },    subFxOtt { "OTT" },   subFxSth { "SOOTHE" };
     juce::ComboBox subWaveC; juce::Label subWaveL;
     ValueKnob subVolK, subPitchK;
     juce::Label subVolL, subPitchL;
@@ -446,8 +451,9 @@ public:
 private:
     void drawSignalFlow(juce::Graphics& g, juce::Rectangle<int> area) const; // ★ Ver2.2c
 
-    ValueKnob velSmoothK, velGateNK, velGateSmoothK, trigRanSmoothK, fmRatioK;
-    juce::Label velSmoothL, velGateNL, velGateSmoothL, trigRanSmoothL, fmRatioL;
+    // ★ Ver2.2f: FM RATIO は MAIN タブ（FM AMT の右隣）へ移設
+    ValueKnob velSmoothK, velGateNK, velGateSmoothK, trigRanSmoothK;
+    juce::Label velSmoothL, velGateNL, velGateSmoothL, trigRanSmoothL;
 
     // ★ Ver2.0: Master Pitch のスケール量子化 (LIFT-X 移植)
     void panelTimerTick() override; // 構成音表示の更新

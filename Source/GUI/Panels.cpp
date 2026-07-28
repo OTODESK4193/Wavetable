@@ -61,6 +61,7 @@ MainPanel::MainPanel(juce::AudioProcessorValueTreeState& vts) : WTPanel(vts)
     addKnob(detuneK, detuneL, "DETUNE",  "osc_detune",      osc);
     addKnob(widthK,  widthL,  "WIDTH",   "osc_width",       osc);
     addKnob(fmAmtK,  fmAmtL,  "FM AMT",  "osc_fm",          osc);
+    addKnob(fmRatioK, fmRatioL, "FM RATIO", "osc_fm_ratio", osc); // ★ Ver2.2f: CONFIG から移設
     addCombo(fmWaveC, fmWaveL, "FM MOD", kFmWav, "osc_fm_wave");
     // ★ Ver2.0: SPECTRA8 ExcitationEngine のデチューン分散モード
     addCombo(detModeC, detModeL, "DET MODE",
@@ -82,13 +83,13 @@ MainPanel::MainPanel(juce::AudioProcessorValueTreeState& vts) : WTPanel(vts)
     addToggle(subOn, "sub_on", env);
     // ★ Ver2.0: ON でサブがフィルター / COLOR / OTT / Soothe / FX をすべて迂回する
     addToggle(subBypassFx, "sub_bypass_fx", env);
-    // ★ Ver2.2e: 個別バイパス（ON = その効果をサブに掛けない）
-    addToggle(subBypCho, "sub_byp_cho", env);
-    addToggle(subBypDly, "sub_byp_dly", env);
-    addToggle(subBypRev, "sub_byp_rev", env);
-    addToggle(subBypAmp, "sub_byp_amp", env);
-    addToggle(subBypOtt, "sub_byp_ott", env);
-    addToggle(subBypSth, "sub_byp_sth", env);
+    // ★ Ver2.2f: SUB 専用バスへ掛ける効果（点灯 = 掛かる）。本線の ON/OFF とは独立。
+    addToggle(subFxCho, "sub_fx_cho", env);
+    addToggle(subFxDly, "sub_fx_dly", env);
+    addToggle(subFxRev, "sub_fx_rev", env);
+    addToggle(subFxAmp, "sub_fx_amp", env);
+    addToggle(subFxOtt, "sub_fx_ott", env);
+    addToggle(subFxSth, "sub_fx_sth", env);
     addCombo(subWaveC, subWaveL, "WAVE", kSubWav, "sub_wave");
     addKnob(subVolK,   subVolL,   "LEVEL", "sub_vol",   env);
     addKnob(subPitchK, subPitchL, "PITCH", "sub_pitch", env);
@@ -130,7 +131,8 @@ namespace
 
 void MainPanel::paint(juce::Graphics& g)
 {
-    drawSection(g, "WAVETABLE",  20, kMainHeadY[0], 940, WTColors::accentOsc);
+    // ★ Ver2.2f: FM RATIO を FM AMT の右隣へ入れたぶん、見出し線を右へ伸ばす
+    drawSection(g, "WAVETABLE",  20, kMainHeadY[0], 1020, WTColors::accentOsc);
     drawSection(g, "MORPH",      20, kMainHeadY[1], 940, WTColors::accentOsc);
 
     drawSection(g, "DISTORTION & SHAPER", 20, kMainHeadY[2], 300, WTColors::accentFx);
@@ -143,10 +145,20 @@ void MainPanel::paint(juce::Graphics& g)
     drawSection(g, "SUB OSC",     20, kMainHeadY[3], 560, WTColors::accentEnv);
     drawSection(g, "PERFORMANCE", 600, kMainHeadY[3], 560, WTColors::accentMaster);
 
-    g.setColour(WTColors::textDim.withAlpha(0.65f));
-    g.setFont(juce::Font(juce::FontOptions(9.5f)));
-    g.drawText("NO FX = route SUB past FILTER / COLOR. The six buttons then bypass each master effect.",
-               344, kMainHeadY[3] + 92, 240, 12, juce::Justification::centredLeft);
+    // ★ Ver2.2f: SUB FX の説明。NO FX が OFF のときは 6 ボタンが効かないので明示する。
+    {
+        const bool noFx = apvts.getRawParameterValue("sub_bypass_fx")->load() > 0.5f;
+        g.setColour(WTColors::accentEnv.withAlpha(noFx ? 0.9f : 0.45f));
+        g.setFont(juce::Font(juce::FontOptions(9.5f, juce::Font::bold)));
+        g.drawText("SUB FX  (independent of the master FX on/off)",
+                   344, kMainHeadY[3] - 2, 240, 12, juce::Justification::centredLeft);
+
+        g.setColour(WTColors::textDim.withAlpha(0.7f));
+        g.setFont(juce::Font(juce::FontOptions(9.0f)));
+        g.drawText(noFx ? "Lit = applied to SUB only."
+                        : "Turn NO FX on to use these.",
+                   344, kMainHeadY[3] + 92, 240, 12, juce::Justification::centredLeft);
+    }
 }
 
 void MainPanel::resized()
@@ -165,7 +177,8 @@ void MainPanel::resized()
     placeKnob(uniK,    uniL,    x, r1); x += kKnobW;
     placeKnob(detuneK, detuneL, x, r1); x += kKnobW;
     placeKnob(widthK,  widthL,  x, r1); x += kKnobW;
-    placeKnob(fmAmtK,  fmAmtL,  x, r1); x += kKnobW;
+    placeKnob(fmAmtK,   fmAmtL,   x, r1); x += kKnobW;
+    placeKnob(fmRatioK, fmRatioL, x, r1); x += kKnobW; // ★ Ver2.2f
     placeCombo(fmWaveL,  fmWaveC,  x, r1 - 4,  86);
     placeCombo(detModeL, detModeC, x, r1 + 38, 86);
 
@@ -209,12 +222,12 @@ void MainPanel::resized()
     // ★ Ver2.2e: 個別バイパス（3 列 x 2 行）
     {
         const int bx = 344, bw = 70, bpitch = 76;
-        subBypCho.setBounds(bx,              r4 + 6,  bw, 24);
-        subBypDly.setBounds(bx + bpitch,     r4 + 6,  bw, 24);
-        subBypRev.setBounds(bx + bpitch * 2, r4 + 6,  bw, 24);
-        subBypAmp.setBounds(bx,              r4 + 36, bw, 24);
-        subBypOtt.setBounds(bx + bpitch,     r4 + 36, bw, 24);
-        subBypSth.setBounds(bx + bpitch * 2, r4 + 36, bw, 24);
+        subFxCho.setBounds(bx,              r4 + 6,  bw, 24);
+        subFxDly.setBounds(bx + bpitch,     r4 + 6,  bw, 24);
+        subFxRev.setBounds(bx + bpitch * 2, r4 + 6,  bw, 24);
+        subFxAmp.setBounds(bx,              r4 + 36, bw, 24);
+        subFxOtt.setBounds(bx + bpitch,     r4 + 36, bw, 24);
+        subFxSth.setBounds(bx + bpitch * 2, r4 + 36, bw, 24);
     }
 
     int px = 600;
@@ -229,10 +242,29 @@ void MainPanel::resized()
     limitOn .setBounds(px + 6, r4 + 38, 88, 24);
 }
 
+// ★ Ver2.2f: NO FX が OFF のとき、SUB はウェーブテーブルと同じ経路を通るため
+//   サブだけに効果を掛け分けることが原理的にできない（合算後は分離不能）。
+//   そのぶん 6 個のボタンは押しても意味が無いので、無効化して薄く表示する。
+void MainPanel::panelTimerTick()
+{
+    const int noFx = apvts.getRawParameterValue("sub_bypass_fx")->load() > 0.5f ? 1 : 0;
+    if (noFx == lastSubNoFx) return;
+    lastSubNoFx = noFx;
+
+    GlowToggle* btns[6] = { &subFxCho, &subFxDly, &subFxRev, &subFxAmp, &subFxOtt, &subFxSth };
+    for (auto* b : btns)
+    {
+        b->setEnabled(noFx != 0);
+        b->setAlpha(noFx != 0 ? 1.0f : 0.35f);
+    }
+    repaint(330, kMainHeadY[3] - 6, 260, 110);
+}
+
 void MainPanel::applyModRings(const float* mn, const float* mx, const float* lv)
 {
     WTUI::applyModRing(posK, mn[1], mx[1], lv[1]);
     WTUI::applyModRing(fmAmtK, mn[2], mx[2], lv[2]);
+    WTUI::applyModRing(fmRatioK, mn[26], mx[26], lv[26]); // ★ Ver2.2f: CONFIG から移設
     WTUI::applyModRing(morphAmtK[0], mn[3], mx[3], lv[3]);
     WTUI::applyModRing(morphShiftK[0], mn[4], mx[4], lv[4]);
     WTUI::applyModRing(morphAmtK[1], mn[5], mx[5], lv[5]);
@@ -1731,7 +1763,6 @@ ConfigPanel::ConfigPanel(juce::AudioProcessorValueTreeState& vts) : WTPanel(vts)
     addKnob(velGateNK,      velGateNL,      "THRESH", "cfg_velgate_n",       mod);
     addKnob(velGateSmoothK, velGateSmoothL, "SMOOTH", "cfg_velgate_smooth",  mod);
     addKnob(trigRanSmoothK, trigRanSmoothL, "SMOOTH", "cfg_trigran_smooth",  mod);
-    addKnob(fmRatioK,       fmRatioL,       "RATIO",  "osc_fm_ratio",        osc);
 
     // ★ Ver2.0: Uni/Bip は MATRIX のレーン毎設定へ移設したため CONFIG からは削除
 
@@ -1758,8 +1789,8 @@ void ConfigPanel::panelTimerTick()
     // ★ Ver2.2e: SUB のルーティングが変わったらフロー図を描き直す
     //   （6 個の個別バイパス + NO FX をビットにまとめて比較する）
     int flowBits = (apvts.getRawParameterValue("sub_bypass_fx")->load() > 0.5f) ? 1 : 0;
-    static const char* kIds[6] = { "sub_byp_ott", "sub_byp_sth", "sub_byp_cho",
-                                   "sub_byp_dly", "sub_byp_rev", "sub_byp_amp" };
+    static const char* kIds[6] = { "sub_fx_ott", "sub_fx_sth", "sub_fx_cho",
+                                   "sub_fx_dly", "sub_fx_rev", "sub_fx_amp" };
     for (int i = 0; i < 6; ++i)
         if (apvts.getRawParameterValue(kIds[i])->load() > 0.5f) flowBits |= (1 << (i + 1));
 
@@ -1786,7 +1817,6 @@ void ConfigPanel::paint(juce::Graphics& g)
     drawSection(g, "VELOCITY",  20,   6, 230, WTColors::accentMod);
     drawSection(g, "VEL > N",  290,   6, 300, WTColors::accentMod);
     drawSection(g, "TRIG.RAN", 630,   6, 230, WTColors::accentMod);
-    drawSection(g, "FM",       900,   6, 160, WTColors::accentOsc);
     drawSection(g, "MASTER PITCH  /  SCALE QUANTIZE", 20, 132, 620, WTColors::accentMaster);
     drawSection(g, "APPEARANCE", 700, 132, 400, WTColors::accentMaster);
 
@@ -1928,16 +1958,16 @@ void ConfigPanel::drawSignalFlow(juce::Graphics& g, juce::Rectangle<int> area) c
         // 有効になっている（＝バイパスされていない）効果だけを並べる。順序は本線と同じ。
         struct SubFx { const char* id; const char* name; };
         static const SubFx kSubFx[6] = {
-            { "sub_byp_ott", "OTT"    }, { "sub_byp_sth", "SOOTHE" },
-            { "sub_byp_cho", "CHORUS" }, { "sub_byp_dly", "DELAY"  },
-            { "sub_byp_rev", "REVERB" }, { "sub_byp_amp", "AMP"    }
+            { "sub_fx_ott", "OTT"    }, { "sub_fx_sth", "SOOTHE" },
+            { "sub_fx_cho", "CHORUS" }, { "sub_fx_dly", "DELAY"  },
+            { "sub_fx_rev", "REVERB" }, { "sub_fx_amp", "AMP"    }
         };
 
         float sx = tapX + 10.0f;
         int   shown = 0;
         for (const auto& f : kSubFx)
         {
-            if (apvts.getRawParameterValue(f.id)->load() > 0.5f) continue; // バイパス中は描かない
+            if (apvts.getRawParameterValue(f.id)->load() <= 0.5f) continue; // OFF のものは描かない
             const float w = 58.0f;
             if (sx + w > gainX - 14.0f) break; // 収まらない場合は打ち切る
             auto b = box(sx, w, ySub, f.name, cMst);
@@ -1954,16 +1984,16 @@ void ConfigPanel::drawSignalFlow(juce::Graphics& g, juce::Rectangle<int> area) c
         g.setFont(juce::Font(juce::FontOptions(9.5f, juce::Font::bold)));
         g.setColour(cOsc);
         g.drawText(shown > 0
-                     ? "SUB: NO FX = ON  -  bypasses FILTER / COLOR, then the effects above are applied"
-                     : "SUB: NO FX = ON  -  bypasses FILTER / COLOR / DYN / FX (straight to GAIN)",
-                   (int)tapX, (int)ySub + 22, 620, 14, juce::Justification::centredLeft, false);
+                     ? "SUB: NO FX = ON  -  own bus. Only the SUB FX above are applied (master FX on/off is ignored here)."
+                     : "SUB: NO FX = ON  -  own bus, straight to GAIN. Enable SUB FX buttons on the MAIN tab to add effects.",
+                   (int)tapX, (int)ySub + 22, 660, 14, juce::Justification::centredLeft, false);
     }
     else
     {
         g.setFont(juce::Font(juce::FontOptions(9.5f, juce::Font::bold)));
         g.setColour(WTColors::textDim);
-        g.drawText("SUB: NO FX = OFF  -  follows the same path as the wavetable",
-                   (int)subBox.getX(), (int)ySub + 22, 620, 14, juce::Justification::centredLeft, false);
+        g.drawText("SUB: NO FX = OFF  -  summed with the wavetable before FILTER, so it gets exactly the same effects.",
+                   (int)subBox.getX(), (int)ySub + 22, 660, 14, juce::Justification::centredLeft, false);
     }
 
     // ---- 区分けの注記 ----
@@ -1984,7 +2014,6 @@ void ConfigPanel::resized()
 
     placeKnob(trigRanSmoothK, trigRanSmoothL, 630, 30);
 
-    placeKnob(fmRatioK, fmRatioL, 900, 30);
 
     // ★ Ver2.0: スケール量子化
     scaleOn->setBounds(20, 158, 150, 26);
@@ -1996,5 +2025,4 @@ void ConfigPanel::resized()
 
 void ConfigPanel::applyModRings(const float* mn, const float* mx, const float* lv)
 {
-    WTUI::applyModRing(fmRatioK, mn[26], mx[26], lv[26]);
 }
