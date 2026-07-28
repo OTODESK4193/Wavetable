@@ -176,6 +176,11 @@ public:
             // ★ Ver2.2b: LFO / MSEG のカーブ表示用の再生位置
             for (int i = 0; i < 3; ++i) liveLfoPhase[(size_t)i].store(v->getLfoPhase(i), std::memory_order_relaxed);
             for (int i = 0; i < 2; ++i) liveMsegPhase[(size_t)i].store(v->getMsegPhase(i), std::memory_order_relaxed);
+            // ★ Ver2.2e: Mod Env のカーブ表示用
+            for (int i = 0; i < 3; ++i) {
+                liveModEnvValue[(size_t)i].store(v->getModEnvValue(i), std::memory_order_relaxed);
+                liveModEnvStage[(size_t)i].store(v->getModEnvStage(i), std::memory_order_relaxed);
+            }
         }
         else {
             // ★ Ver2.2: 発音していなくても Free の LFO / MSEG は回り続けている。
@@ -224,6 +229,15 @@ public:
     }
     float getLiveMsegPhase(int i) const noexcept {
         return (i >= 0 && i < 2) ? liveMsegPhase[(size_t)i].load(std::memory_order_relaxed) : 0.0f;
+    }
+
+    // ★ Ver2.2e: Mod Env はトリガーでしか動かないので、発音していないときは
+    //   最後の値をそのまま保持する（LFO の Retrig / OneShot と同じ扱い）。
+    float getLiveModEnvValue(int i) const noexcept {
+        return (i >= 0 && i < 3) ? liveModEnvValue[(size_t)i].load(std::memory_order_relaxed) : 0.0f;
+    }
+    int getLiveModEnvStage(int i) const noexcept {
+        return (i >= 0 && i < 3) ? liveModEnvStage[(size_t)i].load(std::memory_order_relaxed) : 0;
     }
 
     // ★ Ver2.0: GUI スレッドから読む（表示専用。ロックフリー）
@@ -323,5 +337,8 @@ private:
     std::array<std::atomic<float>, 2> liveMsegPhase = {};
     std::array<float, 3> idleLfoPhase = { 0.0f };
     std::array<float, 2> idleMsegPhase = { 0.0f };
+    // ★ Ver2.2e: Mod Env（発音していないときは更新しない = 最後の値を保持）
+    std::array<std::atomic<float>, 3> liveModEnvValue = {};
+    std::array<std::atomic<int>, 3>   liveModEnvStage = {};
     std::atomic<float> liveFltEnvA { 0.0f }, liveFltEnvB { 0.0f };
 };

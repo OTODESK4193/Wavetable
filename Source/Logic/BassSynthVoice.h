@@ -87,6 +87,7 @@ struct VoiceParams {
     std::atomic<float>* pShpBit = nullptr;
 
     std::array<std::atomic<float>*, 3> pModOn, pModAtk, pModDec, pModSus, pModRel, pModAmt;
+    std::array<std::atomic<float>*, 3> pModSpeed; // ★ Ver2.2e
     std::array<std::atomic<float>*, 3> pLfoOn, pLfoWave, pLfoSync, pLfoRate, pLfoBeat, pLfoAmt, pLfoTrig;
     std::array<std::atomic<float>*, 2> pMsegOn, pMsegSync, pMsegRate, pMsegBeat, pMsegAmt, pMsegTrig;
     std::array<std::atomic<float>*, 2> pMsegLoop; // ★ Ver2.2b
@@ -408,7 +409,14 @@ public:
         filterEnvB.setParameters(p.pFAtkB->load(std::memory_order_relaxed), p.pFDecB->load(std::memory_order_relaxed), p.pFSusB->load(std::memory_order_relaxed), p.pFRelB->load(std::memory_order_relaxed));
 
         for (int i = 0; i < 3; ++i) {
-            modEnvs[i].setParameters(p.pModAtk[i]->load(), p.pModDec[i]->load(), p.pModSus[i]->load(), p.pModRel[i]->load());
+            // ★ Ver2.2e: SPEED で A / D / R の時間をまとめて割る（大きいほど速い）
+            const float spd = (p.pModSpeed[i] != nullptr)
+                            ? juce::jlimit(0.25f, 8.0f, p.pModSpeed[i]->load()) : 1.0f;
+            const float invSpd = 1.0f / spd;
+            modEnvs[i].setParameters(juce::jmax(1.0e-4f, p.pModAtk[i]->load() * invSpd),
+                                     juce::jmax(1.0e-4f, p.pModDec[i]->load() * invSpd),
+                                     p.pModSus[i]->load(),
+                                     juce::jmax(1.0e-4f, p.pModRel[i]->load() * invSpd));
         }
         for (int i = 0; i < 2; ++i) {
             msegs[i].setParameters(p.pMsegSync[i]->load() > 0.5f, p.pMsegRate[i]->load(), (int)p.pMsegBeat[i]->load(), p.pMsegAmt[i]->load(), (int)p.pMsegTrig[i]->load(),
@@ -848,6 +856,9 @@ public:
 
     // ★ Ver2.2b: GUI のカーブ表示用。位相だけ渡せば形は GUI 側で描ける。
     float getLfoPhase(int i)  const noexcept { return (float)lfos[(size_t)i].getPhase(); }
+    // ★ Ver2.2e: Mod Env のカーブ表示用
+    float getModEnvValue(int i) const noexcept { return modEnvs[(size_t)i].getCurrentValue(); }
+    int   getModEnvStage(int i) const noexcept { return modEnvs[(size_t)i].getStateIndex(); }
     float getMsegPhase(int i) const noexcept { return (float)msegs[(size_t)i].getPhase(); }
     float getLastFilterEnvA() const noexcept { return lastFltEnvA; }
     float getLastFilterEnvB() const noexcept { return lastFltEnvB; }

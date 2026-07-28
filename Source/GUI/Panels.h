@@ -49,6 +49,9 @@ private:
     // SUB
     GlowToggle subOn { "SUB" };
     GlowToggle subBypassFx { "NO FX" }; // ★Ver2.0 サブを FX チェーンから外す
+    // ★ Ver2.2e: NO FX が ON のとき、どの効果をサブへ掛け戻すかを個別に選ぶ
+    GlowToggle subBypCho { "CHORUS" }, subBypDly { "DELAY" }, subBypRev { "REVERB" };
+    GlowToggle subBypAmp { "AMP" },    subBypOtt { "OTT" },   subBypSth { "SOOTHE" };
     juce::ComboBox subWaveC; juce::Label subWaveL;
     ValueKnob subVolK, subPitchK;
     juce::Label subVolL, subPitchL;
@@ -228,6 +231,33 @@ private:
 // ==========================================
 // ENV : Mod Envelope 3 基
 // ==========================================
+// ==========================================
+// ★ Ver2.2e: Mod Envelope の ADSR カーブと現在位置を表示する
+//
+//   LFO のカーブ表示と同じ考え方。エンベロープは位相ではなく「区間 + 値」で
+//   進むため、区間（Attack / Decay / Sustain / Release）と現在値から
+//   カーブ上の位置を逆算してドットを置く。
+//   エンベロープはトリガーでしか動かないので、発音していないときは
+//   最後の位置で止まる（＝トリガー毎に一度だけ動く）。
+// ==========================================
+class EnvCurveDisplay : public juce::Component
+{
+public:
+    EnvCurveDisplay() { setInterceptsMouseClicks(false, false); }
+
+    // a/d/r は秒、s と amount は 0..1、speed は時間の倍率
+    void setShape(float a, float d, float s, float r, float speed, float amount, bool isOn);
+    // stage: 0=Idle 1=Declick 2=Attack 3=Decay 4=Sustain 5=Release
+    void setLive(float value, int stage);
+    void paint(juce::Graphics& g) override;
+
+private:
+    float atk = 0.01f, dec = 0.2f, sus = 0.5f, rel = 0.3f, spd = 1.0f, amt = 1.0f;
+    bool  on = true;
+    float liveValue = 0.0f;
+    int   liveStage = 0;
+};
+
 class EnvPanel : public WTPanel
 {
 public:
@@ -236,12 +266,16 @@ public:
     void paint(juce::Graphics& g) override;
     void resized() override;
 
+    // ★ Ver2.2e: エディタのタイマーから毎フレーム呼ばれる（表示専用）
+    void updateCurves(const float* values, const int* stages);
+
 private:
     struct EnvUI
     {
         std::unique_ptr<GlowToggle> onBtn;
-        ValueKnob   a, d, s, r, amt;
-        juce::Label aL, dL, sL, rL, amtL;
+        ValueKnob   a, d, s, r, amt, speed; // ★ Ver2.2e SPEED
+        juce::Label aL, dL, sL, rL, amtL, speedL;
+        EnvCurveDisplay curve;              // ★ Ver2.2e
     };
     std::array<EnvUI, 3> envs;
 };
@@ -422,6 +456,7 @@ private:
     juce::Label scaleKeyL, scaleTypeL;
     juce::String scaleNotesText;
     int lastScaleKey = -1, lastScaleType = -1;
+    int lastFlowBits = -1; // ★ Ver2.2e フロー図の再描画判定
 
     juce::ComboBox themeC; juce::Label themeL;
 };

@@ -124,7 +124,8 @@ namespace WTUI
 
         // --- その他 ---
         if (id == "shp_bit") return Unit::Bit;
-        if (id == "dist_drive" || id == "shp_rate" || id == "osc_fm_ratio") return Unit::Ratio;
+        if (id == "dist_drive" || id == "shp_rate" || id == "osc_fm_ratio"
+            || id == "mod1_speed" || id == "mod2_speed" || id == "mod3_speed") return Unit::Ratio;
         if (id == "osc_uni" || id == "max_voices" || id == "cfg_velgate_n") return Unit::Int;
         if (id == "osc_fm" || id == "color_spread") return Unit::Num2;
 

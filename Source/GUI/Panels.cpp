@@ -82,6 +82,13 @@ MainPanel::MainPanel(juce::AudioProcessorValueTreeState& vts) : WTPanel(vts)
     addToggle(subOn, "sub_on", env);
     // ★ Ver2.0: ON でサブがフィルター / COLOR / OTT / Soothe / FX をすべて迂回する
     addToggle(subBypassFx, "sub_bypass_fx", env);
+    // ★ Ver2.2e: 個別バイパス（ON = その効果をサブに掛けない）
+    addToggle(subBypCho, "sub_byp_cho", env);
+    addToggle(subBypDly, "sub_byp_dly", env);
+    addToggle(subBypRev, "sub_byp_rev", env);
+    addToggle(subBypAmp, "sub_byp_amp", env);
+    addToggle(subBypOtt, "sub_byp_ott", env);
+    addToggle(subBypSth, "sub_byp_sth", env);
     addCombo(subWaveC, subWaveL, "WAVE", kSubWav, "sub_wave");
     addKnob(subVolK,   subVolL,   "LEVEL", "sub_vol",   env);
     addKnob(subPitchK, subPitchL, "PITCH", "sub_pitch", env);
@@ -132,8 +139,14 @@ void MainPanel::paint(juce::Graphics& g)
 
     // ★ FX BYPASS は「グローバルの FX チェーン」を切るもので、SUB OSC 専用ではない。
     //   誤解を避けるため (GLOBAL) を明記する。
-    drawSection(g, "SUB OSC",     20, kMainHeadY[3], 320, WTColors::accentEnv);
-    drawSection(g, "PERFORMANCE", 390, kMainHeadY[3], 750, WTColors::accentMaster);
+    // ★ Ver2.2e: SUB を広げて個別バイパスを収め、PERFORMANCE を右へ寄せた
+    drawSection(g, "SUB OSC",     20, kMainHeadY[3], 560, WTColors::accentEnv);
+    drawSection(g, "PERFORMANCE", 600, kMainHeadY[3], 560, WTColors::accentMaster);
+
+    g.setColour(WTColors::textDim.withAlpha(0.65f));
+    g.setFont(juce::Font(juce::FontOptions(9.5f)));
+    g.drawText("NO FX = route SUB past FILTER / COLOR. The six buttons then bypass each master effect.",
+               344, kMainHeadY[3] + 92, 240, 12, juce::Justification::centredLeft);
 }
 
 void MainPanel::resized()
@@ -193,7 +206,18 @@ void MainPanel::resized()
     placeKnob(subVolK,   subVolL,   186, r4);
     placeKnob(subPitchK, subPitchL, 186 + kKnobW, r4);
 
-    int px = 390;
+    // ★ Ver2.2e: 個別バイパス（3 列 x 2 行）
+    {
+        const int bx = 344, bw = 70, bpitch = 76;
+        subBypCho.setBounds(bx,              r4 + 6,  bw, 24);
+        subBypDly.setBounds(bx + bpitch,     r4 + 6,  bw, 24);
+        subBypRev.setBounds(bx + bpitch * 2, r4 + 6,  bw, 24);
+        subBypAmp.setBounds(bx,              r4 + 36, bw, 24);
+        subBypOtt.setBounds(bx + bpitch,     r4 + 36, bw, 24);
+        subBypSth.setBounds(bx + bpitch * 2, r4 + 36, bw, 24);
+    }
+
+    int px = 600;
     placeKnob(gainK,    gainL,    px, r4); px += kKnobW;
     placeKnob(mPitchK,  mPitchL,  px, r4); px += kKnobW;
     placeKnob(polyK,    polyL,    px, r4); px += kKnobW;
@@ -953,8 +977,145 @@ EnvPanel::EnvPanel(juce::AudioProcessorValueTreeState& vts) : WTPanel(vts)
         addKnob(u.d,   u.dL,   "D",      pfx + "dec", env);
         addKnob(u.s,   u.sL,   "S",      pfx + "sus", env);
         addKnob(u.r,   u.rL,   "R",      pfx + "rel", env);
+        // ★ Ver2.2e: SPEED は A / D / R の時間をまとめて割る倍率
+        addKnob(u.speed, u.speedL, "SPEED", pfx + "speed", env);
         addKnob(u.amt, u.amtL, "AMOUNT", pfx + "amt", env);
+
+        addAndMakeVisible(u.curve); // ★ Ver2.2e
     }
+}
+
+// ★ Ver2.2e: カーブ表示の更新（エディタのタイマーから毎フレーム）
+void EnvPanel::updateCurves(const float* values, const int* stages)
+{
+    if (!isVisible()) return;
+
+    for (int i = 0; i < 3; ++i)
+    {
+        const juce::String pfx = "mod" + juce::String(i + 1) + "_";
+        auto get = [&](const char* id) { return apvts.getRawParameterValue(pfx + id)->load(); };
+
+        envs[(size_t)i].curve.setShape(get("atk"), get("dec"), get("sus"), get("rel"),
+                                       get("speed"), get("amt"), get("on") > 0.5f);
+        envs[(size_t)i].curve.setLive(values[i], stages[i]);
+    }
+}
+
+// ==========================================================================
+// EnvCurveDisplay
+// ==========================================================================
+void EnvCurveDisplay::setShape(float a, float d, float s, float r, float speed, float amount, bool isOn)
+{
+    if (std::abs(a - atk) < 1.0e-6f && std::abs(d - dec) < 1.0e-6f && std::abs(s - sus) < 1.0e-6f
+        && std::abs(r - rel) < 1.0e-6f && std::abs(speed - spd) < 1.0e-6f
+        && std::abs(amount - amt) < 1.0e-6f && isOn == on) return;
+
+    atk = a; dec = d; sus = s; rel = r; spd = juce::jmax(0.01f, speed); amt = amount; on = isOn;
+    repaint();
+}
+
+void EnvCurveDisplay::setLive(float value, int stage)
+{
+    if (std::abs(value - liveValue) < 0.002f && stage == liveStage) return;
+    liveValue = value; liveStage = stage;
+    repaint();
+}
+
+void EnvCurveDisplay::paint(juce::Graphics& g)
+{
+    auto r = getLocalBounds().toFloat().reduced(1.0f);
+    if (r.getWidth() < 24.0f || r.getHeight() < 16.0f) return;
+
+    const auto accent = on ? WTColors::accentEnv : WTColors::grid;
+
+    g.setColour(WTColors::text.withAlpha(0.035f));
+    g.fillRoundedRectangle(r, 5.0f);
+    g.setColour(WTColors::panelLine);
+    g.drawRoundedRectangle(r.reduced(0.5f), 5.0f, 1.0f);
+
+    auto plot = r.reduced(8.0f, 10.0f);
+    const float yTop = plot.getY(), yBot = plot.getBottom();
+    auto valToY = [&](float v) { return yBot - juce::jlimit(0.0f, 1.0f, v) * (yBot - yTop); };
+
+    // SPEED を反映した実時間。横幅の配分は
+    // A : D : Sustain の平坦部 : R = 実時間の比（Sustain は固定幅）を使う。
+    const float invSpd = 1.0f / spd;
+    const float ta = juce::jmax(1.0e-4f, atk * invSpd);
+    const float td = juce::jmax(1.0e-4f, dec * invSpd);
+    const float tr = juce::jmax(1.0e-4f, rel * invSpd);
+    const float total = ta + td + tr;
+
+    const float susW = plot.getWidth() * 0.22f;          // Sustain の平坦部は固定幅
+    const float envW = plot.getWidth() - susW;
+    const float xA = plot.getX() + envW * (ta / total);
+    const float xD = xA + envW * (td / total);
+    const float xS = xD + susW;
+    const float xR = plot.getRight();
+
+    const float yZero = valToY(0.0f), yPeak = valToY(1.0f), ySus = valToY(sus);
+
+    juce::Path p;
+    p.startNewSubPath(plot.getX(), yZero);
+    p.lineTo(xA, yPeak);
+    p.lineTo(xD, ySus);
+    p.lineTo(xS, ySus);
+    p.lineTo(xR, yZero);
+
+    // AMOUNT で実際に届く範囲を薄く塗る
+    const float d01 = juce::jlimit(0.0f, 1.0f, amt);
+    if (d01 > 0.001f)
+    {
+        g.setColour(accent.withAlpha(0.07f));
+        g.fillRect(plot.getX(), valToY(d01), plot.getWidth(), yBot - valToY(d01));
+    }
+
+    g.setColour(WTColors::text.withAlpha(0.12f));
+    g.drawHorizontalLine((int)yZero, plot.getX(), plot.getRight());
+
+    g.setColour(accent.withAlpha(0.22f));
+    g.strokePath(p, juce::PathStrokeType(4.0f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+    g.setColour(accent.withAlpha(on ? 0.95f : 0.5f));
+    g.strokePath(p, juce::PathStrokeType(1.6f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+
+    // 区間の境目
+    g.setColour(WTColors::text.withAlpha(0.10f));
+    g.drawVerticalLine((int)xA, yTop, yBot);
+    g.drawVerticalLine((int)xD, yTop, yBot);
+    g.drawVerticalLine((int)xS, yTop, yBot);
+
+    // ---- 再生ヘッド ----
+    //   エンベロープは位相を持たないので、区間と現在値から X を逆算する。
+    if (liveStage >= 2)
+    {
+        const float v = juce::jlimit(0.0f, 1.0f, liveValue);
+        float px = plot.getX();
+        switch (liveStage)
+        {
+            case 2: px = plot.getX() + (xA - plot.getX()) * v; break;                    // Attack: 0 -> 1
+            case 3: px = (sus < 0.999f) ? xA + (xD - xA) * juce::jlimit(0.0f, 1.0f, (1.0f - v) / juce::jmax(1.0e-4f, 1.0f - sus))
+                                        : xA; break;                                     // Decay: 1 -> S
+            case 4: px = xS; break;                                                      // Sustain
+            // Release は Sustain の平坦部の「終わり」(xS) から始まる。
+            // ここを xD 起点にすると Sustain -> Release でヘッドが左へ飛ぶ（検証で発覚）。
+            case 5: px = (sus > 0.001f) ? xS + (xR - xS) * juce::jlimit(0.0f, 1.0f, (sus - v) / juce::jmax(1.0e-4f, sus))
+                                        : xR; break;                                     // Release: S -> 0
+            default: break;
+        }
+        const float py = valToY(v);
+
+        g.setColour(juce::Colours::white.withAlpha(0.22f));
+        g.drawVerticalLine((int)px, yTop, yBot);
+        g.setColour(juce::Colours::white.withAlpha(0.30f));
+        g.fillEllipse(px - 5.0f, py - 5.0f, 10.0f, 10.0f);
+        g.setColour(juce::Colours::white);
+        g.fillEllipse(px - 2.6f, py - 2.6f, 5.2f, 5.2f);
+    }
+
+    // 現在値（AMOUNT 込みの実効値）
+    g.setFont(juce::Font(juce::FontOptions(9.5f, juce::Font::bold)));
+    g.setColour(WTColors::text.withAlpha(0.85f));
+    g.drawText(juce::String(liveValue * d01, 2), (int)r.getX() + 6, (int)r.getY() + 3, 46, 12,
+               juce::Justification::centredLeft, false);
 }
 
 void EnvPanel::paint(juce::Graphics& g)
@@ -982,8 +1143,12 @@ void EnvPanel::resized()
         placeKnob(u.a, u.aL, x, y + 18); x += kKnobW;
         placeKnob(u.d, u.dL, x, y + 18); x += kKnobW;
         placeKnob(u.s, u.sL, x, y + 18); x += kKnobW;
-        placeKnob(u.r, u.rL, x, y + 18); x += kKnobW + 24;
-        placeKnob(u.amt, u.amtL, x, y + 18);
+        placeKnob(u.r, u.rL, x, y + 18); x += kKnobW + 16;
+        placeKnob(u.speed, u.speedL, x, y + 18); x += kKnobW; // ★ Ver2.2e
+        placeKnob(u.amt,   u.amtL,   x, y + 18);
+
+        // ★ Ver2.2e: 右側の余白へ ADSR カーブと再生位置を表示
+        u.curve.setBounds(800, y + 12, getWidth() - 830, 96);
     }
 }
 
@@ -1590,6 +1755,20 @@ ConfigPanel::ConfigPanel(juce::AudioProcessorValueTreeState& vts) : WTPanel(vts)
 // ★ Ver2.0: 選択中の Key + Scale の構成音を表示する
 void ConfigPanel::panelTimerTick()
 {
+    // ★ Ver2.2e: SUB のルーティングが変わったらフロー図を描き直す
+    //   （6 個の個別バイパス + NO FX をビットにまとめて比較する）
+    int flowBits = (apvts.getRawParameterValue("sub_bypass_fx")->load() > 0.5f) ? 1 : 0;
+    static const char* kIds[6] = { "sub_byp_ott", "sub_byp_sth", "sub_byp_cho",
+                                   "sub_byp_dly", "sub_byp_rev", "sub_byp_amp" };
+    for (int i = 0; i < 6; ++i)
+        if (apvts.getRawParameterValue(kIds[i])->load() > 0.5f) flowBits |= (1 << (i + 1));
+
+    if (flowBits != lastFlowBits)
+    {
+        lastFlowBits = flowBits;
+        repaint(20, 286, getWidth() - 40, 150);
+    }
+
     const int key  = juce::jlimit(0, 11, (int)apvts.getRawParameterValue("scale_key")->load());
     const int type = juce::jlimit(0, ScaleQuantizer::numScales() - 1,
                                   (int)apvts.getRawParameterValue("scale_type")->load());
@@ -1738,25 +1917,53 @@ void ConfigPanel::drawSignalFlow(juce::Graphics& g, juce::Rectangle<int> area) c
 
     if (subNoFx)
     {
-        // NO FX: シェイパーの後で分岐し、GAIN の直前で合流する
+        // NO FX: シェイパーの後で分岐し、GAIN の直前で合流する。
+        // ★ Ver2.2e: 途中に「サブへ掛け戻す効果」を小さな箱で並べる。
         const float gainX = x - masterNodes[4].w - gap - masterNodes[3].w - gap + 10.0f;
+        const float tapX  = distX + 96.0f + 10.0f;
+
         g.setColour(cOsc.withAlpha(0.75f));
-        const float tapX = distX + 96.0f + 10.0f;
         g.drawLine(tapX, yMain + boxH * 0.5f, tapX, ySub, 1.4f);
-        arrow(tapX, ySub, gainX, ySub, cOsc);
+
+        // 有効になっている（＝バイパスされていない）効果だけを並べる。順序は本線と同じ。
+        struct SubFx { const char* id; const char* name; };
+        static const SubFx kSubFx[6] = {
+            { "sub_byp_ott", "OTT"    }, { "sub_byp_sth", "SOOTHE" },
+            { "sub_byp_cho", "CHORUS" }, { "sub_byp_dly", "DELAY"  },
+            { "sub_byp_rev", "REVERB" }, { "sub_byp_amp", "AMP"    }
+        };
+
+        float sx = tapX + 10.0f;
+        int   shown = 0;
+        for (const auto& f : kSubFx)
+        {
+            if (apvts.getRawParameterValue(f.id)->load() > 0.5f) continue; // バイパス中は描かない
+            const float w = 58.0f;
+            if (sx + w > gainX - 14.0f) break; // 収まらない場合は打ち切る
+            auto b = box(sx, w, ySub, f.name, cMst);
+            if (shown == 0) arrow(tapX, ySub, b.getX() - 2.0f, ySub, cOsc);
+            else            arrow(sx - 12.0f, ySub, b.getX() - 2.0f, ySub, cMst);
+            sx = b.getRight() + 12.0f;
+            ++shown;
+        }
+
+        arrow(shown > 0 ? sx - 12.0f : tapX, ySub, gainX, ySub, shown > 0 ? cMst : cOsc);
+        g.setColour(cOsc.withAlpha(0.75f));
         g.drawLine(gainX, ySub, gainX, yMain + boxH * 0.5f, 1.4f);
 
         g.setFont(juce::Font(juce::FontOptions(9.5f, juce::Font::bold)));
         g.setColour(cOsc);
-        g.drawText("SUB: NO FX = ON  (bypasses FILTER / COLOR / DYN / FX)",
-                   (int)tapX + 6, (int)ySub + 14, 460, 14, juce::Justification::centredLeft, false);
+        g.drawText(shown > 0
+                     ? "SUB: NO FX = ON  -  bypasses FILTER / COLOR, then the effects above are applied"
+                     : "SUB: NO FX = ON  -  bypasses FILTER / COLOR / DYN / FX (straight to GAIN)",
+                   (int)tapX, (int)ySub + 22, 620, 14, juce::Justification::centredLeft, false);
     }
     else
     {
         g.setFont(juce::Font(juce::FontOptions(9.5f, juce::Font::bold)));
         g.setColour(WTColors::textDim);
-        g.drawText("SUB: NO FX = OFF  (follows the same path as the wavetable)",
-                   (int)subBox.getX(), (int)ySub + 20, 460, 14, juce::Justification::centredLeft, false);
+        g.drawText("SUB: NO FX = OFF  -  follows the same path as the wavetable",
+                   (int)subBox.getX(), (int)ySub + 22, 620, 14, juce::Justification::centredLeft, false);
     }
 
     // ---- 区分けの注記 ----

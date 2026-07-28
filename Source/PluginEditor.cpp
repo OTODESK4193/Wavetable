@@ -490,6 +490,19 @@ void WavetableAudioProcessorEditor::timerCallback()
         lfoPanel.updateCurves(lfoPhases);
     }
 
+    // ★ Ver2.2e: Mod Env のカーブ表示。エンベロープはトリガーでしか動かないので、
+    //   発音していないときはプロセッサ側が最後の値を保持している。
+    if (envPanel.isVisible())
+    {
+        const float vals[3]  = { audioProcessor.getLiveModEnvValue(0),
+                                 audioProcessor.getLiveModEnvValue(1),
+                                 audioProcessor.getLiveModEnvValue(2) };
+        const int   stages[3] = { audioProcessor.getLiveModEnvStage(0),
+                                  audioProcessor.getLiveModEnvStage(1),
+                                  audioProcessor.getLiveModEnvStage(2) };
+        envPanel.updateCurves(vals, stages);
+    }
+
     mainPanel  .applyModRings(modMin, modMax, modLive);
     filterPanel.applyModRings(modMin, modMax, modLive);
     lfoPanel   .applyModRings(modMin, modMax, modLive);

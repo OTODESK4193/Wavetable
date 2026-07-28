@@ -91,6 +91,9 @@ public:
     // ★ Ver2.2b: LFO / MSEG のカーブ表示用の再生位置（0..1。表示専用・ロックフリー）
     float getLiveLfoPhase(int i) const noexcept { return voiceManager.getLiveLfoPhase(i); }
     float getLiveMsegPhase(int i) const noexcept { return voiceManager.getLiveMsegPhase(i); }
+    // ★ Ver2.2e: Mod Env のカーブ表示用（値 0..1 と ADSR のどの区間か）
+    float getLiveModEnvValue(int i) const noexcept { return voiceManager.getLiveModEnvValue(i); }
+    int   getLiveModEnvStage(int i) const noexcept { return voiceManager.getLiveModEnvStage(i); }
 
     // ★ Ver2.0: getActiveMidiNotes() は未使用かつ
     //   「オーディオスレッドが握るロックを GUI から奪う + vector のコピー」で
@@ -154,6 +157,25 @@ private:
     SimpleReverb fxReverb;
     AmpSim fxAmp; // ★Ver2.0
 
+    // ==========================================================================
+    // ★ Ver2.2e: SUB 専用バス用のエフェクト
+    //
+    //   SUB の NO FX が ON のとき、サブは専用バスへ分岐してマスターの
+    //   チェーンを迂回する。そのうえで「この効果だけはサブにも掛けたい」を
+    //   個別に選べるようにするため、専用のインスタンスをここに持つ。
+    //   Chorus / Delay / Reverb は状態を持つので本線と共有できない。
+    //
+    //   既定はすべてバイパスなので、使わない限り処理は一切走らない
+    //   （＝ CPU 追加コストはゼロ）。
+    // ==========================================================================
+    DimensionChorus  subChorus;
+    StereoDelay      subDelay;
+    SimpleReverb     subReverb;
+    AmpSim           subAmp;
+    OttMultiband     subOtt;
+    SootheResonance  subSoothe;
+    void processSubBusFx(juce::AudioBuffer<float>& sub, int numSamples);
+
     // ★ Ver2.0: SUB BYPASS FX 用のサブ専用バス（FX チェーンを迂回してマスター直前で合流）
     juce::AudioBuffer<float> subBusBuffer;
 
@@ -192,7 +214,11 @@ private:
     std::atomic<float>* pUni = nullptr; std::atomic<float>* pDetune = nullptr; std::atomic<float>* pWidth = nullptr; std::atomic<float>* pDrift = nullptr;
     std::atomic<float>* pDetuneMode = nullptr; // ★Ver2.0
     std::atomic<float>* pSubOn = nullptr; std::atomic<float>* pSubWave = nullptr; std::atomic<float>* pSubVol = nullptr; std::atomic<float>* pSubPitch = nullptr;
-    std::atomic<float>* pSubBypassFx = nullptr; // ★Ver2.0
+    std::atomic<float>* pSubBypassFx = nullptr;
+    // ★ Ver2.2f: SUB 専用バスへ個別に掛ける効果（本線の fx_*_on とは独立）
+    std::atomic<float>* pSubFxCho = nullptr; std::atomic<float>* pSubFxDly = nullptr;
+    std::atomic<float>* pSubFxRev = nullptr; std::atomic<float>* pSubFxAmp = nullptr;
+    std::atomic<float>* pSubFxOtt = nullptr; std::atomic<float>* pSubFxSth = nullptr; // ★Ver2.0
 
     std::atomic<float>* pFltAType = nullptr; std::atomic<float>* pFltACutoff = nullptr; std::atomic<float>* pFltAReso = nullptr;
     std::atomic<float>* pFltBType = nullptr; std::atomic<float>* pFltBCutoff = nullptr; std::atomic<float>* pFltBReso = nullptr;
@@ -245,6 +271,7 @@ private:
     std::atomic<float>* pColorTheme = nullptr; // ★Ver2.0 (プリセット保存から除外するため保持)
 
     std::array<std::atomic<float>*, 3> pModOn, pModAtk, pModDec, pModSus, pModRel, pModAmt;
+    std::array<std::atomic<float>*, 3> pModSpeed; // ★ Ver2.2e
     std::array<std::atomic<float>*, 3> pLfoOn, pLfoWave, pLfoSync, pLfoRate, pLfoBeat, pLfoAmt, pLfoTrig;
     std::array<std::atomic<float>*, 2> pMsegOn, pMsegSync, pMsegRate, pMsegBeat, pMsegAmt, pMsegTrig;
     std::array<std::atomic<float>*, 2> pMsegLoop; // ★ Ver2.2b

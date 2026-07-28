@@ -94,6 +94,11 @@ public:
 
     bool isActive() const { return state != State::Idle; }
 
+    // ★ Ver2.2e: GUI のカーブ表示用（読み出しのみ。処理には一切影響しない）
+    float getCurrentValue() const noexcept { return currentValue; }
+    //   0=Idle 1=Declick 2=Attack 3=Decay 4=Sustain 5=Release
+    int   getStateIndex()  const noexcept { return (int)state; }
+
 private:
     double sampleRate = 44100.0;
     State state = State::Idle;

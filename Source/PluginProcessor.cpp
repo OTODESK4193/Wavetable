@@ -26,6 +26,13 @@ WavetableAudioProcessor::WavetableAudioProcessor()
     pDetuneMode = apvts.getRawParameterValue("osc_detune_mode");
     pSubOn = apvts.getRawParameterValue("sub_on"); pSubWave = apvts.getRawParameterValue("sub_wave"); pSubVol = apvts.getRawParameterValue("sub_vol"); pSubPitch = apvts.getRawParameterValue("sub_pitch");
     pSubBypassFx = apvts.getRawParameterValue("sub_bypass_fx");
+    // ★ Ver2.2e
+    pSubFxCho = apvts.getRawParameterValue("sub_fx_cho");
+    pSubFxDly = apvts.getRawParameterValue("sub_fx_dly");
+    pSubFxRev = apvts.getRawParameterValue("sub_fx_rev");
+    pSubFxAmp = apvts.getRawParameterValue("sub_fx_amp");
+    pSubFxOtt = apvts.getRawParameterValue("sub_fx_ott");
+    pSubFxSth = apvts.getRawParameterValue("sub_fx_sth");
 
     pFltAType = apvts.getRawParameterValue("flt_a_type"); pFltACutoff = apvts.getRawParameterValue("flt_a_cutoff"); pFltAReso = apvts.getRawParameterValue("flt_a_res");
     pFltBType = apvts.getRawParameterValue("flt_b_type"); pFltBCutoff = apvts.getRawParameterValue("flt_b_cutoff"); pFltBReso = apvts.getRawParameterValue("flt_b_res");
@@ -95,6 +102,7 @@ WavetableAudioProcessor::WavetableAudioProcessor()
         pModAtk[i] = apvts.getRawParameterValue(ms + "atk"); pModDec[i] = apvts.getRawParameterValue(ms + "dec");
         pModSus[i] = apvts.getRawParameterValue(ms + "sus"); pModRel[i] = apvts.getRawParameterValue(ms + "rel");
         pModAmt[i] = apvts.getRawParameterValue(ms + "amt");
+        pModSpeed[i] = apvts.getRawParameterValue(ms + "speed"); // ★ Ver2.2e
 
         juce::String ls = "lfo" + juce::String(i + 1) + "_";
         pLfoOn[i] = apvts.getRawParameterValue(ls + "on");
@@ -154,6 +162,7 @@ WavetableAudioProcessor::WavetableAudioProcessor()
     for (int i = 0; i < 3; ++i) {
         vp.pModOn[i] = pModOn[i]; vp.pModAtk[i] = pModAtk[i]; vp.pModDec[i] = pModDec[i];
         vp.pModSus[i] = pModSus[i]; vp.pModRel[i] = pModRel[i]; vp.pModAmt[i] = pModAmt[i];
+        vp.pModSpeed[i] = pModSpeed[i]; // ★ Ver2.2e
         vp.pLfoOn[i] = pLfoOn[i]; vp.pLfoWave[i] = pLfoWave[i]; vp.pLfoSync[i] = pLfoSync[i];
         vp.pLfoRate[i] = pLfoRate[i]; vp.pLfoBeat[i] = pLfoBeat[i]; vp.pLfoAmt[i] = pLfoAmt[i];
         vp.pLfoTrig[i] = pLfoTrig[i];
@@ -233,6 +242,25 @@ juce::AudioProcessorValueTreeState::ParameterLayout WavetableAudioProcessor::cre
     // ★ Ver2.0: ON にするとサブはフィルター / COLOR / OTT / Soothe / FX をすべて迂回し、
     //   マスターゲイン直前で合流する。低域にリバーブやディレイを掛けたくないとき用。
     params.push_back(std::make_unique<juce::AudioParameterBool>("sub_bypass_fx", "Sub Bypass FX", true));
+    // ==========================================================================
+    // ★ Ver2.2f: SUB 専用バスに「掛ける」効果を個別に選ぶスイッチ。
+    //
+    //   Ver2.2e では "バイパス" という逆向きの意味にしていたうえ、
+    //   マスター側の fx_*_on が ON でないと効かない作りだった。そのため
+    //     「OSC には AMP を掛けず、SUB だけ AMP を通す」
+    //   が実現できなかった。ここは本線とは完全に独立したスイッチにする。
+    //
+    //   ON  = その効果をサブバスへ掛ける（マスター側の ON / OFF とは無関係）
+    //   OFF = 掛けない
+    //   既定はすべて OFF なので、従来と同じ「サブは素通しでゲインへ」になる。
+    //   ノブの値は FX タブのものを共用する。
+    // ==========================================================================
+    params.push_back(std::make_unique<juce::AudioParameterBool>("sub_fx_cho", "Sub FX Chorus", false));
+    params.push_back(std::make_unique<juce::AudioParameterBool>("sub_fx_dly", "Sub FX Delay",  false));
+    params.push_back(std::make_unique<juce::AudioParameterBool>("sub_fx_rev", "Sub FX Reverb", false));
+    params.push_back(std::make_unique<juce::AudioParameterBool>("sub_fx_amp", "Sub FX Amp",    false));
+    params.push_back(std::make_unique<juce::AudioParameterBool>("sub_fx_ott", "Sub FX OTT",    false));
+    params.push_back(std::make_unique<juce::AudioParameterBool>("sub_fx_sth", "Sub FX Soothe", false));
     params.push_back(std::make_unique<juce::AudioParameterFloat>("dist_drive", "Drive", 1.0f, 10.0f, 1.0f));
     params.push_back(std::make_unique<juce::AudioParameterFloat>("shp_amt", "Sine Shaper", 0.0f, 1.0f, 0.0f));
     params.push_back(std::make_unique<juce::AudioParameterFloat>("shp_bit", "Bit Depth", 1.0f, 24.0f, 24.0f));
@@ -389,6 +417,14 @@ juce::AudioProcessorValueTreeState::ParameterLayout WavetableAudioProcessor::cre
         params.push_back(std::make_unique<juce::AudioParameterFloat>(pfx + "sus", nm + "Sus", 0.0f, 1.0f, 0.5f));
         params.push_back(std::make_unique<juce::AudioParameterFloat>(pfx + "rel", nm + "Rel", attRange, 0.3f));
         params.push_back(std::make_unique<juce::AudioParameterFloat>(pfx + "amt", nm + "Amt", 0.0f, 1.0f, 1.0f));
+        // ★ Ver2.2e: SPEED。A / D / R の時間をまとめて割る倍率（大きいほど速い）。
+        //   対数レンジなので、どこを回しても 1 目盛りあたりの倍率が一定になる。
+        params.push_back(std::make_unique<juce::AudioParameterFloat>(pfx + "speed", nm + "Speed",
+            juce::NormalisableRange<float>(0.25f, 8.0f,
+                [](float lo, float hi, float v) { return lo * std::pow(hi / lo, v); },
+                [](float lo, float hi, float x) { return std::log(juce::jmax(lo, x) / lo) / std::log(hi / lo); },
+                [](float lo, float hi, float x) { return juce::jlimit(lo, hi, x); }),
+            1.0f));
     }
 
     // ==========================================================================
@@ -633,6 +669,20 @@ void WavetableAudioProcessor::prepareToPlay(double sampleRate, int samplesPerBlo
     fxReverb.prepare(sampleRate);
     fxAmp.prepare(sampleRate); // ★Ver2.0
 
+    // ★ Ver2.2e: SUB 専用バス用のエフェクト
+    subChorus.prepare(sampleRate);
+    subDelay.prepare(sampleRate);
+    subReverb.prepare(sampleRate);
+    subAmp.prepare(sampleRate);
+    {
+        juce::dsp::ProcessSpec spec;
+        spec.sampleRate = sampleRate;
+        spec.maximumBlockSize = (juce::uint32)juce::jmax(1, samplesPerBlock);
+        spec.numChannels = 2;
+        subOtt.prepare(spec);
+    }
+    subSoothe.prepare(sampleRate);
+
     double st = 0.02;
     smoothedGain.reset(sampleRate, st);
 
@@ -771,6 +821,90 @@ void WavetableAudioProcessor::publishIdleModsForDisplay()
         mp[m] = ((int)pMsegTrig[(size_t)m]->load(std::memory_order_relaxed) == 0)
                 ? (float)globalMsegs[(size_t)m].getPhase() : -1.0f;
     voiceManager.setIdleModPhases(lp, mp);
+}
+
+// ==============================================================================
+// ★ Ver2.2e: SUB 専用バスへ「個別に選ばれた」効果だけを掛ける
+//
+//   SUB の NO FX が ON のとき、サブはマスターのチェーンを迂回して
+//   ゲイン直前で合流する。そこへ「これだけは掛けたい」効果を戻すための処理。
+//   本線のインスタンスは状態（ディレイライン等）を持つので共有できず、
+//   専用インスタンスで独立に処理する。
+//
+//   バイパス（既定）のものは一切呼ばれないので、使わなければ CPU コストはゼロ。
+//   FX の並び順は本線と同じ fx_ord_* に従う。
+// ==============================================================================
+void WavetableAudioProcessor::processSubBusFx(juce::AudioBuffer<float>& subBuf, int numSamples)
+{
+    // ★ Ver2.2f: ここは本線の fx_*_on / ott_on / soothe_on を「見ない」。
+    //   マスター側の ON / OFF とは完全に独立したスイッチにすることで
+    //     ・OSC にはコーラスが掛かるが SUB には掛からない
+    //     ・OSC には AMP を掛けず、SUB だけ AMP を通す
+    //   の両方が作れるようになる。ノブの値は FX / DYN タブのものを共用する。
+    const bool useCho = pSubFxCho->load(std::memory_order_relaxed) > 0.5f;
+    const bool useDly = pSubFxDly->load(std::memory_order_relaxed) > 0.5f;
+    const bool useRev = pSubFxRev->load(std::memory_order_relaxed) > 0.5f;
+    const bool useAmp = pSubFxAmp->load(std::memory_order_relaxed) > 0.5f;
+    const bool useOtt = pSubFxOtt->load(std::memory_order_relaxed) > 0.5f;
+    const bool useSth = pSubFxSth->load(std::memory_order_relaxed) > 0.5f;
+
+    if (!useCho && !useDly && !useRev && !useAmp && !useOtt && !useSth) return; // 既定はここで抜ける
+
+    // --- DYN（OTT / Soothe）。本線と同じく FX より前に置く ---
+    if (useOtt) {
+        OttMultiband::Params op;
+        op.depth       = pOttDepth->load();
+        op.time        = pOttTime->load();
+        op.masterUp    = pOttUp->load();
+        op.masterDown  = pOttDown->load();
+        op.outGainDb   = pOttGain->load();
+        op.gateFloorDb = pOttGate->load();
+        op.xoverLo     = pOttXLo->load();
+        op.xoverHi     = pOttXHi->load();
+        for (int b = 0; b < 3; ++b) {
+            op.bandUp[b]     = pOttBandUp[(size_t)b]->load();
+            op.bandDown[b]   = pOttBandDn[(size_t)b]->load();
+            op.bandGainDb[b] = pOttBandGain[(size_t)b]->load();
+        }
+        subOtt.setParameters(op);
+        subOtt.process(subBuf);
+    }
+    if (useSth) {
+        subSoothe.setParameters(pSootheDepth->load(), pSootheSelectivity->load(),
+                                pSootheSharpness->load(), pSootheFocus->load());
+        subSoothe.process(subBuf);
+    }
+
+    auto* sl = subBuf.getWritePointer(0);
+    auto* sr = subBuf.getWritePointer(1);
+
+    auto runSubFx = [&](int e)
+    {
+        if (e == 0 && useCho) {
+            subChorus.setParameters(pChoMix->load(), pChoDepth->load(), pChoSpeed->load());
+            subChorus.processBlock(sl, sr, numSamples);
+        }
+        else if (e == 1 && useDly) {
+            subDelay.setParameters(pDlyTime->load(), pDlyFb->load(), pDlyMix->load(),
+                                   pDlyDamp->load(), pDlyPing->load() > 0.5f);
+            subDelay.processBlock(sl, sr, numSamples);
+        }
+        else if (e == 2 && useRev) {
+            subReverb.setParameters(pRevMix->load(), pRevSize->load(), pRevWidth->load(), pRevDecay->load());
+            subReverb.processBlock(sl, sr, numSamples);
+        }
+        else if (e == 3 && useAmp) {
+            subAmp.setParameters((int)pAmpType->load(), pAmpDrive->load(), pAmpMix->load());
+            subAmp.processBlock(sl, sr, numSamples);
+        }
+    };
+
+    bool done[kNumFxSlots] = {};
+    for (int s = 0; s < kNumFxSlots; ++s) {
+        const int e = juce::jlimit(0, kNumFxSlots - 1, (int)pFxOrd[s]->load(std::memory_order_relaxed));
+        if (!done[e]) { runSubFx(e); done[e] = true; }
+    }
+    for (int e = 0; e < kNumFxSlots; ++e) if (!done[e]) runSubFx(e);
 }
 
 void WavetableAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::MidiBuffer& midiMessages)
@@ -960,6 +1094,9 @@ void WavetableAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, juc
         if (!doneFx[e]) { runFx(e); doneFx[e] = true; }
     }
     for (int e = 0; e < kNumFxSlots; ++e) if (!doneFx[e]) runFx(e); // 重複時の漏れを最後に処理
+
+    // ★ Ver2.2e: サブバスへ「個別に選ばれた」効果だけを掛けてから合流する
+    processSubBusFx(subBusBuffer, numSamples);
 
     // ★ Ver2.0: FX を迂回したサブバスをここで合流させる（マスターゲインとリミッターは共通）
     {
