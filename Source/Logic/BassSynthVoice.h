@@ -133,6 +133,7 @@ public:
         spectralMorph.prepare(sampleRate, maxBlockSize);
         dualFilter.prepare(sampleRate, maxBlockSize);
         shaper.prepare(sampleRate);
+        subShaper.prepare(sampleRate); // ★ Ver2.2c
         ampEnv.setSampleRate(sampleRate);
         filterEnvA.setSampleRate(sampleRate);
         filterEnvB.setSampleRate(sampleRate);
@@ -727,18 +728,57 @@ public:
         }
 
         // CPU負荷対策: Morphが完全に0でないときのみリアルタイムFFTを実行
-        bool isSpA = (currentModeA >= 8 && currentModeA <= 13) && (std::abs(stft_aA) > 0.001f);
-        bool isSpB = (currentModeB >= 8 && currentModeB <= 13) && (std::abs(stft_aB) > 0.001f);
-        bool isSpC = (currentModeC >= 8 && currentModeC <= 13) && (std::abs(stft_aC) > 0.001f);
+        //
+        // ★ Ver2.2c 重大バグ修正:
+        //   ここはスペクトル系モードの範囲を 8..13 とベタ書きしていたため、
+        //   Ver2.2 で追加した 16 (Harm Shift) / 17 (Spec Gate) / 18 (Spec Mirror) が
+        //   この条件を通らず、spectralMorph.process() が一度も呼ばれていなかった。
+        //   表示側 (processSingleCycleForDisplay) は isSpectralMode() を使っていたため
+        //   「波形表示は変わるのに音は変わらない」という症状になっていた。
+        //   判定を SpectralMorphProcessor::isSpectralMode() に一本化して二重管理をやめる。
+        bool isSpA = SpectralMorphProcessor::isSpectralMode(currentModeA) && (std::abs(stft_aA) > 0.001f);
+        bool isSpB = SpectralMorphProcessor::isSpectralMode(currentModeB) && (std::abs(stft_aB) > 0.001f);
+        bool isSpC = SpectralMorphProcessor::isSpectralMode(currentModeC) && (std::abs(stft_aC) > 0.001f);
         if (isSpA || isSpB || isSpC) {
             spectralMorph.process(tempWavetableBuffer, currentModeA, stft_aA, stft_sA, currentModeB, stft_aB, stft_sB, currentModeC, stft_aC, stft_sC);
         }
 
-        // ボイス個別でウェーブシェーピング (Shaper) の処理
+        // ★ Ver2.0: ON のときサブはフィルターも FX も通さず、専用バスへ出す
+        const bool subBypass = p.pSubBypassFx->load(std::memory_order_relaxed) > 0.5f;
+
+        // ==================================================================
+        // ボイス個別でウェーブシェーピング (DISTORTION & SHAPER) の処理
+        //
+        // ★ Ver2.2c: サブオシレーターにもシェイパーが掛かるようにした。
+        //   従来はサブをシェイパーの「後ろ」で足していたため、
+        //   DRIVE / SHAPER / RATE / BITS がサブにまったく効いていなかった。
+        //   DISTORTION & SHAPER は MAIN タブのオシレーター段にあるもので、
+        //   SUB の "NO FX"（＝フィルター / COLOR / DYN / FX を迂回する設定）が
+        //   対象にしているチェーンには含まれない。よって NO FX の有無に関わらず掛ける。
+        //
+        //   NO FX が OFF のときはサブを先に混ぜて 1 回の処理で済ませる。
+        //   ON のときはサブが別バスへ行くので、状態（ビット/レート）を汚さないよう
+        //   専用のシェイパー・インスタンスで独立に処理する。
+        // ==================================================================
+        if (!subBypass) {
+            for (int i = 0; i < numSamples; ++i) {
+                wtL[i] += subLBuf[i];
+                wtR[i] += subRBuf[i];
+            }
+        }
+
         for (int i = 0; i < numSamples; ++i) {
             float sL = wtL[i]; float sR = wtR[i];
             shaper.processStereo(sL, sR, env[8][i], env[9][i], env[10][i], env[11][i], sL, sR);
             wtL[i] = sL; wtR[i] = sR;
+        }
+
+        if (subBypass) {
+            for (int i = 0; i < numSamples; ++i) {
+                float sL = subLBuf[i]; float sR = subRBuf[i];
+                subShaper.processStereo(sL, sR, env[8][i], env[9][i], env[10][i], env[11][i], sL, sR);
+                subLBuf[i] = sL; subRBuf[i] = sR;
+            }
         }
 
         // ボイス個別でフィルター (dualFilter) の処理
@@ -746,9 +786,6 @@ public:
         auto* outR = outputBuffer.getWritePointer(1);
         auto* subOutL = subOutBuffer.getWritePointer(0);
         auto* subOutR = subOutBuffer.getWritePointer(1);
-
-        // ★ Ver2.0: ON のときサブはフィルターも FX も通さず、専用バスへ出す
-        const bool subBypass = p.pSubBypassFx->load(std::memory_order_relaxed) > 0.5f;
 
         for (int i = 0; i < numSamples; ++i) {
             const float ccA = smoothedFltACutoff.getNextValue(), crA = smoothedFltAReso.getNextValue();
@@ -762,9 +799,9 @@ public:
             const float cutModB = env[5][i];
             const float resModB = env[6][i];
 
+            // ★ Ver2.2c: サブはシェイパー段で既に wtL/wtR へ混ぜてあるので、ここでは足さない
             float sL = wtL[i];
             float sR = wtR[i];
-            if (!subBypass) { sL += subLBuf[i]; sR += subRBuf[i]; }
 
             float mcA = ccA * std::exp2(cutModA * 8.0f); mcA += (fValA * env[17][i] * 10000.0f);
             float mcB = ccB * std::exp2(cutModB * 8.0f); mcB += (fValB * env[18][i] * 10000.0f);
@@ -832,6 +869,7 @@ private:
     SpectralMorphProcessor spectralMorph;
     DualFilterEngine dualFilter;
     SineShaper shaper;
+    SineShaper subShaper; // ★ Ver2.2c: SUB NO FX 時にサブへ独立に掛けるシェイパー
     
     AdsrEnvelope ampEnv, filterEnvA, filterEnvB;
     std::array<AdsrEnvelope, 3> modEnvs;

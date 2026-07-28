@@ -29,7 +29,8 @@ public:
     void resized() override;
 
 private:
-    enum class Tab { Main, Filter, Lfo, Mseg, Env, Matrix, Fx, Color, Dyn, Config };
+    // ★ Ver2.2c: 信号の流れ (… -> COLOR -> DYN -> FX -> Gain) に合わせてタブを並べ替えた
+    enum class Tab { Main, Filter, Lfo, Mseg, Env, Matrix, Color, Dyn, Fx, Config };
     static constexpr int kNumTabs = 10;
 
     void timerCallback() override;

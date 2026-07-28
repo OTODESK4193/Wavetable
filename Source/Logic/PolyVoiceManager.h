@@ -187,9 +187,15 @@ public:
                 liveDestMods[(size_t)d].store(idleDestMods[(size_t)d], std::memory_order_relaxed);
             liveFltEnvA.store(0.0f, std::memory_order_relaxed);
             liveFltEnvB.store(0.0f, std::memory_order_relaxed);
-            // 発音していないときはグローバル・クロックの位置を見せる
-            for (int i = 0; i < 3; ++i) liveLfoPhase[(size_t)i].store(idleLfoPhase[(size_t)i], std::memory_order_relaxed);
-            for (int i = 0; i < 2; ++i) liveMsegPhase[(size_t)i].store(idleMsegPhase[(size_t)i], std::memory_order_relaxed);
+            // ★ Ver2.2c: 発音していないとき、TRIG = Free ならグローバル・クロックの
+            //   位置を見せる。Retrig / OneShot は負の値が渡ってくるので更新せず、
+            //   最後にトリガーされたときの位置をそのまま保持する。
+            for (int i = 0; i < 3; ++i)
+                if (idleLfoPhase[(size_t)i] >= 0.0f)
+                    liveLfoPhase[(size_t)i].store(idleLfoPhase[(size_t)i], std::memory_order_relaxed);
+            for (int i = 0; i < 2; ++i)
+                if (idleMsegPhase[(size_t)i] >= 0.0f)
+                    liveMsegPhase[(size_t)i].store(idleMsegPhase[(size_t)i], std::memory_order_relaxed);
         }
 
         // 固定ヘッドルームゲインの適用（ブロック境界のゲイン不連続クリックノイズを100%防止）

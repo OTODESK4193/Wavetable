@@ -15,7 +15,8 @@ namespace
     constexpr int kTabStep = 100;
     constexpr int kPanelY  = 350;
 
-    const char* kTabNames[] = { "MAIN", "FILTER", "LFO", "MSEG", "ENV", "MATRIX", "FX", "COLOR", "DYN", "CONFIG" };
+    // ★ Ver2.2c: 実際の信号順に合わせた並び
+    const char* kTabNames[] = { "MAIN", "FILTER", "LFO", "MSEG", "ENV", "MATRIX", "COLOR", "DYN", "FX", "CONFIG" };
 
     juce::Colour tabAccent(int i)
     {

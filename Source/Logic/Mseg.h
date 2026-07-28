@@ -92,6 +92,11 @@ public:
 
     void noteOn(bool isLegato = false, const Mseg* globalRef = nullptr) {
         if (isLegato) return;
+
+        // ★ Ver2.2c: LOOP OFF で一度終端まで行ったあとも、
+        //   新しいノートで必ず走り直せるようにフラグを落とす。
+        oneShotDone = false;
+
         if (trigMode == 0) {
             // Free: 位相はリセットしないが、グローバル・クロックへは合わせる
             if (globalRef != nullptr) syncToGlobal(*globalRef);
@@ -99,7 +104,6 @@ public:
         }
 
         phase = 0.0;
-        oneShotDone = false;
     }
 
     inline float getNextSample(double bpm) {
@@ -108,16 +112,21 @@ public:
             activeState = pendingState;
         }
 
-        // ★ Ver2.2b: LOOP が ON なら OneShot でも止めない（LFO と同じ挙動）
-        if (!loop && trigMode == 2 && oneShotDone) {
-            return evaluateMseg(1.0f) * depth; // One-Shot 完了時は終端の値を維持
+        // ★ Ver2.2c: LOOP を「周回するか否か」の唯一のスイッチにした。
+        //   Ver2.2b では TRIG = OneShot のときにしか効かなかったため、
+        //   Free / Retrig で LOOP を切り替えても違いが出なかった。
+        //     LOOP ON  : 何周でも回り続ける（LFO と同じ）
+        //     LOOP OFF : 1 周して終端の値を保持する（エンベロープと同じ）
+        //   TRIG は「ノートオンで位相を 0 に戻すかどうか」だけを決める。
+        if (!loop && oneShotDone) {
+            return evaluateMseg(1.0f) * depth;
         }
 
         // ★ Ver2.2: Lfo と同じく位相の累積は double（float だと長時間でドリフトする）
         phase += static_cast<double>(currentFreq(bpm)) / sampleRate;
 
         if (phase >= 1.0) {
-            if (!loop && trigMode == 2) {
+            if (!loop) {
                 phase = 1.0;
                 oneShotDone = true;
             }

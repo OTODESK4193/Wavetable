@@ -1631,6 +1631,141 @@ void ConfigPanel::paint(juce::Graphics& g)
                700, 236, 460, 16, juce::Justification::centredLeft);
     g.drawText("Reopen the plugin window if some elements keep the previous colours.",
                700, 252, 460, 16, juce::Justification::centredLeft);
+
+    drawSignalFlow(g, { 20, 286, getWidth() - 40, 150 });
+}
+
+// ==========================================================================
+// ★ Ver2.2c: シグナルフローの図示
+//
+//   実際の処理順（BassSynthVoice::renderNextBlock と
+//   WavetableAudioProcessor::processBlock）をそのまま図にしたもの。
+//
+//     [ボイス毎]  WT OSC -> MORPH -> DIST/SHAPER -> FILTER A/B
+//                 SUB OSC ---------^        （NO FX が ON なら FILTER を迂回）
+//     [マスター]  -> COLOR -> DYN(OTT/Soothe) -> FX -> GAIN -> LIMITER
+//
+//   タブの並びもこの順に合わせてある（MAIN / FILTER / … / COLOR / DYN / FX）。
+// ==========================================================================
+void ConfigPanel::drawSignalFlow(juce::Graphics& g, juce::Rectangle<int> area) const
+{
+    const bool subNoFx = apvts.getRawParameterValue("sub_bypass_fx")->load() > 0.5f;
+
+    drawSection(g, "SIGNAL FLOW", area.getX(), area.getY(), area.getWidth(), WTColors::accentMaster);
+
+    const auto r = area.withTrimmedTop(24).toFloat();
+    const float boxH = 26.0f;
+    const float yMain = r.getY() + 26.0f;   // メイン経路
+    const float ySub  = r.getY() + 78.0f;   // サブ経路
+
+    auto box = [&](float x, float w, float y, const char* txt, juce::Colour col)
+    {
+        juce::Rectangle<float> b(x, y - boxH * 0.5f, w, boxH);
+        g.setColour(col.withAlpha(0.18f));
+        g.fillRoundedRectangle(b, 5.0f);
+        g.setColour(col);
+        g.drawRoundedRectangle(b.reduced(0.5f), 5.0f, 1.0f);
+        g.setFont(juce::Font(juce::FontOptions(10.0f, juce::Font::bold)));
+        g.setColour(WTColors::text);
+        g.drawText(txt, b, juce::Justification::centred, false);
+        return b;
+    };
+
+    auto arrow = [&](float x1, float y1, float x2, float y2, juce::Colour col)
+    {
+        g.setColour(col.withAlpha(0.8f));
+        g.drawLine(x1, y1, x2, y2, 1.6f);
+
+        // 水平で右向きのときだけ矢印の頭を付ける
+        if (std::abs(y2 - y1) < 0.5f && x2 > x1)
+        {
+            juce::Path head;
+            head.addTriangle(x2, y2, x2 - 5.0f, y2 - 3.2f, x2 - 5.0f, y2 + 3.2f);
+            g.fillPath(head);
+        }
+    };
+
+    const auto cOsc = WTColors::accentOsc;
+    const auto cFlt = WTColors::accentFilter;
+    const auto cMst = WTColors::accentMaster;
+
+    // ---- ボイス段（1 ノートごとに独立して処理される）----
+    const float x0 = r.getX() + 4.0f;
+    const float w1 = 88.0f, gap = 26.0f;
+
+    struct Node { const char* name; float w; juce::Colour col; };
+    const Node voiceNodes[4] = {
+        { "WT OSC",      w1,   cOsc },
+        { "MORPH",       76.0f, cOsc },
+        { "DIST/SHAPER", 96.0f, cOsc },
+        { "FILTER A/B",  88.0f, cFlt }
+    };
+
+    float x = x0;
+    float lastRight = x;
+    for (int i = 0; i < 4; ++i)
+    {
+        auto b = box(x, voiceNodes[i].w, yMain, voiceNodes[i].name, voiceNodes[i].col);
+        if (i > 0) arrow(lastRight, yMain, b.getX() - 2.0f, yMain, voiceNodes[i].col);
+        lastRight = b.getRight() + 2.0f;
+        x = b.getRight() + gap;
+    }
+
+    // ---- マスター段（全ボイスをミックスしたあと 1 回だけ）----
+    const Node masterNodes[5] = {
+        { "COLOR",   68.0f, cMst },
+        { "DYN",     58.0f, cMst },
+        { "FX",      48.0f, cMst },
+        { "GAIN",    56.0f, cMst },
+        { "LIMITER", 72.0f, cMst }
+    };
+    for (int i = 0; i < 5; ++i)
+    {
+        auto b = box(x, masterNodes[i].w, yMain, masterNodes[i].name, masterNodes[i].col);
+        arrow(lastRight, yMain, b.getX() - 2.0f, yMain, cMst);
+        lastRight = b.getRight() + 2.0f;
+        x = b.getRight() + gap;
+    }
+
+    // ---- SUB OSC の経路 ----
+    auto subBox = box(x0, w1, ySub, "SUB OSC", cOsc);
+    const float distX = x0 + w1 + gap + 76.0f + gap; // DIST/SHAPER の左端
+
+    // SUB -> DIST/SHAPER（NO FX の有無に関わらず必ず通る）
+    arrow(subBox.getRight() + 2.0f, ySub, distX + 46.0f, ySub, cOsc);
+    g.setColour(cOsc.withAlpha(0.8f));
+    g.drawLine(distX + 46.0f, ySub, distX + 46.0f, yMain + boxH * 0.5f, 1.6f);
+
+    if (subNoFx)
+    {
+        // NO FX: シェイパーの後で分岐し、GAIN の直前で合流する
+        const float gainX = x - masterNodes[4].w - gap - masterNodes[3].w - gap + 10.0f;
+        g.setColour(cOsc.withAlpha(0.75f));
+        const float tapX = distX + 96.0f + 10.0f;
+        g.drawLine(tapX, yMain + boxH * 0.5f, tapX, ySub, 1.4f);
+        arrow(tapX, ySub, gainX, ySub, cOsc);
+        g.drawLine(gainX, ySub, gainX, yMain + boxH * 0.5f, 1.4f);
+
+        g.setFont(juce::Font(juce::FontOptions(9.5f, juce::Font::bold)));
+        g.setColour(cOsc);
+        g.drawText("SUB: NO FX = ON  (bypasses FILTER / COLOR / DYN / FX)",
+                   (int)tapX + 6, (int)ySub + 14, 460, 14, juce::Justification::centredLeft, false);
+    }
+    else
+    {
+        g.setFont(juce::Font(juce::FontOptions(9.5f, juce::Font::bold)));
+        g.setColour(WTColors::textDim);
+        g.drawText("SUB: NO FX = OFF  (follows the same path as the wavetable)",
+                   (int)subBox.getX(), (int)ySub + 20, 460, 14, juce::Justification::centredLeft, false);
+    }
+
+    // ---- 区分けの注記 ----
+    g.setFont(juce::Font(juce::FontOptions(9.0f, juce::Font::bold)));
+    g.setColour(WTColors::textDim.withAlpha(0.75f));
+    g.drawText("PER VOICE", (int)x0, (int)yMain - 34, 200, 12, juce::Justification::centredLeft, false);
+    const float mstX = x0 + w1 + 76.0f + 96.0f + 88.0f + gap * 4.0f;
+    g.drawText("MASTER (once per block)", (int)mstX, (int)yMain - 34, 260, 12,
+               juce::Justification::centredLeft, false);
 }
 
 void ConfigPanel::resized()

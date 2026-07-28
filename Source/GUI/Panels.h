@@ -410,6 +410,8 @@ public:
     void applyModRings(const float* minD, const float* maxD, const float* live);
 
 private:
+    void drawSignalFlow(juce::Graphics& g, juce::Rectangle<int> area) const; // ★ Ver2.2c
+
     ValueKnob velSmoothK, velGateNK, velGateSmoothK, trigRanSmoothK, fmRatioK;
     juce::Label velSmoothL, velGateNL, velGateSmoothL, trigRanSmoothL, fmRatioL;
 

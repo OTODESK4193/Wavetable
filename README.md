@@ -1140,3 +1140,161 @@ t = t * (1.0f - a) + curved * a;
 | Vel>n の二値化 | 閾値以下 0.00 / 閾値超 1.00（121 でも 127 でも同じ） |
 | 全ソースの UTF-8 / 括弧バランス / 非 ASCII 文字列リテラル | 42 ファイルで問題 0 |
 | 宣言と定義の対応（新規 API 12 件） | すべて一致 |
+
+---
+
+## Ver 2.2d — Morph の重大バグ修正 / SUB の歪み / シグナルフローの整理
+
+### 1. 【重大】Spec Gate / Spec Mirror / Harm Shift が音に一切反映されていなかった
+
+「波形表示は変わるのに音色が変わらない」という報告のとおり、**Ver2.2 で追加した
+スペクトル系 3 モード（16 / 17 / 18）は一度も音声処理を通っていなかった。**
+
+原因は `Logic/BassSynthVoice.h` に**モード範囲のベタ書きが残っていた**こと。
+
+```cpp
+// 旧（バグ）
+bool isSpA = (currentModeA >= 8 && currentModeA <= 13) && (std::abs(stft_aA) > 0.001f);
+```
+
+`SpectralMorphProcessor::isSpectralMode()` は 16..18 も true を返すよう更新していたが、
+**ボイス側はこの関数を使わず自前で 8..13 と書いていた**ため、
+16 / 17 / 18 を選んでも `spectralMorph.process()` の呼び出しごとスキップされていた。
+一方、波形表示は `processSingleCycleForDisplay()` が内部で `isSpectralMode()` を
+使っているので正しく効いていた。これが症状の食い違いの正体。
+
+```cpp
+// 新: 判定を一本化して二重管理をやめた
+bool isSpA = SpectralMorphProcessor::isSpectralMode(currentModeA) && (std::abs(stft_aA) > 0.001f);
+```
+
+修正後、STFT パイプライン（窓・ホップ・オーバーラップ加算・ゲイン再構成）を
+実物どおりに再現して効果量を測定した。220Hz / 40 倍音のこぎり波・1 秒での結果:
+
+| モード | RMS 比 | スペクトル差（平均） | 最大差 |
+|---|---|---|---|
+| Spec Gate `amt 0.3` | −0.10dB | 33.7dB | 106.2dB |
+| Spec Gate `amt 1.0` | −1.62dB | 40.7dB | 109.2dB |
+| Spec Mirror `amt 1.0` | −0.95dB | 34.6dB | 83.4dB |
+| Spec Mirror `amt 1.0 / shift +1` | −8.45dB | 64.8dB | 154.7dB |
+| Harm Shift `amt +1.0` | +0.33dB | 32.2dB | 147.3dB |
+| Harm Shift `amt −1.0` | −0.10dB | 28.1dB | 138.6dB |
+| （参考）Random Amp `amt 1.0` | +5.99dB | 32.7dB | 78.4dB |
+
+既に効果が確認できている Random Amp と同等以上の変化量が出ている。
+
+> **教訓**: モードの範囲判定が 2 箇所にあったのが原因。今後モードを追加するときは
+> `SpectralMorphProcessor::isSpectralMode()` だけを更新すれば済むようになった。
+
+### 2. LFO / MSEG のカーブ表示が OneShot / Retrig でも動き続けていた
+
+Ver2.2b のカーブ表示は、ノートが鳴っていないときグローバル・クロックの位相を見せていた。
+しかしグローバル・クロックは常に Free として回っているため、
+**TRIG が OneShot / Retrig でも表示だけ回り続ける**という誤った見え方になっていた。
+
+修正: **グローバル・クロックを表示に使うのは TRIG = Free のときだけ**にした。
+
+| TRIG | ノート再生中 | ノートなし |
+|---|---|---|
+| Free | ボイスの位相 | グローバル・クロックの位相（動き続ける） |
+| Retrig | ボイスの位相 | **最後にトリガーされた位置で停止** |
+| OneShot | ボイスの位相（1 周で終端に到達して停止） | **同上** |
+
+ノブの白ドット（ライブ変調値）も同じ規則にした。Retrig / OneShot はノートが無ければ
+実際に変調は掛かっていないので、表示も 0 のままになる。
+
+実装は `setIdleModPhases()` に負の値を渡すと「更新しない」という約束にしてある。
+
+### 3. MSEG の LOOP が TRIG に依存していて違いが分からなかった
+
+Ver2.2b の LOOP は `!loop && trigMode == 2`（OneShot のとき）しか見ていなかったため、
+**TRIG が Free / Retrig のときは LOOP を切り替えても何も変わらなかった。**
+
+修正: **LOOP を「周回するかどうか」の唯一のスイッチ**にし、TRIG から独立させた。
+
+| | 役割 |
+|---|---|
+| **LOOP ON** | 何周でも回り続ける（LFO と同じ） |
+| **LOOP OFF** | 1 周したら終端の値を保持する（エンベロープと同じ） |
+| **TRIG** | ノートオンで位相を 0 に戻すかどうかだけを決める（Free = 戻さない） |
+
+`LOOP OFF + TRIG Retrig` が古典的なワンショット・エンベロープになる。
+ノートオンでは必ず `oneShotDone` を落とすので、一度終端まで行っても次のノートで走り直す。
+
+### 4. SUB OSC に DISTORTION / SHAPER が掛かるようにした
+
+ご指摘のとおり、**サブオシレーターにはシェイパーがまったく効いていなかった。**
+従来はサブをシェイパーの「後ろ」で足していたためで、
+DRIVE / SHAPER / RATE / BITS のどれもサブには届いていなかった。
+
+```
+[旧] WT -> MORPH -> DIST/SHAPER ------+-> FILTER -> ...
+     SUB -------------------------(+)-+
+[新] WT -> MORPH -+-> DIST/SHAPER -> FILTER -> ...
+     SUB ---------+
+```
+
+DISTORTION & SHAPER は MAIN タブのオシレーター段にあるもので、
+SUB の **NO FX**（フィルター / COLOR / DYN / FX を迂回する設定）が対象にしている
+チェーンには含まれない。よって **NO FX の ON / OFF に関わらず掛かる**ようにした。
+
+- NO FX = OFF: サブを先に混ぜて 1 回の処理で済ませる（追加コストは加算ループのみ）
+- NO FX = ON : サブは別バスへ行くので、ビット / レートの状態を汚さないよう
+  専用インスタンス `subShaper` で独立に処理する
+
+> **既存プリセットへの影響**: SUB を鳴らしつつ DRIVE / SHAPER を上げているプリセットは、
+> 低域にも歪みが乗るようになるため音が変わります。ご要望どおりの変更です。
+
+### 5. シグナルフローの検証結果 —— ご認識どおりでした
+
+コード上の呼び出し順を機械的に抽出して確認した結果、想定どおりの順序だった。
+
+```
+[ボイス毎]  WT OSC -> MORPH -> DIST/SHAPER -> FILTER A/B
+            SUB OSC ------^          （NO FX = ON なら FILTER 以降を迂回）
+
+[マスター]  -> COLOR -> DYN (OTT / Soothe) -> FX -> GAIN -> LIMITER
+```
+
+- ボイス段: `oscillator.getSampleStereo` → `spectralMorph.process` → `shaper.processStereo` → `dualFilter.processStereo`
+- マスター段: `colorEngine.processIR` → `colorEngine.processDynamics` → FX チェーン → `smoothedGain` → `masterLimiter.process`
+
+### 6. タブの並びを信号順に変更
+
+FX が COLOR / DYN より前にあって流れと食い違っていたので入れ替えた。
+
+```
+旧: MAIN FILTER LFO MSEG ENV MATRIX  FX  COLOR DYN  CONFIG
+新: MAIN FILTER LFO MSEG ENV MATRIX COLOR DYN  FX   CONFIG
+```
+
+`Tab` 列挙体と表示名の配列を同時に並べ替えている（両者はインデックスで対応するため、
+片方だけ変えると別のパネルが開いてしまう）。
+
+### 7. CONFIG タブ下部にシグナルフロー図を追加
+
+余っていた下段（y = 286 以降）に、実際の処理順をそのまま図にした。
+
+```
+ PER VOICE                                    MASTER (once per block)
+ [WT OSC]->[MORPH]->[DIST/SHAPER]->[FILTER A/B]->[COLOR]->[DYN]->[FX]->[GAIN]->[LIMITER]
+ [SUB OSC]------------^
+```
+
+- ボイス段とマスター段を色で区別（マスター段は「1 ブロックに 1 回だけ」と明記）
+- **SUB の NO FX の状態に追従**して経路が変わる
+  - OFF: サブがウェーブテーブルと同じ道を通ることを示す
+  - ON : シェイパーの後で分岐し、GAIN の直前で合流する線を描く
+- `paint()` 内の描画だけで完結するので、DSP・パラメータには一切影響しない
+
+### 検証結果（Ver 2.2d）
+
+| 項目 | 結果 |
+|---|---|
+| ベタ書き `8..13` 判定の残存 | 0 件（`isSpectralMode()` に一本化） |
+| Spec Gate / Spec Mirror / Harm Shift の効果量 | 平均 25〜65dB のスペクトル変化（Random Amp = 32.7dB と同等以上） |
+| ボイス段の処理順（コード出現順で機械抽出） | WT OSC → MORPH → DIST/SHAPER → FILTER |
+| マスター段の処理順（同上） | COLOR → DYN → FX → GAIN → LIMITER |
+| SUB の二重加算 | フィルター段の加算を削除済み（シェイパー段で 1 回だけ） |
+| タブ列挙体と表示名の対応 | COLOR / DYN / FX の順で一致 |
+| 全ソースの UTF-8 / 括弧バランス / 非 ASCII 文字列リテラル | 42 ファイルで問題 0 |

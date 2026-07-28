@@ -719,9 +719,17 @@ void WavetableAudioProcessor::advanceGlobalModClocks(int numSamples, double bpm)
 // ==============================================================================
 void WavetableAudioProcessor::publishIdleModsForDisplay()
 {
+    // ★ Ver2.2c: グローバル・クロックを見せてよいのは TRIG = Free のときだけ。
+    //   Retrig / OneShot はノートが無ければ実際には走っていないので、
+    //   ここで動かすと「OneShot なのに表示だけ回り続ける」ことになる。
+    //   Free 以外は 0（＝変調なし）を返し、位相もトリガー時の位置を保持させる。
     float src[BassSynthVoice::kNumSources] = { 0.0f };
-    for (int m = 0; m < 3; ++m) src[4 + m] = globalLfos[(size_t)m].getCurrentValue();
-    for (int m = 0; m < 2; ++m) src[7 + m] = globalMsegs[(size_t)m].getCurrentValue();
+    for (int m = 0; m < 3; ++m)
+        if ((int)pLfoTrig[(size_t)m]->load(std::memory_order_relaxed) == 0)
+            src[4 + m] = globalLfos[(size_t)m].getCurrentValue();
+    for (int m = 0; m < 2; ++m)
+        if ((int)pMsegTrig[(size_t)m]->load(std::memory_order_relaxed) == 0)
+            src[7 + m] = globalMsegs[(size_t)m].getCurrentValue();
 
     float dm[BassSynthVoice::kNumDests] = { 0.0f };
 
@@ -752,10 +760,16 @@ void WavetableAudioProcessor::publishIdleModsForDisplay()
 
     voiceManager.setIdleDestMods(dm);
 
-    // ★ Ver2.2b: カーブ表示の再生位置もグローバル・クロックから供給する
+    // ★ Ver2.2b/c: カーブ表示の再生位置。
+    //   Free だけグローバル・クロックに追従させ、Retrig / OneShot は
+    //   「最後にトリガーされたときの位置」で止める（負の値 = 更新しない合図）。
     float lp[3], mp[2];
-    for (int m = 0; m < 3; ++m) lp[m] = (float)globalLfos[(size_t)m].getPhase();
-    for (int m = 0; m < 2; ++m) mp[m] = (float)globalMsegs[(size_t)m].getPhase();
+    for (int m = 0; m < 3; ++m)
+        lp[m] = ((int)pLfoTrig[(size_t)m]->load(std::memory_order_relaxed) == 0)
+                ? (float)globalLfos[(size_t)m].getPhase() : -1.0f;
+    for (int m = 0; m < 2; ++m)
+        mp[m] = ((int)pMsegTrig[(size_t)m]->load(std::memory_order_relaxed) == 0)
+                ? (float)globalMsegs[(size_t)m].getPhase() : -1.0f;
     voiceManager.setIdleModPhases(lp, mp);
 }
 
