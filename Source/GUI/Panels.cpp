@@ -602,9 +602,9 @@ void LfoPanel::resized()
         placeCombo(u.waveL, u.wave, 150, row1, 108);
         placeCombo(u.trigL, u.trig, 268, row1, 108);
 
-        // 2段目: SYNC / BEAT
+        // 2段目: SYNC / BEAT（SYNC の幅は 1段目 WAVE と揃える）
         const int row2 = row1 + 44;
-        u.syncBtn->setBounds(150, row2 + 16, 76, 24);
+        u.syncBtn->setBounds(150, row2 + 16, 108, 24);
         placeCombo(u.beatL, u.beat, 268, row2, 108);
 
         // ノブ (RATE / AMOUNT / SMOOTH / DELAY): カードの縦幅でセンタリング
@@ -1237,19 +1237,25 @@ void EnvPanel::resized()
         const int y = 10 + i * 135;
 
         // 縦3段: 名称(paint側) / On / Preset
-        u.onBtn->setBounds(34, y + 32, 74, 24);
-        u.presetBtn.setBounds(34, y + 64, 74, 24);
+        // On/Preset の幅は LFO の ON ボタン(90px)に揃える
+        u.onBtn->setBounds(34, y + 32, 90, 24);
+        u.presetBtn.setBounds(34, y + 64, 90, 24);
 
-        int x = 140;
-        placeKnob(u.a, u.aL, x, y + 18); x += kKnobW;
-        placeKnob(u.d, u.dL, x, y + 18); x += kKnobW;
-        placeKnob(u.s, u.sL, x, y + 18); x += kKnobW;
-        placeKnob(u.r, u.rL, x, y + 18); x += kKnobW + 16;
-        placeKnob(u.speed, u.speedL, x, y + 18); x += kKnobW; // ★ Ver2.2e
-        placeKnob(u.amt,   u.amtL,   x, y + 18);
+        // ノブ (A/D/S/R/SPEED/AMOUNT) はカーブ表示までの余白へ均等配置
+        const int knobLeft  = 156;
+        const int curveLeft = 800;
+        const int numKnobs  = 6;
+        const float slot = (float)(curveLeft - knobLeft) / (float)numKnobs;
+        int slotIdx = 0;
+        placeKnob(u.a,     u.aL,     knobLeft + (int)(slot * slotIdx++), y + 18);
+        placeKnob(u.d,     u.dL,     knobLeft + (int)(slot * slotIdx++), y + 18);
+        placeKnob(u.s,     u.sL,     knobLeft + (int)(slot * slotIdx++), y + 18);
+        placeKnob(u.r,     u.rL,     knobLeft + (int)(slot * slotIdx++), y + 18);
+        placeKnob(u.speed, u.speedL, knobLeft + (int)(slot * slotIdx++), y + 18); // ★ Ver2.2e
+        placeKnob(u.amt,   u.amtL,   knobLeft + (int)(slot * slotIdx++), y + 18);
 
         // ★ Ver2.2e: 右側の余白へ ADSR カーブと再生位置を表示
-        u.curve.setBounds(800, y + 12, getWidth() - 830, 96);
+        u.curve.setBounds(curveLeft, y + 12, getWidth() - curveLeft - 30, 96);
     }
 }
 

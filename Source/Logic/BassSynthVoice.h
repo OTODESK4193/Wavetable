@@ -859,8 +859,14 @@ public:
             lastFltEnvB = env[2][numSamples - 1];
         }
 
-        // エンベロープが完全にリリースし切ったら非アクティブ化
-        if (!ampEnv.isActive()) {
+        // ★ Ver2.4: 音量(ampEnv)がリリースし切っても、MOD ENV の Release が
+        //   ampEnv より長く設定されている場合はまだそちらが動いている途中なので、
+        //   ここで即座に非アクティブ化すると MOD ENV の Release 後半が
+        //   丸ごと切り捨てられてしまう（GUI 表示も Sustain 付近で止まって見える）。
+        //   すべてのエンベロープ（音量 / フィルター / MOD ENV）が
+        //   リリースし切ってから非アクティブ化する。
+        if (!ampEnv.isActive() && !filterEnvA.isActive() && !filterEnvB.isActive()
+            && !modEnvs[0].isActive() && !modEnvs[1].isActive() && !modEnvs[2].isActive()) {
             isActive = false;
         }
     }

@@ -21,6 +21,8 @@ namespace EnvPresets
     inline const std::vector<Preset>& all()
     {
         static const std::vector<Preset> p = {
+            // ★ Ver2.4: Init はパラメータのデフォルト値（createParameterLayout の mod{n}_atk/dec/sus/rel）と一致させる
+            { "Init",         0.01f,  0.2f,  0.5f,  0.3f  },
             { "Fast Pluck",   0.001f, 0.08f, 0.0f,  0.05f },
             { "Perc Snap",    0.001f, 0.15f, 0.0f,  0.15f },
             { "Piano-ish",    0.002f, 0.60f, 0.35f, 0.30f },

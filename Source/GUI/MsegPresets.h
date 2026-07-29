@@ -26,6 +26,8 @@ namespace MsegPresets
     inline const std::vector<Preset>& all()
     {
         static const std::vector<Preset> p = {
+            // ★ Ver2.4: Init は MsegState のデフォルト形状（Mseg.h の MsegState() コンストラクタ）と一致させる
+            { "Init",           { {0.0f, 1.0f,0.0f}, {1.0f,-1.0f,0.0f} } },
             { "Ramp Up",        { {0.0f,-1.0f,0.0f}, {1.0f, 1.0f,0.0f} } },
             { "Ramp Down",      { {0.0f, 1.0f,0.0f}, {1.0f,-1.0f,0.0f} } },
             { "Triangle",       { {0.0f,-1.0f,0.0f}, {0.5f, 1.0f,0.0f}, {1.0f,-1.0f,0.0f} } },
