@@ -45,7 +45,9 @@ public:
     // パラメータの設定 (Lfo.h と完全互換の設計)
     //   ★ Ver2.2b: loop を追加。ON のとき LFO と同じく無限に周回する
     //   （TRIG が OneShot でも止まらない）。OFF なら 1 周で終端値を保持。
-    void setParameters(bool sync, float rate, int beat, float amt, int tMode, bool loopOn = true) {
+    // ★ Ver2.4: delaySec（ノートオンから掛かり始めるまでの秒数）を追加
+    void setParameters(bool sync, float rate, int beat, float amt, int tMode, bool loopOn = true,
+                       float delaySec = 0.0f) {
         isSync = sync;
         rateHz = rate;
         beatIdx = beat;
@@ -53,6 +55,7 @@ public:
         trigMode = std::clamp(tMode, 0, 2);
         loop = loopOn;
         if (loop) oneShotDone = false; // LOOP を入れた瞬間に走り出せるように
+        delayTime = std::max(0.0f, delaySec);
     }
 
     // ★ GUIスレッドから呼ばれる安全なデータ更新（ダブルバッファリング）
@@ -96,6 +99,8 @@ public:
         // ★ Ver2.2c: LOOP OFF で一度終端まで行ったあとも、
         //   新しいノートで必ず走り直せるようにフラグを落とす。
         oneShotDone = false;
+        // ★ Ver2.4: DELAY はトリガー方式に関わらず「ノートオンからの経過時間」で数える
+        timeSinceTrigger = 0.0;
 
         if (trigMode == 0) {
             // Free: 位相はリセットしないが、グローバル・クロックへは合わせる
@@ -118,24 +123,39 @@ public:
         //     LOOP ON  : 何周でも回り続ける（LFO と同じ）
         //     LOOP OFF : 1 周して終端の値を保持する（エンベロープと同じ）
         //   TRIG は「ノートオンで位相を 0 に戻すかどうか」だけを決める。
+        float raw;
         if (!loop && oneShotDone) {
-            return evaluateMseg(1.0f) * depth;
+            raw = evaluateMseg(1.0f) * depth;
+        }
+        else
+        {
+            // ★ Ver2.2: Lfo と同じく位相の累積は double（float だと長時間でドリフトする）
+            phase += static_cast<double>(currentFreq(bpm)) / sampleRate;
+
+            if (phase >= 1.0) {
+                if (!loop) {
+                    phase = 1.0;
+                    oneShotDone = true;
+                }
+                else {
+                    phase -= std::floor(phase);
+                }
+            }
+
+            raw = evaluateMseg((float)phase) * depth;
         }
 
-        // ★ Ver2.2: Lfo と同じく位相の累積は double（float だと長時間でドリフトする）
-        phase += static_cast<double>(currentFreq(bpm)) / sampleRate;
-
-        if (phase >= 1.0) {
-            if (!loop) {
-                phase = 1.0;
-                oneShotDone = true;
-            }
-            else {
-                phase -= std::floor(phase);
-            }
+        // ★ Ver2.4: DELAY（ノートオンから掛かり始めるまでの時間）。0 なら従来通り素通し。
+        float fadeGain = 1.0f;
+        if (delayTime > 0.0f) {
+            constexpr float kFadeRamp = 0.03f; // クリック防止の 30ms ランプ
+            if (timeSinceTrigger < delayTime) fadeGain = 0.0f;
+            else if (timeSinceTrigger < delayTime + kFadeRamp)
+                fadeGain = (float)((timeSinceTrigger - delayTime) / kFadeRamp);
         }
+        timeSinceTrigger += 1.0 / sampleRate;
 
-        return evaluateMseg((float)phase) * depth;
+        return raw * fadeGain;
     }
 
 private:
@@ -149,6 +169,10 @@ private:
     int trigMode = 0;     // 0:Free, 1:Retrig, 2:One-Shot
     bool oneShotDone = false;
     bool loop = true;     // ★ Ver2.2b: ON なら LFO と同じく無限に周回する
+
+    // ★ Ver2.4: DELAY
+    float delayTime = 0.0f;          // 秒
+    double timeSinceTrigger = 1.0e9; // ノートオンからの経過秒
 
     MsegState activeState;
     MsegState pendingState;

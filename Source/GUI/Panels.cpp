@@ -563,17 +563,24 @@ LfoPanel::LfoPanel(juce::AudioProcessorValueTreeState& vts) : WTPanel(vts)
 
         addKnob(u.rate, u.rateL, "RATE (Hz)", pfx + "rate", mod);
         addKnob(u.amt,  u.amtL,  "AMOUNT",    pfx + "amt",  mod);
+        // ★ Ver2.4: SMOOTH（なめらかさ）/ DELAY（かかり始め）を追加
+        addKnob(u.smooth, u.smoothL, "SMOOTH", pfx + "smooth", mod);
+        addKnob(u.delay,  u.delayL,  "DELAY",  pfx + "delay",  mod);
 
         addAndMakeVisible(u.curve); // ★ Ver2.2b
     }
 }
 
+// ★ Ver2.4: カード高さを拡張し、Wave/Trig と Sync/Beat を縦二段に配置し直した
+static constexpr int kLfoCardH = 138;
+static constexpr int kLfoCardStep = 156;
+
 void LfoPanel::paint(juce::Graphics& g)
 {
     for (int i = 0; i < 3; ++i)
     {
-        const int y = 10 + i * 135;
-        drawCard(g, { 16, y, getWidth() - 32, 120 });
+        const int y = 10 + i * kLfoCardStep;
+        drawCard(g, { 16, y, getWidth() - 32, kLfoCardH });
         g.setColour(WTColors::accentMod);
         g.setFont(juce::Font(juce::FontOptions(13.0f, juce::Font::bold)));
         g.drawText("LFO " + juce::String(i + 1), 34, y + 12, 70, 20, juce::Justification::centredLeft);
@@ -585,18 +592,31 @@ void LfoPanel::resized()
     for (int i = 0; i < 3; ++i)
     {
         auto& u = lfos[(size_t)i];
-        const int y = 10 + i * 135;
+        const int y = 10 + i * kLfoCardStep;
 
-        u.onBtn->setBounds(110, y + 16, 70, 24);
-        placeCombo(u.waveL, u.wave, 200, y + 10, 100);
-        placeCombo(u.trigL, u.trig, 312, y + 10, 100);
-        u.syncBtn->setBounds(424, y + 32, 76, 24);
-        placeCombo(u.beatL, u.beat, 512, y + 10, 100);
-        placeKnob(u.rate, u.rateL, 630, y + 18);
-        placeKnob(u.amt,  u.amtL,  630 + kKnobW, y + 18);
+        // 名称の下に ON/OFF
+        u.onBtn->setBounds(34, y + 38, 90, 24);
+
+        // 1段目: WAVE / TRIG
+        const int row1 = y + 14;
+        placeCombo(u.waveL, u.wave, 150, row1, 108);
+        placeCombo(u.trigL, u.trig, 268, row1, 108);
+
+        // 2段目: SYNC / BEAT
+        const int row2 = row1 + 44;
+        u.syncBtn->setBounds(150, row2 + 16, 76, 24);
+        placeCombo(u.beatL, u.beat, 268, row2, 108);
+
+        // ノブ (RATE / AMOUNT / SMOOTH / DELAY): カードの縦幅でセンタリング
+        const int knobY = y + (kLfoCardH - kCellH) / 2;
+        int kx = 420;
+        placeKnob(u.rate,   u.rateL,   kx, knobY); kx += kKnobW;
+        placeKnob(u.amt,    u.amtL,    kx, knobY); kx += kKnobW;
+        placeKnob(u.smooth, u.smoothL, kx, knobY); kx += kKnobW;
+        placeKnob(u.delay,  u.delayL,  kx, knobY); kx += kKnobW;
 
         // ★ Ver2.2b: 右側の余白へ波形と再生位置を表示
-        u.curve.setBounds(800, y + 12, getWidth() - 830, 96);
+        u.curve.setBounds(kx + 12, y + 12, getWidth() - kx - 42, kLfoCardH - 24);
     }
 }
 
@@ -928,8 +948,18 @@ MsegPanel::MsegPanel(WavetableAudioProcessor& p, juce::AudioProcessorValueTreeSt
         addCombo(u.trig, u.trigL, "TRIG", kTrigs, pfx + "trig");
         addOrderedCombo(u.beat, u.beatL, "BEAT", kBeatNames, kBeatValues, pfx + "beat");
 
-        addKnob(u.rate, u.rateL, "RATE (Hz)", pfx + "rate", mod);
-        addKnob(u.amt,  u.amtL,  "AMOUNT",    pfx + "amt",  mod);
+        addKnob(u.rate,  u.rateL,  "RATE (Hz)", pfx + "rate",  mod);
+        addKnob(u.amt,   u.amtL,   "AMOUNT",    pfx + "amt",   mod);
+        addKnob(u.delay, u.delayL, "DELAY",     pfx + "delay", mod); // ★ Ver2.4
+
+        // ★ Ver2.4: 12種のマルチポイントカーブ・プリセット
+        u.presetBtn.setButtonText("PRESET");
+        addAndMakeVisible(u.presetBtn);
+        u.presetBtn.onClick = [this, i]
+        {
+            MsegPresets::showMenu(&msegs[(size_t)i].presetBtn,
+                                  [this, i](const MsegPresets::Preset& preset) { applyMsegPreset(i, preset); });
+        };
 
         u.editor = std::make_unique<MsegEditorComponent>(processor.getMsegEngine(i), processor.msegStates[i]);
         addAndMakeVisible(*u.editor);
@@ -942,6 +972,21 @@ void MsegPanel::updateFromProcessor()
         msegs[(size_t)i].editor->loadState(processor.msegStates[i]);
 }
 
+// ★ Ver2.4: プリセットを選ぶと MsegState を丸ごと差し替える。
+//   Mseg.h の計算式（evaluateMseg）自体は変更しない。GUI 側のデータ生成のみ。
+void MsegPanel::applyMsegPreset(int idx, const MsegPresets::Preset& preset)
+{
+    if (idx < 0 || idx >= 2) return;
+
+    MsegState st;
+    st.numPoints = juce::jmin((int)MAX_MSEG_POINTS, (int)preset.points.size());
+    for (int n = 0; n < st.numPoints; ++n) st.points[(size_t)n] = preset.points[(size_t)n];
+
+    processor.msegStates[(size_t)idx] = st;
+    msegs[(size_t)idx].editor->loadState(st);
+    processor.getMsegEngine(idx).pushNewState(st);
+}
+
 // ★ Ver2.2b: 再生ヘッドの更新（20Hz。表示専用でオーディオには影響しない）
 void MsegPanel::panelTimerTick()
 {
@@ -950,12 +995,16 @@ void MsegPanel::panelTimerTick()
         msegs[(size_t)i].editor->setPlayPhase(processor.getLiveMsegPhase(i));
 }
 
+// ★ Ver2.4: ビジュアルを右側へ、On/Loop/Sync と Trig/Beat/Preset を縦積みへ再配置
+static constexpr int kMsegCardH = 190;
+static constexpr int kMsegCardStep = 206;
+
 void MsegPanel::paint(juce::Graphics& g)
 {
     for (int i = 0; i < 2; ++i)
     {
-        const int y = 10 + i * 202;
-        drawCard(g, { 16, y, getWidth() - 32, 188 });
+        const int y = 10 + i * kMsegCardStep;
+        drawCard(g, { 16, y, getWidth() - 32, kMsegCardH });
         g.setColour(WTColors::accentMod);
         g.setFont(juce::Font(juce::FontOptions(13.0f, juce::Font::bold)));
         g.drawText("MSEG " + juce::String(i + 1), 34, y + 12, 80, 20, juce::Justification::centredLeft);
@@ -963,7 +1012,7 @@ void MsegPanel::paint(juce::Graphics& g)
         g.setColour(WTColors::textDim.withAlpha(0.6f));
         g.setFont(juce::Font(juce::FontOptions(10.0f)));
         g.drawText("Double-click: add / remove point     Alt + drag: curve",
-                   34, y + 150, 300, 16, juce::Justification::centredLeft);
+                   500, y + kMsegCardH - 18, 320, 16, juce::Justification::centredLeft);
     }
 }
 
@@ -972,16 +1021,29 @@ void MsegPanel::resized()
     for (int i = 0; i < 2; ++i)
     {
         auto& u = msegs[(size_t)i];
-        const int y = 10 + i * 202;
+        const int y = 10 + i * kMsegCardStep;
 
-        u.editor->setBounds(110, y + 20, 420, 126);
-        u.onBtn->setBounds(548, y + 20, 70, 24);
-        u.loopBtn->setBounds(548, y + 50, 70, 24); // ★ Ver2.2b
-        placeCombo(u.trigL, u.trig, 636, y + 14, 100);
-        u.syncBtn->setBounds(748, y + 36, 70, 24);
-        placeCombo(u.beatL, u.beat, 830, y + 14, 100);
-        placeKnob(u.rate, u.rateL, 948, y + 22);
-        placeKnob(u.amt,  u.amtL,  948 + kKnobW, y + 22);
+        // 縦積み 1列目: On / Loop / Sync
+        const int col1X = 34;
+        u.onBtn->setBounds(col1X, y + 40, 74, 24);
+        u.loopBtn->setBounds(col1X, y + 74, 74, 24);
+        u.syncBtn->setBounds(col1X, y + 108, 74, 24);
+
+        // 縦積み 2列目: Trig / Beat / Preset
+        const int col2X = 126;
+        placeCombo(u.trigL, u.trig, col2X, y + 24, 104);
+        placeCombo(u.beatL, u.beat, col2X, y + 68, 104);
+        u.presetBtn.setBounds(col2X, y + 112, 104, 24);
+
+        // ノブ (RATE / AMOUNT / DELAY): カードの縦幅でセンタリング
+        const int knobY = y + (kMsegCardH - kCellH) / 2;
+        int kx = 260;
+        placeKnob(u.rate,  u.rateL,  kx, knobY); kx += kKnobW;
+        placeKnob(u.amt,   u.amtL,   kx, knobY); kx += kKnobW;
+        placeKnob(u.delay, u.delayL, kx, knobY); kx += kKnobW;
+
+        // ビジュアル（MSEG エディタ）は右側へ
+        u.editor->setBounds(kx + 20, y + 18, getWidth() - kx - 56, kMsegCardH - 56);
     }
 }
 
@@ -1000,6 +1062,14 @@ EnvPanel::EnvPanel(juce::AudioProcessorValueTreeState& vts) : WTPanel(vts)
         // ★ Ver2.0: Uni/Bip は MATRIX のレーン毎設定へ移設
         u.onBtn = std::make_unique<GlowToggle>("ON");
         addToggle(*u.onBtn, pfx + "on", env);
+
+        // ★ Ver2.4: 8種の基本ADSRプリセット
+        u.presetBtn.setButtonText("PRESET");
+        addAndMakeVisible(u.presetBtn);
+        u.presetBtn.onClick = [this, i, pfx]
+        {
+            EnvPresets::showMenu(&envs[(size_t)i].presetBtn, apvts, pfx);
+        };
 
         addKnob(u.a,   u.aL,   "A",      pfx + "atk", env);
         addKnob(u.d,   u.dL,   "D",      pfx + "dec", env);
@@ -1153,8 +1223,9 @@ void EnvPanel::paint(juce::Graphics& g)
         const int y = 10 + i * 135;
         drawCard(g, { 16, y, getWidth() - 32, 120 });
         g.setColour(WTColors::accentEnv);
-        g.setFont(juce::Font(juce::FontOptions(13.0f, juce::Font::bold)));
-        g.drawText("MOD ENV " + juce::String(i + 1), 34, y + 12, 100, 20, juce::Justification::centredLeft);
+        g.setFont(juce::Font(juce::FontOptions(12.0f, juce::Font::bold)));
+        // ★ Ver2.4: 名称/On/Preset を縦3段に配置するため、名称は上段に収める
+        g.drawText("MOD ENV " + juce::String(i + 1), 34, y + 10, 92, 18, juce::Justification::centredLeft);
     }
 }
 
@@ -1165,9 +1236,11 @@ void EnvPanel::resized()
         auto& u = envs[(size_t)i];
         const int y = 10 + i * 135;
 
-        u.onBtn->setBounds(140, y + 32, 62, 24);
+        // 縦3段: 名称(paint側) / On / Preset
+        u.onBtn->setBounds(34, y + 32, 74, 24);
+        u.presetBtn.setBounds(34, y + 64, 74, 24);
 
-        int x = 230;
+        int x = 140;
         placeKnob(u.a, u.aL, x, y + 18); x += kKnobW;
         placeKnob(u.d, u.dL, x, y + 18); x += kKnobW;
         placeKnob(u.s, u.sL, x, y + 18); x += kKnobW;

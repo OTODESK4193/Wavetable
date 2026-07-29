@@ -109,6 +109,8 @@ WavetableAudioProcessor::WavetableAudioProcessor()
         pLfoWave[i] = apvts.getRawParameterValue(ls + "wave"); pLfoSync[i] = apvts.getRawParameterValue(ls + "sync");
         pLfoRate[i] = apvts.getRawParameterValue(ls + "rate"); pLfoBeat[i] = apvts.getRawParameterValue(ls + "beat");
         pLfoAmt[i] = apvts.getRawParameterValue(ls + "amt"); pLfoTrig[i] = apvts.getRawParameterValue(ls + "trig");
+        pLfoSmooth[i] = apvts.getRawParameterValue(ls + "smooth"); // ★ Ver2.4
+        pLfoDelay[i] = apvts.getRawParameterValue(ls + "delay");   // ★ Ver2.4
     }
 
     for (int i = 0; i < 2; ++i) {
@@ -120,6 +122,7 @@ WavetableAudioProcessor::WavetableAudioProcessor()
         pMsegAmt[i] = apvts.getRawParameterValue(msegId + "amt");
         pMsegTrig[i] = apvts.getRawParameterValue(msegId + "trig");
         pMsegLoop[i] = apvts.getRawParameterValue(msegId + "loop"); // ★ Ver2.2b
+        pMsegDelay[i] = apvts.getRawParameterValue(msegId + "delay"); // ★ Ver2.4
     }
 
     pMaxVoices = apvts.getRawParameterValue("max_voices");
@@ -168,11 +171,13 @@ WavetableAudioProcessor::WavetableAudioProcessor()
         vp.pLfoOn[i] = pLfoOn[i]; vp.pLfoWave[i] = pLfoWave[i]; vp.pLfoSync[i] = pLfoSync[i];
         vp.pLfoRate[i] = pLfoRate[i]; vp.pLfoBeat[i] = pLfoBeat[i]; vp.pLfoAmt[i] = pLfoAmt[i];
         vp.pLfoTrig[i] = pLfoTrig[i];
+        vp.pLfoSmooth[i] = pLfoSmooth[i]; vp.pLfoDelay[i] = pLfoDelay[i]; // ★ Ver2.4
     }
     for (int i = 0; i < 2; ++i) {
         vp.pMsegOn[i] = pMsegOn[i]; vp.pMsegSync[i] = pMsegSync[i]; vp.pMsegRate[i] = pMsegRate[i];
         vp.pMsegBeat[i] = pMsegBeat[i]; vp.pMsegAmt[i] = pMsegAmt[i]; vp.pMsegTrig[i] = pMsegTrig[i];
         vp.pMsegLoop[i] = pMsegLoop[i]; // ★ Ver2.2b
+        vp.pMsegDelay[i] = pMsegDelay[i]; // ★ Ver2.4
     }
     for (int i = 0; i < kNumMatrixSlots; ++i) {
         vp.pMatrixSrc[i] = pMatrixSrc[i]; vp.pMatrixDest[i] = pMatrixDest[i];
@@ -483,6 +488,14 @@ juce::AudioProcessorValueTreeState::ParameterLayout WavetableAudioProcessor::cre
         params.push_back(std::make_unique<juce::AudioParameterInt>(pfx + "beat", nm + "Beat", 0, 12, 2));
         params.push_back(std::make_unique<juce::AudioParameterFloat>(pfx + "amt", nm + "Amt", 0.0f, 1.0f, 1.0f));
         params.push_back(std::make_unique<juce::AudioParameterInt>(pfx + "trig", nm + "Trig", 0, 2, 0));
+
+        // ★ Ver2.4: SMOOTH（出力のなめらかさ＝1ポールLPFの時定数）と
+        //   DELAY（ノートオンから実際に掛かり始めるまでの時間）を追加。
+        //   どちらも 0 のときは従来通りの挙動（変化なし）になる。
+        params.push_back(std::make_unique<juce::AudioParameterFloat>(pfx + "smooth", nm + "Smooth", 0.0f, 1.0f, 0.0f));
+        params.push_back(std::make_unique<juce::AudioParameterFloat>(pfx + "delay",
+            juce::String("LFO") + juce::String(i) + " Delay",
+            juce::NormalisableRange<float>(0.0f, 5.0f, 0.001f, 0.4f), 0.0f));
     }
 
     for (int i = 1; i <= 2; ++i) {
@@ -497,6 +510,10 @@ juce::AudioProcessorValueTreeState::ParameterLayout WavetableAudioProcessor::cre
         params.push_back(std::make_unique<juce::AudioParameterInt>(pfx + "beat", nm + "Beat", 0, 12, 2));
         params.push_back(std::make_unique<juce::AudioParameterFloat>(pfx + "amt", nm + "Amt", 0.0f, 1.0f, 1.0f));
         params.push_back(std::make_unique<juce::AudioParameterInt>(pfx + "trig", nm + "Trig", 0, 2, 0));
+        // ★ Ver2.4: DELAY（ノートオンから掛かり始めるまでの時間）
+        params.push_back(std::make_unique<juce::AudioParameterFloat>(pfx + "delay",
+            juce::String("MSEG") + juce::String(i) + " Delay",
+            juce::NormalisableRange<float>(0.0f, 5.0f, 0.001f, 0.4f), 0.0f));
     }
 
     // ★ Ver2.0: 18 レーンへ拡張。極性(Uni/Bip)はレーン毎に独立。
@@ -764,7 +781,9 @@ void WavetableAudioProcessor::advanceGlobalModClocks(int numSamples, double bpm)
             pLfoRate[s]->load(std::memory_order_relaxed),
             (int)pLfoBeat[s]->load(std::memory_order_relaxed),
             pLfoAmt[s]->load(std::memory_order_relaxed),
-            0); // クロックは常に Free として回す
+            0, // クロックは常に Free として回す
+            pLfoSmooth[s]->load(std::memory_order_relaxed),
+            0.0f); // ★ Ver2.4: アイドル表示にノート起点の DELAY は無い
         globalLfos[s].advanceBlock(numSamples, bpm);
     }
 
@@ -776,7 +795,8 @@ void WavetableAudioProcessor::advanceGlobalModClocks(int numSamples, double bpm)
             pMsegRate[s]->load(std::memory_order_relaxed),
             (int)pMsegBeat[s]->load(std::memory_order_relaxed),
             pMsegAmt[s]->load(std::memory_order_relaxed),
-            0, true); // グローバル・クロックは常に周回させる
+            0, true, // グローバル・クロックは常に周回させる
+            0.0f);   // ★ Ver2.4: アイドル表示にノート起点の DELAY は無い
         // GUI 表示用に形状も渡す（固定長のコピーのみ。ヒープ確保は起きない）
         globalMsegs[s].pushNewState(msegStates[m]);
         globalMsegs[s].advanceBlock(numSamples, bpm);

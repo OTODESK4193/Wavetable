@@ -13,6 +13,8 @@
 #include "../PluginProcessor.h"
 #include "../Logic/ScaleQuantizer.h" // ★Ver2.0
 #include "FxPresets.h"               // ★Ver2.0
+#include "MsegPresets.h"             // ★Ver2.4
+#include "EnvPresets.h"              // ★Ver2.4
 #include "PanelBase.h"
 #include "ColorPalette.h"
 #include "ValueKnob.h"
@@ -164,8 +166,8 @@ private:
         std::unique_ptr<GlowToggle> onBtn, syncBtn;
         juce::ComboBox wave, trig, beat;
         juce::Label    waveL, trigL, beatL;
-        ValueKnob      rate, amt;
-        juce::Label    rateL, amtL;
+        ValueKnob      rate, amt, smooth, delay; // ★ Ver2.4: SMOOTH / DELAY を追加
+        juce::Label    rateL, amtL, smoothL, delayL;
         LfoCurveDisplay curve; // ★ Ver2.2b
     };
     std::array<LfoUI, 3> lfos;
@@ -218,6 +220,7 @@ public:
 
 private:
     void panelTimerTick() override; // ★ Ver2.2b: 再生ヘッドの更新
+    void applyMsegPreset(int idx, const MsegPresets::Preset& preset); // ★ Ver2.4
 
     WavetableAudioProcessor& processor;
 
@@ -226,8 +229,9 @@ private:
         std::unique_ptr<GlowToggle> onBtn, syncBtn, loopBtn; // ★ Ver2.2b LOOP
         juce::ComboBox trig, beat;
         juce::Label    trigL, beatL;
-        ValueKnob      rate, amt;
-        juce::Label    rateL, amtL;
+        ValueKnob      rate, amt, delay; // ★ Ver2.4: DELAY を追加
+        juce::Label    rateL, amtL, delayL;
+        juce::TextButton presetBtn { "PRESET" }; // ★ Ver2.4
         std::unique_ptr<MsegEditorComponent> editor;
     };
     std::array<MsegUI, 2> msegs;
@@ -280,6 +284,7 @@ private:
         std::unique_ptr<GlowToggle> onBtn;
         ValueKnob   a, d, s, r, amt, speed; // ★ Ver2.2e SPEED
         juce::Label aL, dL, sL, rL, amtL, speedL;
+        juce::TextButton presetBtn { "PRESET" }; // ★ Ver2.4
         EnvCurveDisplay curve;              // ★ Ver2.2e
     };
     std::array<EnvUI, 3> envs;

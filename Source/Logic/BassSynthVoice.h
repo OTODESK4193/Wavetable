@@ -93,6 +93,8 @@ struct VoiceParams {
     std::array<std::atomic<float>*, 3> pLfoOn, pLfoWave, pLfoSync, pLfoRate, pLfoBeat, pLfoAmt, pLfoTrig;
     std::array<std::atomic<float>*, 2> pMsegOn, pMsegSync, pMsegRate, pMsegBeat, pMsegAmt, pMsegTrig;
     std::array<std::atomic<float>*, 2> pMsegLoop; // ★ Ver2.2b
+    std::array<std::atomic<float>*, 3> pLfoSmooth, pLfoDelay; // ★ Ver2.4
+    std::array<std::atomic<float>*, 2> pMsegDelay;            // ★ Ver2.4
 
     // ★ Ver2.0: 18 レーン + レーン毎の極性
     static constexpr int kNumMatrixSlots = 18;
@@ -423,7 +425,8 @@ public:
         }
         for (int i = 0; i < 2; ++i) {
             msegs[i].setParameters(p.pMsegSync[i]->load() > 0.5f, p.pMsegRate[i]->load(), (int)p.pMsegBeat[i]->load(), p.pMsegAmt[i]->load(), (int)p.pMsegTrig[i]->load(),
-                                   p.pMsegLoop[i] == nullptr || p.pMsegLoop[i]->load() > 0.5f); // ★ Ver2.2b LOOP
+                                   p.pMsegLoop[i] == nullptr || p.pMsegLoop[i]->load() > 0.5f, // ★ Ver2.2b LOOP
+                                   p.pMsegDelay[i] != nullptr ? p.pMsegDelay[i]->load() : 0.0f); // ★ Ver2.4 DELAY
         }
 
         // バッファのリサイズ
@@ -447,6 +450,7 @@ public:
         bool  lfoSync_[3];
         float lfoAmt_[3], lfoAlpha_[3];
         bool  modOn_[3], lfoOn_[3];
+        float lfoSmooth_[3], lfoDelay_[3]; // ★ Ver2.4
         for (int m = 0; m < 3; ++m) {
             lfoWave_[m] = (int)p.pLfoWave[m]->load(std::memory_order_relaxed);
             lfoSync_[m] = p.pLfoSync[m]->load(std::memory_order_relaxed) > 0.5f;
@@ -455,6 +459,8 @@ public:
             lfoTrig_[m] = (int)p.pLfoTrig[m]->load(std::memory_order_relaxed);
             modOn_[m]   = p.pModOn[m]->load(std::memory_order_relaxed) > 0.5f;
             lfoOn_[m]   = p.pLfoOn[m]->load(std::memory_order_relaxed) > 0.5f;
+            lfoSmooth_[m] = p.pLfoSmooth[m] != nullptr ? p.pLfoSmooth[m]->load(std::memory_order_relaxed) : 0.0f; // ★ Ver2.4
+            lfoDelay_[m]  = p.pLfoDelay[m]  != nullptr ? p.pLfoDelay[m]->load(std::memory_order_relaxed)  : 0.0f; // ★ Ver2.4
             // ★ Ver2.2: 連続波形 (Sine / Triangle) は 0.5ms、段差のある波形は従来の 3ms
             lfoAlpha_[m] = Lfo::waveformIsContinuous(lfoWave_[m]) ? contAlpha : modAlpha;
         }
@@ -552,7 +558,8 @@ public:
 
             for (int m = 0; m < 3; ++m) {
                 float r = juce::jlimit(0.01f, 50.0f, smoothedLfoRates[m].getNextValue() + destMods[20 + m] * 25.0f);
-                lfos[m].setParameters(lfoWave_[m], lfoSync_[m], r, lfoBeat_[m], lfoAmt_[m], lfoTrig_[m]);
+                lfos[m].setParameters(lfoWave_[m], lfoSync_[m], r, lfoBeat_[m], lfoAmt_[m], lfoTrig_[m],
+                                       lfoSmooth_[m], lfoDelay_[m]); // ★ Ver2.4
             }
 
             // ★ Ver2.0: ソースは自然形のまま。ENV/Vel系は 0..1、LFO/MSEG は -1..1。

@@ -40,13 +40,17 @@ public:
     }
 
     // ★ 変更: trigMode を追加
-    void setParameters(int wave, bool sync, float rate, int beat, float amt, int tMode) {
+    // ★ Ver2.4: smoothAmt (0..1: 出力のなめらかさ) / delaySec (掛かり始めるまでの秒数) を追加
+    void setParameters(int wave, bool sync, float rate, int beat, float amt, int tMode,
+                       float smoothAmt = 0.0f, float delaySec = 0.0f) {
         waveform = std::clamp(wave, 0, 4); // ★ 修正: Triangle(4) を有効化（従来は3でclampされRandomに化けていた）
         isSync = sync;
         rateHz = rate;
         beatIdx = beat;
         depth = std::clamp(amt, 0.0f, 1.0f);
         trigMode = std::clamp(tMode, 0, 2);
+        smooth = std::clamp(smoothAmt, 0.0f, 1.0f);
+        delayTime = std::max(0.0f, delaySec);
     }
 
     // ==========================================================================
@@ -123,6 +127,9 @@ public:
     void noteOn(bool isLegato = false, const Lfo* globalRef = nullptr) {
         if (isLegato) return;
 
+        // ★ Ver2.4: DELAY はトリガー方式に関わらず「ノートオンからの経過時間」で数える
+        timeSinceTrigger = 0.0;
+
         if (trigMode == 0) {
             // Free: 位相はリセットしない。ただしグローバル・クロックへは合わせる。
             if (globalRef != nullptr) syncToGlobal(*globalRef);
@@ -136,29 +143,65 @@ public:
     }
 
     inline float getNextSample(double bpm) {
+        float raw;
         if (trigMode == 2 && oneShotDone) {
-            return getWaveformValue(1.0f) * depth; // One-Shot 完了時は終端の値を維持
+            raw = getWaveformValue(1.0f) * depth; // One-Shot 完了時は終端の値を維持
+        }
+        else
+        {
+            // ★ Ver2.2: 位相の累積は double で行う。
+            //   float のままだと 1 サンプルごとの加算で桁落ちし、
+            //   48kHz・60 秒の保続音でグローバル・クロックとほぼ 1 周期ぶん
+            //   （実測 0.97）ずれてしまっていた。double なら誤差 1e-9 以下。
+            phase += static_cast<double>(currentFreq(bpm)) / sampleRate;
+
+            if (phase >= 1.0) {
+                if (trigMode == 2) {
+                    phase = 1.0;
+                    oneShotDone = true; // One-Shot モード: 1周期で停止
+                }
+                else {
+                    phase -= std::floor(phase);
+                    lastRandomVal = nextRandomVal;
+                    nextRandomVal = juce::Random::getSystemRandom().nextFloat() * 2.0f - 1.0f;
+                }
+            }
+
+            raw = getWaveformValue((float)phase) * depth;
         }
 
-        // ★ Ver2.2: 位相の累積は double で行う。
-        //   float のままだと 1 サンプルごとの加算で桁落ちし、
-        //   48kHz・60 秒の保続音でグローバル・クロックとほぼ 1 周期ぶん
-        //   （実測 0.97）ずれてしまっていた。double なら誤差 1e-9 以下。
-        phase += static_cast<double>(currentFreq(bpm)) / sampleRate;
+        return applyDelayAndSmooth(raw);
+    }
 
-        if (phase >= 1.0) {
-            if (trigMode == 2) {
-                phase = 1.0;
-                oneShotDone = true; // One-Shot モード: 1周期で停止
-            }
-            else {
-                phase -= std::floor(phase);
-                lastRandomVal = nextRandomVal;
-                nextRandomVal = juce::Random::getSystemRandom().nextFloat() * 2.0f - 1.0f;
-            }
+    // ==========================================================================
+    // ★ Ver2.4: DELAY（ノートオンから掛かり始めるまでの時間）と
+    //   SMOOTH（1ポールLPFによる出力のなめらかさ）を適用する。
+    //   どちらも 0 のときは raw をそのまま返す（従来の音を変えない）。
+    // ==========================================================================
+    inline float applyDelayAndSmooth(float raw) noexcept {
+        // ---- DELAY: delayTime 経過まで 0、そこから短いランプで立ち上がる ----
+        float fadeGain = 1.0f;
+        if (delayTime > 0.0f) {
+            constexpr float kFadeRamp = 0.03f; // クリック防止の 30ms ランプ
+            if (timeSinceTrigger < delayTime) fadeGain = 0.0f;
+            else if (timeSinceTrigger < delayTime + kFadeRamp)
+                fadeGain = (float)((timeSinceTrigger - delayTime) / kFadeRamp);
+        }
+        timeSinceTrigger += 1.0 / sampleRate;
+
+        const float target = raw * fadeGain;
+
+        // ---- SMOOTH: 1ポールLPF。smooth=0 なら素通し ----
+        if (smooth <= 0.0001f) {
+            smoothedOut = target;
+            return smoothedOut;
         }
 
-        return getWaveformValue((float)phase) * depth;
+        constexpr float kMaxSmoothSeconds = 0.35f; // ノブ最大で約350ms
+        const float tc = smooth * kMaxSmoothSeconds;
+        const float coeff = std::exp(-1.0f / (float)(sampleRate * juce::jmax(1.0e-4f, tc)));
+        smoothedOut += (target - smoothedOut) * (1.0f - coeff);
+        return smoothedOut;
     }
 
     // ★ Ver2.2: 波形が「連続」か（Sine / Triangle）。
@@ -178,6 +221,12 @@ private:
     float depth = 1.0f;
     int trigMode = 0;     // 0:Free, 1:Retrig, 2:One-Shot
     bool oneShotDone = false;
+
+    // ★ Ver2.4: SMOOTH / DELAY
+    float smooth = 0.0f;         // 0..1
+    float delayTime = 0.0f;      // 秒
+    double timeSinceTrigger = 1.0e9; // ノートオンからの経過秒（十分大きい初期値＝最初からディレイなし）
+    float smoothedOut = 0.0f;
 
     inline float getWaveformValue(float p) const {
         float out = 0.0f;

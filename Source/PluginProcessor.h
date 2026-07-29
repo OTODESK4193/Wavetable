@@ -275,6 +275,8 @@ private:
     std::array<std::atomic<float>*, 3> pLfoOn, pLfoWave, pLfoSync, pLfoRate, pLfoBeat, pLfoAmt, pLfoTrig;
     std::array<std::atomic<float>*, 2> pMsegOn, pMsegSync, pMsegRate, pMsegBeat, pMsegAmt, pMsegTrig;
     std::array<std::atomic<float>*, 2> pMsegLoop; // ★ Ver2.2b
+    std::array<std::atomic<float>*, 3> pLfoSmooth, pLfoDelay; // ★ Ver2.4
+    std::array<std::atomic<float>*, 2> pMsegDelay;            // ★ Ver2.4
 
     std::array<std::atomic<float>*, kNumMatrixSlots> pMatrixSrc;
     std::array<std::atomic<float>*, kNumMatrixSlots> pMatrixDest;

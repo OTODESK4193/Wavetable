@@ -111,7 +111,10 @@ namespace WTUI
             || id == "f_b_atk" || id == "f_b_dec" || id == "f_b_rel"
             || id == "mod1_atk" || id == "mod1_dec" || id == "mod1_rel"
             || id == "mod2_atk" || id == "mod2_dec" || id == "mod2_rel"
-            || id == "mod3_atk" || id == "mod3_dec" || id == "mod3_rel")
+            || id == "mod3_atk" || id == "mod3_dec" || id == "mod3_rel"
+            // ★ Ver2.4: LFO / MSEG の DELAY（秒）
+            || id == "lfo1_delay" || id == "lfo2_delay" || id == "lfo3_delay"
+            || id == "mseg1_delay" || id == "mseg2_delay")
             return Unit::Sec;
 
         // --- 半音 ---
