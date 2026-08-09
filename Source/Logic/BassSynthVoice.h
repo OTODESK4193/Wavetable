@@ -561,6 +561,116 @@ public:
         float srcVelGate_ = (currentVelocity > velGateThr_ + 1.0e-4f) ? 1.0f : 0.0f;
         float srcTrigRan_  = trigRandomValue;
 
+        // ==================================================================
+        // ★ Ver2.3: SUB は常に独立したバスとして扱う（"NO FX" は廃止）
+        //
+        //   OSC と SUB で別々のエフェクトを掛けるには、その時点で 2 つの信号が
+        //   分かれている必要がある。従来のように途中で合算してしまうと
+        //   そこから先は原理的に分離できない。そこで
+        //     WT  -> outputBuffer
+        //     SUB -> subOutBuffer
+        //   と最後まで別々に流し、マスター段でも段ごとに掛け分ける。
+        //   合流はマスターゲインの直前（PluginProcessor 側）。
+        //
+        //   ボイス段のルーティングは DIST/SHAPER と FILTER の 2 つ。
+        //   「点灯 = そのバスへ掛ける」。既定は
+        //     DIST : OSC=ON  SUB=ON   （Ver2.2c でサブにも掛ける仕様にしたため）
+        //     FLT  : OSC=ON  SUB=OFF  （従来の NO FX = ON と同じ）
+        // ==================================================================
+        const bool dstOsc = p.pDstOsc == nullptr || p.pDstOsc->load(std::memory_order_relaxed) > 0.5f;
+        const bool fltOsc = p.pFltOsc == nullptr || p.pFltOsc->load(std::memory_order_relaxed) > 0.5f;
+        const bool fltSub = p.pFltSub != nullptr && p.pFltSub->load(std::memory_order_relaxed) > 0.5f;
+
+        // ==================================================================
+        // ★ Ver2.5 (P3): SUB が鳴っていないときは SUB バスの処理を丸ごと飛ばす
+        //
+        //   SUB は既定で音量 0（sub_vol の初期値が 0.0）だが、
+        //   ルーティングの DIST->SUB は既定 ON なので、
+        //   【無音のバッファに対して】ADAA の tanh が毎サンプル 2 回
+        //   走り続けていた。24 ボイスで 1 コアの 3〜5% に相当する。
+        //
+        //   subOn が OFF か音量がほぼ 0 のときは subLBuf / subRBuf は
+        //   全部 0 なので、Shaper も Filter も出力は 0 のまま。飛ばしても同じ。
+        //   （内部状態は 0 入力で自然に 0 へ収束するため、次に音量を上げたときも
+        //     クリックは出ない）
+        // ==================================================================
+        const bool subAudible = (p.pSubOn->load(std::memory_order_relaxed) > 0.5f)
+                              && (p.pSubVol->load(std::memory_order_relaxed) > 1.0e-5f
+                                  || smoothedSubVol.isSmoothing());
+        const bool dstSub = subAudible
+                         && (p.pDstSub == nullptr || p.pDstSub->load(std::memory_order_relaxed) > 0.5f);
+
+
+        // ==================================================================
+        // ★ Ver2.5 (B): 1 パス統合
+        //
+        //   従来はボイス 1 個につきブロックを 3〜4 回なめていた:
+        //     (1) 変調 + オシレーター  -> env[20 レーン] と wt/sub バッファへ書き出し
+        //     (2) シェイパー(OSC)      -> env[8..11] を読み戻し
+        //     (2') シェイパー(SUB)
+        //     (3) フィルター           -> env[0..6,13..19] を読み戻し
+        //   ブロック長 256 なら env だけで 20 x 256 x 4 = 20KB を
+        //   書いて読み直しており、L1 キャッシュを毎ブロック使い切っていた。
+        //
+        //   スペクトル系 Morph は「ブロック全体が揃ってから FFT」なので
+        //   分割が必要だが、それ以外（＝大半の音色）では 1 パスにまとめられる。
+        //   まとめれば中間バッファが丸ごと不要になる。
+        //
+        //   Morph モードはブロック内で変わらないので、ここで先に読んで判定する。
+        //   （従来は i == 0 のときに読んでいたが、値は同じ）
+        // ==================================================================
+        currentModeA = (int)p.pMorphAMode->load(std::memory_order_relaxed);
+        currentModeB = (int)p.pMorphBMode->load(std::memory_order_relaxed);
+        currentModeC = (int)p.pMorphCMode->load(std::memory_order_relaxed);
+        const bool anySpectralMode = SpectralMorphProcessor::isSpectralMode(currentModeA)
+                                  || SpectralMorphProcessor::isSpectralMode(currentModeB)
+                                  || SpectralMorphProcessor::isSpectralMode(currentModeC);
+        const bool mergedPath = !anySpectralMode;
+
+        auto* outL = outputBuffer.getWritePointer(0);
+        auto* outR = outputBuffer.getWritePointer(1);
+        auto* subOutL = subOutBuffer.getWritePointer(0);
+        auto* subOutR = subOutBuffer.getWritePointer(1);
+
+        // --- 1 サンプル分のフィルター段 + 出力加算（分割パス・統合パスで共用）---
+        //   ここを 1 箇所にしておかないと、2 つの経路で式がずれる危険がある。
+        auto filterAndMix = [&](int i, float sL, float sR, float bL, float bR,
+                                float aVal, float fValA, float fValB,
+                                float cutModA, float resModA, float cutModB, float resModB,
+                                float formantA, float combMixA, float formantB, float combMixB,
+                                float envAmtA, float envAmtB, float fltMixMod) noexcept
+        {
+            const float ccA = smoothedFltACutoff.getNextValue(), crA = smoothedFltAReso.getNextValue();
+            const float ccB = smoothedFltBCutoff.getNextValue(), crB = smoothedFltBReso.getNextValue();
+
+            float mcA = ccA * std::exp2(cutModA * 8.0f); mcA += (fValA * envAmtA * 10000.0f);
+            float mcB = ccB * std::exp2(cutModB * 8.0f); mcB += (fValB * envAmtB * 10000.0f);
+            const float mix19 = juce::jlimit(0.0f, 1.0f, smoothedFltMix.getNextValue() + fltMixMod);
+
+            if (fltOsc) {
+                dualFilter.setFilterA(fltAType_, mcA, crA + resModA, formantA, combMixA, fltASlope_);
+                dualFilter.setFilterB(fltBType_, mcB, crB + resModB, formantB, combMixB, fltBSlope_);
+                // ★ Ver2.1: MIX (B) を変調宛先 29 として受け付ける
+                dualFilter.setRouting(fltRouting_, mix19);
+                dualFilter.processStereo(sL, sR);
+            }
+            // ★ Ver2.3: SUB にもフィルターを掛ける場合だけ 2 基目を動かす。
+            // ★ Ver2.5 (P3): 無音の SUB にフィルターは掛けない
+            if (fltSub && subAudible) {
+                subFilter.setFilterA(fltAType_, mcA, crA + resModA, formantA, combMixA, fltASlope_);
+                subFilter.setFilterB(fltBType_, mcB, crB + resModB, formantB, combMixB, fltBSlope_);
+                subFilter.setRouting(fltRouting_, mix19);
+                subFilter.processStereo(bL, bR);
+            }
+
+            // ボイス出力を加算ミックス（★Velocity感度を適用）
+            const float vg = aVal * velGain_;
+            outL[i] += sL * vg;
+            outR[i] += sR * vg;
+            subOutL[i] += bL * vg;
+            subOutR[i] += bR * vg;
+        };
+
         // ★ Ver2.0 CPU: AudioBuffer::setSample/getSample を生ポインタ書き込みに置き換え
         float* env[kNumEnvLanes];
         for (int c = 0; c < kNumEnvLanes; ++c) env[c] = tempEnvBuffer.getWritePointer(c);
@@ -717,12 +827,8 @@ public:
             float modFormantA = juce::jlimit(0.0f, 1.0f, smoothedFltAFormant.getNextValue() + destMods[27]);
             float modFormantB = juce::jlimit(0.0f, 1.0f, smoothedFltBFormant.getNextValue() + destMods[28]);
 
-            if (i == 0) { 
-                stft_aA = aA; stft_sA = sA; stft_aB = aB; stft_sB = sB; stft_aC = aC; stft_sC = sC; 
-                currentModeA = (int)p.pMorphAMode->load(std::memory_order_relaxed);
-                currentModeB = (int)p.pMorphBMode->load(std::memory_order_relaxed);
-                currentModeC = (int)p.pMorphCMode->load(std::memory_order_relaxed);
-            }
+            // ★ Ver2.5: Morph モードはループ前で読み済み（ブロック内で不変）
+            if (i == 0) { stft_aA = aA; stft_sA = sA; stft_aB = aB; stft_sB = sB; stft_aC = aC; stft_sC = sC; }
 
             oscillator.setWavetablePosition(modPos);
             oscillator.setFMAmount(modFm);
@@ -783,35 +889,58 @@ public:
             float fValA = filterEnvA.getNextSample();
             float fValB = filterEnvB.getNextSample();
 
-            env[0][i]  = aVal;
-            env[1][i]  = fValA;
-            env[2][i]  = fValB;
-            env[3][i]  = destMods[9];
-            env[4][i]  = destMods[10];
-            env[5][i]  = destMods[11];
-            env[6][i]  = destMods[12];
-            env[7][i]  = destMods[13];
-
-            env[8][i]  = modDrive;
-            env[9][i]  = modShpAmt;
-            env[10][i] = modRate;
-            env[11][i] = modBits;
-            env[12][i] = modColorMix;
-
-            env[13][i] = modFormantA;
-            env[14][i] = smoothedFltACombMix.getNextValue();
-            env[15][i] = modFormantB;
-            env[16][i] = smoothedFltBCombMix.getNextValue();
-            env[17][i] = smoothedFltAEnvAmt.getNextValue();
-            env[18][i] = smoothedFltBEnvAmt.getNextValue();
-            env[19][i] = destMods[29]; // ★Ver2.1 FLT Mix(B)
+            // ★ Ver2.5: 呼ぶ順序・回数は従来とまったく同じにしておく（内部状態を揃えるため）
+            const float combMixA = smoothedFltACombMix.getNextValue();
+            const float combMixB = smoothedFltBCombMix.getNextValue();
+            const float envAmtA  = smoothedFltAEnvAmt.getNextValue();
+            const float envAmtB  = smoothedFltBEnvAmt.getNextValue();
+            juce::ignoreUnused(modColorMix); // env[12] は元々どこからも読まれていない
 
             float oL = 0.0f, oR = 0.0f, subL = 0.0f, subR = 0.0f;
             oscillator.getSampleStereo(oL, oR, subL, subR);
-            wtL[i] = oL; wtR[i] = oR;
-            subLBuf[i] = subL; subRBuf[i] = subR;
+
+            if (mergedPath) {
+                // ---- 統合パス: 中間バッファを使わずそのまま最後まで流す ----
+                float sL = oL, sR = oR, bL = subL, bR = subR;
+                if (dstOsc) shaper.processStereo(sL, sR, modDrive, modShpAmt, modRate, modBits, sL, sR);
+                if (dstSub) subShaper.processStereo(bL, bR, modDrive, modShpAmt, modRate, modBits, bL, bR);
+                filterAndMix(i, sL, sR, bL, bR, aVal, fValA, fValB,
+                             destMods[9], destMods[10], destMods[11], destMods[12],
+                             modFormantA, combMixA, modFormantB, combMixB,
+                             envAmtA, envAmtB, destMods[29]);
+                lastFltEnvA = fValA; lastFltEnvB = fValB;
+            }
+            else {
+                // ---- 分割パス: スペクトル系はブロック全体が揃ってから FFT する ----
+                env[0][i]  = aVal;
+                env[1][i]  = fValA;
+                env[2][i]  = fValB;
+                env[3][i]  = destMods[9];
+                env[4][i]  = destMods[10];
+                env[5][i]  = destMods[11];
+                env[6][i]  = destMods[12];
+
+                env[8][i]  = modDrive;
+                env[9][i]  = modShpAmt;
+                env[10][i] = modRate;
+                env[11][i] = modBits;
+
+                env[13][i] = modFormantA;
+                env[14][i] = combMixA;
+                env[15][i] = modFormantB;
+                env[16][i] = combMixB;
+                env[17][i] = envAmtA;
+                env[18][i] = envAmtB;
+                env[19][i] = destMods[29]; // ★Ver2.1 FLT Mix(B)
+
+                wtL[i] = oL; wtR[i] = oR;
+                subLBuf[i] = subL; subRBuf[i] = subR;
+            }
         }
 
+        // ★ Ver2.5 (B): ここから先はスペクトル系 Morph を使うときだけ通る。
+        //   それ以外はサンプルループの中で完結している。
+        if (!mergedPath) {
         // CPU負荷対策: Morphが完全に0でないときのみリアルタイムFFTを実行
         //
         // ★ Ver2.2c 重大バグ修正:
@@ -852,45 +981,6 @@ public:
                                   numSamples, forceActive);
         }
 
-        // ==================================================================
-        // ★ Ver2.3: SUB は常に独立したバスとして扱う（"NO FX" は廃止）
-        //
-        //   OSC と SUB で別々のエフェクトを掛けるには、その時点で 2 つの信号が
-        //   分かれている必要がある。従来のように途中で合算してしまうと
-        //   そこから先は原理的に分離できない。そこで
-        //     WT  -> outputBuffer
-        //     SUB -> subOutBuffer
-        //   と最後まで別々に流し、マスター段でも段ごとに掛け分ける。
-        //   合流はマスターゲインの直前（PluginProcessor 側）。
-        //
-        //   ボイス段のルーティングは DIST/SHAPER と FILTER の 2 つ。
-        //   「点灯 = そのバスへ掛ける」。既定は
-        //     DIST : OSC=ON  SUB=ON   （Ver2.2c でサブにも掛ける仕様にしたため）
-        //     FLT  : OSC=ON  SUB=OFF  （従来の NO FX = ON と同じ）
-        // ==================================================================
-        const bool dstOsc = p.pDstOsc == nullptr || p.pDstOsc->load(std::memory_order_relaxed) > 0.5f;
-        const bool fltOsc = p.pFltOsc == nullptr || p.pFltOsc->load(std::memory_order_relaxed) > 0.5f;
-        const bool fltSub = p.pFltSub != nullptr && p.pFltSub->load(std::memory_order_relaxed) > 0.5f;
-
-        // ==================================================================
-        // ★ Ver2.5 (P3): SUB が鳴っていないときは SUB バスの処理を丸ごと飛ばす
-        //
-        //   SUB は既定で音量 0（sub_vol の初期値が 0.0）だが、
-        //   ルーティングの DIST->SUB は既定 ON なので、
-        //   【無音のバッファに対して】ADAA の tanh が毎サンプル 2 回
-        //   走り続けていた。24 ボイスで 1 コアの 3〜5% に相当する。
-        //
-        //   subOn が OFF か音量がほぼ 0 のときは subLBuf / subRBuf は
-        //   全部 0 なので、Shaper も Filter も出力は 0 のまま。飛ばしても同じ。
-        //   （内部状態は 0 入力で自然に 0 へ収束するため、次に音量を上げたときも
-        //     クリックは出ない）
-        // ==================================================================
-        const bool subAudible = (p.pSubOn->load(std::memory_order_relaxed) > 0.5f)
-                              && (p.pSubVol->load(std::memory_order_relaxed) > 1.0e-5f
-                                  || smoothedSubVol.isSmoothing());
-        const bool dstSub = subAudible
-                         && (p.pDstSub == nullptr || p.pDstSub->load(std::memory_order_relaxed) > 0.5f);
-
         // --- DISTORTION & SHAPER（バス毎に専用インスタンスで処理）---
         if (dstOsc) {
             for (int i = 0; i < numSamples; ++i) {
@@ -907,62 +997,22 @@ public:
             }
         }
 
-        // --- FILTER A/B ---
-        auto* outL = outputBuffer.getWritePointer(0);
-        auto* outR = outputBuffer.getWritePointer(1);
-        auto* subOutL = subOutBuffer.getWritePointer(0);
-        auto* subOutR = subOutBuffer.getWritePointer(1);
-
+        // --- FILTER A/B ---（統合パスと同じ実体 filterAndMix を使う）---
         for (int i = 0; i < numSamples; ++i) {
-            const float ccA = smoothedFltACutoff.getNextValue(), crA = smoothedFltAReso.getNextValue();
-            const float ccB = smoothedFltBCutoff.getNextValue(), crB = smoothedFltBReso.getNextValue();
+            filterAndMix(i, wtL[i], wtR[i], subLBuf[i], subRBuf[i],
+                         env[0][i], env[1][i], env[2][i],
+                         env[3][i], env[4][i], env[5][i], env[6][i],
+                         env[13][i], env[14][i], env[15][i], env[16][i],
+                         env[17][i], env[18][i], env[19][i]);
+        }
 
-            const float aVal    = env[0][i];
-            const float fValA   = env[1][i];
-            const float fValB   = env[2][i];
-            const float cutModA = env[3][i];
-            const float resModA = env[4][i];
-            const float cutModB = env[5][i];
-            const float resModB = env[6][i];
-
-            float sL = wtL[i];
-            float sR = wtR[i];
-            float bL = subLBuf[i];
-            float bR = subRBuf[i];
-
-            float mcA = ccA * std::exp2(cutModA * 8.0f); mcA += (fValA * env[17][i] * 10000.0f);
-            float mcB = ccB * std::exp2(cutModB * 8.0f); mcB += (fValB * env[18][i] * 10000.0f);
-            const float mix19 = juce::jlimit(0.0f, 1.0f, smoothedFltMix.getNextValue() + env[19][i]);
-
-            if (fltOsc) {
-                dualFilter.setFilterA(fltAType_, mcA, crA + resModA, env[13][i], env[14][i], fltASlope_);
-                dualFilter.setFilterB(fltBType_, mcB, crB + resModB, env[15][i], env[16][i], fltBSlope_);
-                // ★ Ver2.1: MIX (B) を変調宛先 29 として受け付ける
-                dualFilter.setRouting(fltRouting_, mix19);
-                dualFilter.processStereo(sL, sR);
-            }
-            // ★ Ver2.3: SUB にもフィルターを掛ける場合だけ 2 基目を動かす。
-            //   設定は本線と共通（FILTER タブのノブがそのまま効く）。
-            //   OFF のときは一切呼ばれないので CPU コストはゼロ。
-            if (fltSub && subAudible) { // ★ Ver2.5 (P3): 無音の SUB にフィルターは掛けない
-                subFilter.setFilterA(fltAType_, mcA, crA + resModA, env[13][i], env[14][i], fltASlope_);
-                subFilter.setFilterB(fltBType_, mcB, crB + resModB, env[15][i], env[16][i], fltBSlope_);
-                subFilter.setRouting(fltRouting_, mix19);
-                subFilter.processStereo(bL, bR);
-            }
-
-            // ボイス出力を加算ミックス（★Velocity感度を適用）
-            const float vg = aVal * velGain_;
-            outL[i] += sL * vg;
-            outR[i] += sR * vg;
-            subOutL[i] += bL * vg;
-            subOutR[i] += bR * vg;
         }
 
         // ★ Ver2.0: GUI 表示用にブロック最後の変調量を保存（オーディオ処理には影響しない）
         for (int d = 0; d < kNumDests; ++d) lastDestMods[(size_t)d] = destMods[d];
         // フィルターカーブをエンベロープに追従させるため、最後のENV値も公開する
-        if (numSamples > 0) {
+        // （統合パスではサンプルループ内で更新済み）
+        if (!mergedPath && numSamples > 0) {
             lastFltEnvA = env[1][numSamples - 1];
             lastFltEnvB = env[2][numSamples - 1];
         }

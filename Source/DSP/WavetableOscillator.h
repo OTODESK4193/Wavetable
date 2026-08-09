@@ -444,6 +444,23 @@ public:
         size_t f0_base = static_cast<size_t>(frameIdx) * static_cast<size_t>(set->frameSize);
         size_t f1_base = static_cast<size_t>(std::min(frameIdx + 1, set->numFrames - 1)) * static_cast<size_t>(set->frameSize);
 
+        // ==================================================================
+        // ★ Ver2.5 CPU: 帯域制限レベルの読み出しポインタを 1 回だけ解決する。
+        //
+        //   従来は `set->levels[lvl0].getReadPointer(0)` を
+        //   【ユニゾン声ごと・毎サンプル】に呼んでいた。中身は
+        //     1) AudioBuffer オブジェクト (levels[lvl0]) を読む
+        //     2) そこから channels ポインタを読む
+        //     3) さらに channels[0] を読む
+        //   という依存ロードの連鎖で、ユニゾン 7・2 レベル補間なら
+        //   1 サンプルあたり最大 14 回発生していた。
+        //   ポインタはこの呼び出しの間ずっと変わらないので、先に配列へ取っておく。
+        //   読む値はまったく同じなので出力はビット一致。
+        // ==================================================================
+        const float* levelPtr[NumLevels];
+        for (int lv = 0; lv < NumLevels; ++lv) levelPtr[lv] = set->levels[lv].getReadPointer(0);
+        const int frameSizeL = set->frameSize;   // ループ内で毎回読まないよう控えておく
+
         // ★ Ver2.5: 合算だけは従来どおり本物の SIMD 命令で行う。
         //
         //   ここをスカラーの `acc[i] += vAmp[i] * pan[i]` に書き換えると、
@@ -528,13 +545,13 @@ public:
                     tp -= std::floor(tp);
                     if (!std::isfinite(tp)) tp = 0.0f;
 
-                    float fPos = tp * set->frameSize; int pos = (int)fPos; float frac = fPos - (float)pos;
-                    auto* p0 = set->levels[lvl0].getReadPointer(0);
-                    float v0 = sampleLevel(p0, f0_base, f1_base, set->frameSize, pos, frac, frameFrac);
+                    float fPos = tp * frameSizeL; int pos = (int)fPos; float frac = fPos - (float)pos;
+                    const float* p0 = levelPtr[lvl0];   // ★ Ver2.5: 解決済みポインタ
+                    float v0 = sampleLevel(p0, f0_base, f1_base, frameSizeL, pos, frac, frameFrac);
                     float val;
                     if (lvlFrac > 0.0f) { // ★候補E: 第2ミップレベルは必要なときだけ補間(lvlFrac==0なら結果一致)
-                        auto* p1 = set->levels[lvl0 + 1].getReadPointer(0);
-                        float v1 = sampleLevel(p1, f0_base, f1_base, set->frameSize, pos, frac, frameFrac);
+                        const float* p1 = levelPtr[lvl0 + 1];
+                        float v1 = sampleLevel(p1, f0_base, f1_base, frameSizeL, pos, frac, frameFrac);
                         val = v0 * (1.0f - lvlFrac) + v1 * lvlFrac;
                     } else {
                         val = v0;
@@ -544,9 +561,9 @@ public:
                     // ★ Ver2.2: Odd/Even はテーブルをもう一度読む必要があるため
                     //   振幅ワープより先に適用する（使っていなければ読みは発生しない）
                     if (oeActive) {
-                        val = applyOddEven(val, morphAMode, warpA, set, f0_base, f1_base, frameFrac, lvl0, lvlFrac, tp);
-                        val = applyOddEven(val, morphBMode, warpB, set, f0_base, f1_base, frameFrac, lvl0, lvlFrac, tp);
-                        val = applyOddEven(val, morphCMode, warpC, set, f0_base, f1_base, frameFrac, lvl0, lvlFrac, tp);
+                        val = applyOddEven(val, morphAMode, warpA, levelPtr, frameSizeL, f0_base, f1_base, frameFrac, lvl0, lvlFrac, tp);
+                        val = applyOddEven(val, morphBMode, warpB, levelPtr, frameSizeL, f0_base, f1_base, frameFrac, lvl0, lvlFrac, tp);
+                        val = applyOddEven(val, morphCMode, warpC, levelPtr, frameSizeL, f0_base, f1_base, frameFrac, lvl0, lvlFrac, tp);
                     }
 
                     val = applyAmpWarp(val, morphAMode, warpA, originalPhase);
@@ -584,13 +601,13 @@ public:
                     tp -= std::floor(tp);
                     if (!std::isfinite(tp)) tp = 0.0f;
 
-                    float fPos = tp * set->frameSize; int pos = (int)fPos; float frac = fPos - (float)pos;
-                    auto* p0 = set->levels[lvl0].getReadPointer(0);
-                    float v0 = sampleLevel(p0, f0_base, f1_base, set->frameSize, pos, frac, frameFrac);
+                    float fPos = tp * frameSizeL; int pos = (int)fPos; float frac = fPos - (float)pos;
+                    const float* p0 = levelPtr[lvl0];   // ★ Ver2.5: 解決済みポインタ
+                    float v0 = sampleLevel(p0, f0_base, f1_base, frameSizeL, pos, frac, frameFrac);
                     float val;
                     if (lvlFrac > 0.0f) { // ★候補E: 第2ミップレベルは必要なときだけ補間(lvlFrac==0なら結果一致)
-                        auto* p1 = set->levels[lvl0 + 1].getReadPointer(0);
-                        float v1 = sampleLevel(p1, f0_base, f1_base, set->frameSize, pos, frac, frameFrac);
+                        const float* p1 = levelPtr[lvl0 + 1];
+                        float v1 = sampleLevel(p1, f0_base, f1_base, frameSizeL, pos, frac, frameFrac);
                         val = v0 * (1.0f - lvlFrac) + v1 * lvlFrac;
                     } else {
                         val = v0;
@@ -958,28 +975,28 @@ private:
     // ★ Ver2.2 モード 14 (Odd/Even) 用: 位相をずらしてテーブルをもう一度読む。
     //   帯域制限レベル (lvl0 / lvlFrac) は本読みと共用するのでエイリアスは増えない。
     // ==========================================================================
-    inline float readTableAt(const WavetableSet* set, size_t f0b, size_t f1b, float frameFrac,
+    inline float readTableAt(const float* const* levelPtr, int fs, size_t f0b, size_t f1b, float frameFrac,
                              int lvl0, float lvlFrac, float ph) const {
         ph -= std::floor(ph);
         if (!std::isfinite(ph)) ph = 0.0f;
-        const float fPos = ph * set->frameSize;
+        const float fPos = ph * fs;
         const int   pos  = (int)fPos;
         const float frac = fPos - (float)pos;
 
-        auto* q0 = set->levels[lvl0].getReadPointer(0);
-        float v = sampleLevel(q0, f0b, f1b, set->frameSize, pos, frac, frameFrac);
+        const float* q0 = levelPtr[lvl0];   // ★ Ver2.5: 解決済みポインタ
+        float v = sampleLevel(q0, f0b, f1b, fs, pos, frac, frameFrac);
         if (lvlFrac > 0.0f) {
-            auto* q1 = set->levels[lvl0 + 1].getReadPointer(0);
-            v = v * (1.0f - lvlFrac) + sampleLevel(q1, f0b, f1b, set->frameSize, pos, frac, frameFrac) * lvlFrac;
+            const float* q1 = levelPtr[lvl0 + 1];
+            v = v * (1.0f - lvlFrac) + sampleLevel(q1, f0b, f1b, fs, pos, frac, frameFrac) * lvlFrac;
         }
         return v;
     }
 
     inline float applyOddEven(float v, int mode, const WarpPrecomputed& w,
-                              const WavetableSet* set, size_t f0b, size_t f1b, float frameFrac,
+                              const float* const* levelPtr, int fs, size_t f0b, size_t f1b, float frameFrac,
                               int lvl0, float lvlFrac, float tp) const {
         if (mode != 14) return v;
-        const float v2 = readTableAt(set, f0b, f1b, frameFrac, lvl0, lvlFrac, tp + w.oe_offset);
+        const float v2 = readTableAt(levelPtr, fs, f0b, f1b, frameFrac, lvl0, lvlFrac, tp + w.oe_offset);
         return (v + v2 * w.oe_amt) * w.oe_norm;
     }
 
