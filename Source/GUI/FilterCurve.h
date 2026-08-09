@@ -23,7 +23,7 @@ public:
     explicit FilterCurveComponent(WavetableAudioProcessor& p) : proc(p)
     {
         setInterceptsMouseClicks(false, false);
-        startTimerHz(30);
+        startTimerHz(20); // ★ Ver2.6 (T1-6): 30Hz -> 20Hz
     }
 
     ~FilterCurveComponent() override { stopTimer(); }

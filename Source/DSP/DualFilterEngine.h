@@ -29,6 +29,11 @@ public:
     enum Routing { Serial = 0, Parallel };
 
     // 係数を再計算する間隔（サンプル）。この間は線形補間で繋ぐ。
+    // ★ Ver2.6 (T2-4) 却下: 32 サンプルへ伸ばすことを試したが、
+    //   401 ケース検証で最悪 +6.8dB（＝まったく別の音）になった。
+    //   このファイル冒頭のコメントどおり、補間中は h が g/R2 と
+    //   整合しない状態になるため、窓を伸ばすと高レゾナンス時に
+    //   フィルターが破綻する。16 のまま据え置く。
     static constexpr int kCoefInterval = 16;
     // 状態変数の異常検出しきい値（これを超えたらリセット）
     static constexpr float kStateLimit = 1000.0f;
@@ -300,9 +305,17 @@ private:
             counter = 0;
         }
 
+        // ★ Ver2.6 (T1-5): 毎サンプル呼ばれるが、変調が掛かっていない項目は
+        //   前サンプルと同じ値のまま。その場合は jlimit 6 回ぶんを丸ごと省ける。
+        //   保存される値は同じなので出力はビット一致。
         inline void setTargets(int t, float cutoff, float res,
                                float formantAmt, float combWet, bool s24) noexcept
         {
+            if (t == inT && cutoff == inCutoff && res == inRes
+                && formantAmt == inFormant && combWet == inCombWet && s24 == inSlope24) return;
+            inT = t; inCutoff = cutoff; inRes = res;
+            inFormant = formantAmt; inCombWet = combWet; inSlope24 = s24;
+
             type      = juce::jlimit(0, (int)NumFilterTypes - 1, t);
             tgtCutoff = juce::jlimit(20.0f, maxCutoff, cutoff);
             tgtRes    = juce::jlimit(0.0f, 1.0f, res);
@@ -565,6 +578,10 @@ private:
         float  piOverSr = juce::MathConstants<float>::pi / 44100.0f;
         float  maxG = 30.0f;
         float  maxCutoff = 20000.0f;
+
+        // ★ Ver2.6 (T1-5): setTargets の重複呼び出し検出用（入力値そのもの）
+        int   inT = -1; float inCutoff = -1.0f, inRes = -1.0f, inFormant = -1.0f, inCombWet = -1.0f;
+        bool  inSlope24 = false;
 
         int   type = (int)LPF;
         float tgtCutoff = 20000.0f, tgtRes = 0.0f;

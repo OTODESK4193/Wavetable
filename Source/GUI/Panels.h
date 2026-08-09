@@ -19,6 +19,7 @@
 #include "ColorPalette.h"
 #include "ValueKnob.h"
 #include "GlowToggle.h"
+#include "ModDestSelector.h" // ★ Ver2.6: MATRIX の宛先ツリー
 
 // ==========================================
 // MAIN : WAVETABLE / MORPH / SUB / PERFORMANCE
@@ -306,6 +307,9 @@ public:
     static juce::StringArray destNames();
 
 private:
+    // ★ Ver2.6: DESTINATION を系統別のツリー（サブメニュー）で選ばせる
+    juce::PopupMenu buildDestMenu(int currentDest) const;
+
     static constexpr int kNumLanes = 18; // ★Ver2.0
     // 9 行 x 2 列。パネル (1180 x 450) の余白を使い切る寸法
     //   行: 28 + 9*44 = 424 <= 450
@@ -317,9 +321,10 @@ private:
 
     struct SlotUI
     {
-        juce::ComboBox src, dest;
-        juce::Slider   amt;
-        juce::Label    idxL;
+        juce::ComboBox   src;
+        ModDestSelector  dest;   // ★ Ver2.6: ComboBox -> ツリー選択へ
+        juce::Slider     amt;
+        juce::Label      idxL;
         std::unique_ptr<GlowToggle> bip; // ★Ver2.0 レーン毎の Uni/Bip
     };
     std::array<SlotUI, kNumLanes> slots;

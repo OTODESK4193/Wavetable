@@ -118,7 +118,7 @@ public:
             outputFifoL[(size_t)fifoWritePos] = 0.0f;
             outputFifoR[(size_t)fifoWritePos] = 0.0f;
 
-            fifoWritePos = (fifoWritePos + 1) % fifoSize;
+            fifoWritePos = (fifoWritePos + 1) & fifoMask; // ★ Ver2.6 (T1-1)
             if (++hopCounter >= hopSize)
             {
                 hopCounter = 0;
@@ -181,6 +181,11 @@ private:
     static constexpr size_t nBins = fftSize / 2;
     static constexpr int hopSize = 1024; // 2 倍オーバーラップ。sine 窓で COLA。
     static constexpr int fifoSize = 4096;
+    // ★ Ver2.6 (T1-1): fifoSize は 2 の冪なので剰余は AND で置き換えられる。
+    //   符号付き整数の % は「負数の丸め」処理のため数命令に展開されるが、
+    //   ここに来る添字は必ず非負なので値は完全に同一。
+    //   STFT フレームごとに 4096 回 + 毎サンプル 1 回発生していた。
+    static constexpr int fifoMask = fifoSize - 1;
     static constexpr float gainCorrection = 0.75f;
 
     // Random Amp 用の固定乱数テーブル（2 の冪）
@@ -221,11 +226,11 @@ private:
 
     void processSTFTFrame(int mA, float aA, float sA, int mB, float aB, float sB, int mC, float aC, float sC)
     {
-        const int readPos = (fifoWritePos - (int)fftSize + fifoSize) % fifoSize;
+        const int readPos = (fifoWritePos - (int)fftSize + fifoSize) & fifoMask; // ★ Ver2.6 (T1-1)
 
         for (size_t i = 0; i < fftSize; ++i)
         {
-            const size_t idx = (size_t)((readPos + (int)i) % fifoSize);
+            const size_t idx = (size_t)((readPos + (int)i) & fifoMask); // ★ Ver2.6 (T1-1)
             fftWorkspaceL[i] = inputFifoL[idx] * sineWindow[i];
             fftWorkspaceR[i] = inputFifoR[idx] * sineWindow[i];
         }
@@ -267,7 +272,7 @@ private:
 
         for (size_t i = 0; i < fftSize; ++i)
         {
-            const size_t wIdx = (size_t)((readPos + (int)i) % fifoSize);
+            const size_t wIdx = (size_t)((readPos + (int)i) & fifoMask); // ★ Ver2.6 (T1-1)
             outputFifoL[wIdx] += fftWorkspaceL[i] * sineWindow[i] * gainCorrection;
             outputFifoR[wIdx] += fftWorkspaceR[i] * sineWindow[i] * gainCorrection;
         }

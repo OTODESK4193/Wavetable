@@ -1272,12 +1272,113 @@ juce::StringArray MatrixPanel::destNames()
 {
     return { "None", "WT: Position", "WT: FM Amt", "WT: MorphA Amt", "WT: MorphA Shf",
              "WT: MorphB Amt", "WT: MorphB Shf", "WT: MorphC Amt", "WT: MorphC Shf",
-             "FLT A: Cutoff", "FLT A: Reso", "FLT B: Cutoff", "FLT B: Reso", "PRF: Gain",
+             "FLT A: Cutoff", "FLT A: Reso", "FLT B: Cutoff", "FLT B: Reso", "PRF: Gain (無効)",  // ★ Ver2.6: 13 は欠番（未配線）
              "WT: Pitch", "DIST: Drive", "DIST: Shaper Amt", "DIST: Rate", "DIST: Bits",
              "COLOR: Mix", "LFO 1: Rate", "LFO 2: Rate", "LFO 3: Rate",
              "PRF: M.Pitch", "WT: P.Decay", "WT: P.Time", "WT: FM Ratio",
              "FLT A: Vowel", "FLT B: Vowel",   // ★Ver2.0 (27, 28)
              "FLT: Mix (B)" };                 // ★Ver2.1 (29)
+}
+
+// ==========================================================================
+// ★ Ver2.6: DESTINATION を系統別のツリー（サブメニュー）で選ぶ
+//
+//   宛先が 30 個あり、従来の 1 列 ComboBox では目的の項目を探すのが大変だった。
+//   PicoSampler の ModDestSelector と同じ方式で、クリックすると
+//     OSC / MORPH / FILTER / DIST / COLOR / LFO / MASTER
+//   に分類されたツリーが開くようにする。
+//
+//   ★ itemID は「宛先番号 + 1」。0 は PopupMenu の
+//     「何も選ばずに閉じた」を表す予約値なので使えないため。
+//   ★ パラメータの番号（0..29）は一切変えていないので、
+//     既存プリセットとの互換性は完全に保たれる。
+// ==========================================================================
+juce::PopupMenu MatrixPanel::buildDestMenu(int currentDest) const
+{
+    const auto names = destNames();
+    juce::PopupMenu menu;
+
+    auto add = [&](juce::PopupMenu& m, int dst)
+    {
+        if (dst >= 0 && dst < names.size())
+            m.addItem(dst + 1, names[dst], true, dst == currentDest);
+    };
+    auto addRange = [&](juce::PopupMenu& m, int lo, int hi)
+    {
+        for (int d = lo; d <= hi; ++d) add(m, d);
+    };
+
+    add(menu, 0); // None
+    menu.addSeparator();
+
+    {   // ---- OSC（音程・FM 系）----
+        juce::PopupMenu sub;
+        add(sub, 1);   // WT: Position
+        add(sub, 14);  // WT: Pitch
+        add(sub, 24);  // WT: P.Decay
+        add(sub, 25);  // WT: P.Time
+        sub.addSeparator();
+        add(sub, 2);   // WT: FM Amt
+        add(sub, 26);  // WT: FM Ratio
+        menu.addSubMenu("OSC", sub);
+    }
+    {   // ---- MORPH（A/B/C を更に入れ子にする）----
+        juce::PopupMenu sub;
+        for (int slot = 0; slot < 3; ++slot)
+        {
+            juce::PopupMenu s2;
+            add(s2, 3 + slot * 2); // Amount
+            add(s2, 4 + slot * 2); // Shift
+            sub.addSubMenu("Morph " + juce::String::charToString((juce::juce_wchar)('A' + slot)), s2);
+        }
+        menu.addSubMenu("MORPH", sub);
+    }
+    {   // ---- FILTER（A/B を更に入れ子にする）----
+        juce::PopupMenu sub;
+        {
+            juce::PopupMenu s2;
+            add(s2, 9);  // Cutoff
+            add(s2, 10); // Reso
+            add(s2, 27); // Vowel
+            sub.addSubMenu("Filter A", s2);
+        }
+        {
+            juce::PopupMenu s2;
+            add(s2, 11); // Cutoff
+            add(s2, 12); // Reso
+            add(s2, 28); // Vowel
+            sub.addSubMenu("Filter B", s2);
+        }
+        sub.addSeparator();
+        add(sub, 29); // FLT: Mix (B)
+        menu.addSubMenu("FILTER", sub);
+    }
+    {   // ---- DIST / SHAPER ----
+        juce::PopupMenu sub;
+        addRange(sub, 15, 18); // Drive / Shaper Amt / Rate / Bits
+        menu.addSubMenu("DIST", sub);
+    }
+    {   // ---- COLOR ----
+        juce::PopupMenu sub;
+        add(sub, 19);
+        menu.addSubMenu("COLOR", sub);
+    }
+    {   // ---- LFO レート ----
+        juce::PopupMenu sub;
+        addRange(sub, 20, 22);
+        menu.addSubMenu("LFO", sub);
+    }
+    {   // ---- MASTER / PERFORMANCE ----
+        //  ★ Ver2.6: 宛先 13「PRF: Gain」はメニューから外した。
+        //    destMods[13] はどこからも読まれておらず、選んでも音がまったく
+        //    変わらない（リング表示だけ動くので余計に紛らわしい状態だった）。
+        //    宛先番号を詰めると既存プリセットが壊れるため、番号 13 は欠番のまま残す。
+        juce::PopupMenu sub;
+        add(sub, 23); // PRF: M.Pitch
+        menu.addSubMenu("MASTER", sub);
+    }
+
+    return menu;
 }
 
 MatrixPanel::MatrixPanel(juce::AudioProcessorValueTreeState& vts) : WTPanel(vts)
@@ -1300,8 +1401,10 @@ MatrixPanel::MatrixPanel(juce::AudioProcessorValueTreeState& vts) : WTPanel(vts)
         s.src.setJustificationType(juce::Justification::centred);
         addAndMakeVisible(s.src);
 
-        s.dest.addItemList(dests, 1);
-        s.dest.setJustificationType(juce::Justification::centred);
+        // ★ Ver2.6: DESTINATION は系統別ツリーで選ぶ（PicoSampler と同方式）
+        s.dest.setNames(dests);
+        s.dest.buildMenu = [this](int cur) { return buildDestMenu(cur); };
+        s.dest.bindTo(apvts, "matrix_dest_" + idx);
         addAndMakeVisible(s.dest);
 
         s.amt.setSliderStyle(juce::Slider::LinearHorizontal);
@@ -1315,7 +1418,7 @@ MatrixPanel::MatrixPanel(juce::AudioProcessorValueTreeState& vts) : WTPanel(vts)
         addToggle(*s.bip, "matrix_bip_" + idx, [] { return WTColors::accentMod; });
 
         comboAtts.push_back(std::make_unique<juce::AudioProcessorValueTreeState::ComboBoxAttachment>(apvts, "matrix_src_" + idx, s.src));
-        comboAtts.push_back(std::make_unique<juce::AudioProcessorValueTreeState::ComboBoxAttachment>(apvts, "matrix_dest_" + idx, s.dest));
+        // dest は ModDestSelector が ParameterAttachment で自前購読する（上の bindTo）
         sliderAtts.push_back(std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment>(apvts, "matrix_amt_" + idx, s.amt));
     }
 }

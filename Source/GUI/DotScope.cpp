@@ -30,7 +30,9 @@ DotScopeComponent::DotScopeComponent(float* outDataPtr) : outputData(outDataPtr)
     sourceWave.fill(0.0f);
     colPeak.fill(0.0f);
     setOpaque(false);
-    startTimerHz(60);
+    // ★ Ver2.6 (T1-6): 60Hz -> 30Hz。カード全面の再描画なので GUI スレッドで一番重い。
+    //   2 コア機ではオーディオスレッドと取り合いになるため半分に落とす。
+    startTimerHz(30);
 }
 
 DotScopeComponent::~DotScopeComponent() { stopTimer(); }

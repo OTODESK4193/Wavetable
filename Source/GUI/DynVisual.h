@@ -28,7 +28,7 @@ public:
         smoothedOttEnv.fill(0.0f);
         smoothedSootheEnv.fill(0.0f);
         smoothedSootheGain.fill(1.0f);
-        startTimerHz(30);
+        startTimerHz(20); // ★ Ver2.6 (T1-6): 30Hz -> 20Hz
     }
 
     ~DynVisualComponent() override { stopTimer(); }

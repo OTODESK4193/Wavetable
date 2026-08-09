@@ -79,6 +79,7 @@ target_sources(Wavetable PRIVATE
     Source/GUI/ArcDial.cpp
     Source/GUI/ValueKnob.h
     Source/GUI/GlowToggle.h
+    Source/GUI/ModDestSelector.h
     Source/GUI/PanelBase.h
     Source/GUI/DotScope.h
     Source/GUI/DotScope.cpp
