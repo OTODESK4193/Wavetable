@@ -193,6 +193,7 @@ WavetableAudioProcessor::WavetableAudioProcessor()
     //   従来はボイス 32 個がそれぞれ 5.24MB を確保して 31 個ぶんを捨てていた
     //   （合計 168MB + 帯域制限 FFT 18,432 回 + スレッド 32 本）。
     voiceManager.loadFactoryWavetable(0);
+    loadedWaveIdx.store(0); // ★ Ver2.6
 
     // グローバル設定からのフォルダ復元
     juce::PropertiesFile::Options options;
@@ -594,10 +595,37 @@ void WavetableAudioProcessor::setStateInformation(const void* data, int sizeInBy
 
         juce::String customPath = xmlState->getStringAttribute("CustomWavePath", "");
         if (customPath.isNotEmpty()) {
+            // ==================================================================
+            // ★ Ver2.6 バグ修正: カスタム波形を使うプリセットは osc_wave を -1 に正規化する
+            //
+            //   ウェーブテーブル・ブラウザでカスタム波形を選んでも osc_wave は
+            //   変わらない仕様のため、古いプリセットには「最後に選んだファクトリー
+            //   番号」が残っている。そのまま再生すると processBlock が
+            //   「osc_wave が変わった」と誤認してファクトリー波形を読み込み、
+            //   せっかく復元したカスタム波形を壊してしまう。
+            //   ここで -1（＝カスタム使用中）へ揃えておけば、新旧どちらの
+            //   プリセットでも正しく復元される。
+            // ==================================================================
+            bool ok = false;
             if (customPath.startsWith("embedded://")) {
                 loadEmbeddedWavetable(customPath.substring(11));
+                ok = true;
             } else if (juce::File(customPath).existsAsFile()) {
                 loadCustomWavetable(juce::File(customPath));
+                ok = true;
+            }
+
+            if (ok) {
+                if (auto* wp = apvts.getParameter("osc_wave"))
+                    wp->setValueNotifyingHost(wp->getNormalisableRange().convertTo0to1(-1.0f));
+            }
+            else {
+                // ★ Ver2.6: 参照先のファイルが見つからなかった場合。
+                //   カスタム指定を諦め、プリセットに入っている osc_wave の番号で
+                //   ファクトリー波形へフォールバックする（無音や前の波形の残留を防ぐ）。
+                currentCustomWavetablePath = "";
+                customWavetableLoaded.store(false);
+                loadedWaveIdx.store(-1000, std::memory_order_release);
             }
         }
 
@@ -646,8 +674,17 @@ void WavetableAudioProcessor::handleAsyncUpdate()
     const int idx = pendingWavetableIndex.exchange(-1000, std::memory_order_acquire);
     if (idx == -1000) return;
 
+    // ★ Ver2.6: 予約してから実際にここへ来るまでの間に
+    //   「カスタム波形を使うプリセット」が読み込まれている可能性がある。
+    //   その場合 osc_wave は -1 になっているので、上書きせずに引き返す。
+    const int now = (int)pWave->load(std::memory_order_relaxed);
+    if (now != idx) return;
+    if (loadedWaveIdx.load(std::memory_order_relaxed) == idx) return; // すでに読み込み済み
+
     currentCustomWavetablePath = "";
+    customWavetableLoaded.store(false);
     voiceManager.loadFactoryWavetable(juce::jlimit(0, 9, idx));
+    loadedWaveIdx.store(idx, std::memory_order_release);
     forceScopeUpdate.store(true);
 }
 
@@ -684,6 +721,8 @@ void WavetableAudioProcessor::loadCustomWavetable(const juce::File& file) {
     currentCustomWavetablePath = file.getFullPathName();
     customWavetableLoaded.store(true);
     voiceManager.loadCustomWavetable(file);
+    loadedWaveIdx.store(-1, std::memory_order_release); // ★ Ver2.6: カスタム波形中
+    pendingWavetableIndex.store(-1000, std::memory_order_release); // 予約が残っていたら取り消す
     forceScopeUpdate.store(true);
 }
 
@@ -711,14 +750,18 @@ void WavetableAudioProcessor::loadEmbeddedWavetable(const juce::String& name) {
     if (resData != nullptr && resSize > 0) {
         voiceManager.loadEmbeddedWavetable(resData, resSize);
     }
+    loadedWaveIdx.store(-1, std::memory_order_release); // ★ Ver2.6: カスタム波形中
+    pendingWavetableIndex.store(-1000, std::memory_order_release);
     forceScopeUpdate.store(true);
 }
 
 void WavetableAudioProcessor::loadFactoryWavetable(int index) {
     currentCustomWavetablePath = "";
     customWavetableLoaded.store(false);
-    if (index >= 0 && index < 10) voiceManager.loadFactoryWavetable(index);
-    else voiceManager.loadFactoryWavetable(0);
+    const int safe = (index >= 0 && index < 10) ? index : 0;
+    voiceManager.loadFactoryWavetable(safe);
+    loadedWaveIdx.store(safe, std::memory_order_release);      // ★ Ver2.6
+    pendingWavetableIndex.store(-1000, std::memory_order_release);
     forceScopeUpdate.store(true);
 }
 
@@ -807,7 +850,6 @@ void WavetableAudioProcessor::prepareToPlay(double sampleRate, int samplesPerBlo
 
     lastOscFreq = -1.0f;
     lastModeA = -1; lastModeB = -1; lastModeC = -1;
-    lastWaveIdxProcessor = -2;
 }
 
 // ==============================================================================
@@ -1023,18 +1065,24 @@ void WavetableAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, juc
         }
     }
 
-    int waveIdx = (int)pWave->load(std::memory_order_relaxed);
-    if (waveIdx != lastWaveIdxProcessor) {
-        if (lastWaveIdxProcessor == -2 && customWavetableLoaded.load()) {
-            lastWaveIdxProcessor = waveIdx;
-        }
-        else {
-            lastWaveIdxProcessor = waveIdx;
-            customWavetableLoaded.store(false);
+    // ==========================================================================
+    // ★ Ver2.6 バグ修正: カスタム波形がファクトリー波形で上書きされないようにする
+    //
+    //   osc_wave == -1 は「カスタム / 埋め込み波形を使っている」印なので、
+    //   このときは何も読み直さない。
+    //   0..9 のときも「すでにその番号を読み込み済み」なら何もしない。
+    //   （従来は lastWaveIdxProcessor と比べていたため、プリセットに残っていた
+    //     古い osc_wave の値でカスタム波形が壊されることがあった）
+    // ==========================================================================
+    {
+        const int waveIdx = (int)pWave->load(std::memory_order_relaxed);
+        if (waveIdx >= 0 && waveIdx < 10
+            && waveIdx != loadedWaveIdx.load(std::memory_order_relaxed)
+            && waveIdx != pendingWavetableIndex.load(std::memory_order_relaxed))
+        {
             // ★ Ver2.5 (G1): ここでは「どれを読むか」を予約するだけ。
             //   実際の生成（数MBの確保 + FFT）はメッセージスレッドで行う。
-            pendingWavetableIndex.store((waveIdx >= 0 && waveIdx < 10) ? waveIdx : 0,
-                                        std::memory_order_release);
+            pendingWavetableIndex.store(waveIdx, std::memory_order_release);
             triggerAsyncUpdate();
         }
     }

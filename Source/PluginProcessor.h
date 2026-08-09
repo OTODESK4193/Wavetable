@@ -220,11 +220,28 @@ private:
     std::atomic<int> pendingWavetableIndex{ -1000 }; // -1000 = 予約なし
     void handleAsyncUpdate() override;
 
+    // ==========================================================================
+    // ★ Ver2.6 バグ修正: 「いま実際に読み込まれている波形」を 1 か所で管理する
+    //
+    //   -1     = カスタム / 埋め込み波形
+    //   0..9   = ファクトリー波形の番号
+    //   -1000  = 未ロード
+    //
+    //   従来は processBlock が osc_wave パラメータと lastWaveIdxProcessor を
+    //   比べてファクトリー波形を読み直していた。ところがカスタム波形を選んでも
+    //   osc_wave は変わらない仕様なので、
+    //     「カスタム波形を使うプリセット」を再生中に読み込むと、
+    //     プリセットに残っていた古い osc_wave の値でファクトリー波形へ
+    //     上書きされてしまう
+    //   という不具合があった（Ver2.5 以前からの問題）。
+    //   実際に何を読んだかをここに記録し、それと突き合わせることで解消する。
+    // ==========================================================================
+    std::atomic<int> loadedWaveIdx{ -1000 };
+
     // ★ Ver2.5 (E2): MSEG 形状が変わったときだけ全ボイスへ配るための簡易チェックサム
     uint32_t computeMsegHash() const noexcept;
     uint32_t lastMsegHash = 0xFFFFFFFFu;
 
-    int lastWaveIdxProcessor = -2;
 
     std::atomic<float>* pOscOn = nullptr; std::atomic<float>* pWave = nullptr; std::atomic<float>* pPos = nullptr;
     std::atomic<float>* pOscLevel = nullptr; std::atomic<float>* pOscPitch = nullptr;

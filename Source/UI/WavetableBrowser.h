@@ -431,6 +431,19 @@ public:
         fileList.updateContent();
     }
 
+    // ==========================================================================
+    // ★ Ver2.6: カスタム / 埋め込み波形を選んだら osc_wave を -1 にする。
+    //
+    //   -1 は「カスタム波形を使用中」を表す印。これを立てておかないと、
+    //   プリセット保存時に古いファクトリー番号が残り、次に読み込んだときに
+    //   その番号でファクトリー波形を読み直してカスタム波形が消えてしまう。
+    // ==========================================================================
+    void setOscWaveToCustom()
+    {
+        if (auto* param = apvts.getParameter("osc_wave"))
+            param->setValueNotifyingHost(param->getNormalisableRange().convertTo0to1(-1.0f));
+    }
+
     void applySelection(int row) {
         if (row < 0 || row >= currentList.size()) return;
         auto& item = currentList.getReference(row);
@@ -445,6 +458,7 @@ public:
         }
         else if (item.isEmbedded) {
             currentFactoryIndex = -1;
+            setOscWaveToCustom();   // ★ Ver2.6
             currentCustomFile = juce::File::getCurrentWorkingDirectory()
                                     .getChildFile("embedded_wavetables")
                                     .getChildFile(item.embeddedName);
@@ -452,6 +466,7 @@ public:
         }
         else {
             currentFactoryIndex = -1;
+            setOscWaveToCustom();   // ★ Ver2.6
             currentCustomFile = item.file;
             if (onCustomFileSelected) onCustomFileSelected(item.file);
         }
