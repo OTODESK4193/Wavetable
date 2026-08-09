@@ -18,7 +18,6 @@
 #include <cmath>
 #include <algorithm>
 #include "LadderFilter.h"
-#include "SineShaper.h" // ★ Ver2.5: fastTanh を共有
 
 class DualFilterEngine
 {
@@ -357,8 +356,7 @@ private:
                     // BassSynth 互換のフィードバックコム（tanh 飽和あり）
                     combDelay.setDelay(combDelaySamples);
                     const float delayed = combDelay.popSample(ch);
-                    // ★ Ver2.5 (P1): std::tanh -> 高精度近似 (誤差 3e-9 / 3.6 倍速)
-                    const float out = SineShaper::fastTanh(x + delayed * (tgtRes * 0.98f));
+                    const float out = std::tanh(x + delayed * (tgtRes * 0.98f));
                     combDelay.pushSample(ch, out);
                     return out;
                 }
@@ -467,8 +465,7 @@ private:
             const float fb = juce::jlimit(0.0f, 0.95f, tgtRes * 0.95f);
             const int stages = slope24 ? 8 : 4;
 
-            // ★ Ver2.5 (P1): std::tanh -> 高精度近似
-            float inAp = SineShaper::fastTanh(x + fb * apPrev[ch]);
+            float inAp = std::tanh(x + fb * apPrev[ch]);
 
             for (int s = 0; s < stages; ++s)
             {

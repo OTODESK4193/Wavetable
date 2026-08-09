@@ -73,14 +73,39 @@ public:
     // ★ Ver2.2: 14 / 15 は時間領域のモードなので FFT パスには入れない
     static bool isSpectralMode(int m) noexcept { return (m >= 8 && m <= 13) || (m >= 16 && m <= 18); }
 
-    void process(juce::AudioBuffer<float>& buffer, int mA, float aA, float sA, int mB, float aB, float sB, int mC, float aC, float sC)
+    // ==========================================================================
+    // ★ Ver2.5 重大バグ修正: 処理サンプル数を「呼び出し側から明示的に受け取る」
+    //
+    //   従来は buffer.getNumSamples() を使っていたが、渡されるのは
+    //   BassSynthVoice の作業バッファ (tempWavetableBuffer) で、
+    //   これは prepareToPlay 時の maxBlockSize で確保されている。
+    //   ホストが maxBlockSize より短いブロックを送ってくると
+    //   （＝可変ブロックサイズのホストでは普通に起きる）、
+    //   実際の音より多くのサンプルを FIFO へ流し込んでしまい、
+    //   STFT のタイミングがずれて音が濁る / 尾を引くノイズになる。
+    //
+    //   numSamples を引数で受け取れば、バッファの確保サイズと無関係に必ず正しくなる。
+    //   （既定引数 -1 のときのみ従来どおり getNumSamples() を使う）
+    // ==========================================================================
+    //   ★ Ver2.5: 「動かすかどうか」の判定は呼び出し側と必ず一致させる。
+    //     従来はここで独自にしきい値を再計算していたため、呼び出し側と
+    //     判定がずれると FIFO が途中で止まり、再開時に古い音が混ざって
+    //     ノイズになる恐れがあった。forceActive で外の判断をそのまま受け取る。
+    void process(juce::AudioBuffer<float>& buffer, int mA, float aA, float sA, int mB, float aB, float sB, int mC, float aC, float sC,
+                 int numSamplesIn = -1, int forceActive = -1)
     {
-        const bool isSpA = isSpectralMode(mA) && (std::abs(aA) > 0.001f);
-        const bool isSpB = isSpectralMode(mB) && (std::abs(aB) > 0.001f);
-        const bool isSpC = isSpectralMode(mC) && (std::abs(aC) > 0.001f);
+        bool isSpA = isSpectralMode(mA) && (std::abs(aA) > 0.001f);
+        bool isSpB = isSpectralMode(mB) && (std::abs(aB) > 0.001f);
+        bool isSpC = isSpectralMode(mC) && (std::abs(aC) > 0.001f);
+        if (forceActive >= 0) {
+            isSpA = (forceActive & 1) != 0;
+            isSpB = (forceActive & 2) != 0;
+            isSpC = (forceActive & 4) != 0;
+        }
         if (!isSpA && !isSpB && !isSpC) return;
 
-        const int numSamples = buffer.getNumSamples();
+        const int numSamples = (numSamplesIn >= 0) ? juce::jmin(numSamplesIn, buffer.getNumSamples())
+                                                   : buffer.getNumSamples();
         auto* chL = buffer.getWritePointer(0);
         auto* chR = buffer.getWritePointer(1);
 

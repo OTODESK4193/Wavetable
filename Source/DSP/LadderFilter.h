@@ -3,7 +3,6 @@
 #include <cmath>
 #include <numbers>
 #include <algorithm>
-#include "SineShaper.h" // ★ Ver2.5: SineShaper::fastTanh を共有する
 
 class LadderFilter
 {
@@ -68,8 +67,10 @@ public:
         float S = G3 * S1 + G2 * S2 + G * S3 + S4;
 
         float y4 = (G4 * x + S) * D;
-        // ★ Ver2.5 (P1): std::tanh -> 高精度近似（誤差 3e-9 / 実測 3.6 倍速）
-        float u = x - k * SineShaper::fastTanh(y4);
+        // ★ Ver2.5: ここは元の std::tanh のまま（承認範囲は ADAA のみ）。
+        //   SineShaper::fastTanh に置き換えると -145dB 程度の差が出るため、
+        //   フィルターは従来どおりビット一致を維持する。
+        float u = x - k * std::tanh(y4);
 
         float v1 = (g * u + s1) / (1.0f + g);
         float v2 = (g * v1 + s2) / (1.0f + g);

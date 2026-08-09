@@ -844,7 +844,12 @@ public:
         const bool isSpB = spActive(currentModeB, stft_aB, spLatchB);
         const bool isSpC = spActive(currentModeC, stft_aC, spLatchC);
         if (isSpA || isSpB || isSpC) {
-            spectralMorph.process(tempWavetableBuffer, currentModeA, stft_aA, stft_sA, currentModeB, stft_aB, stft_sB, currentModeC, stft_aC, stft_sC);
+            // ★ Ver2.5: numSamples を明示的に渡す。作業バッファは maxBlockSize で
+            //   確保されているため、getNumSamples() に任せると実際のブロック長より
+            //   多く FIFO へ流し込んでしまい、STFT が破綻する。
+            const int forceActive = (isSpA ? 1 : 0) | (isSpB ? 2 : 0) | (isSpC ? 4 : 0);
+            spectralMorph.process(tempWavetableBuffer, currentModeA, stft_aA, stft_sA, currentModeB, stft_aB, stft_sB, currentModeC, stft_aC, stft_sC,
+                                  numSamples, forceActive);
         }
 
         // ==================================================================
