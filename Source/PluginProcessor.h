@@ -18,7 +18,10 @@
 #include "DSP/AmpSim.h"          // ★Ver2.0 FX: AMP 1/2/3 (LiquidDream 由来)
 #include "Logic/PolyVoiceManager.h"
 
-class WavetableAudioProcessor : public juce::AudioProcessor
+// ★ Ver2.5: AsyncUpdater を継承。ウェーブテーブルの生成（数MBの確保 + FFT）を
+//   オーディオスレッドから追い出すために使う。
+class WavetableAudioProcessor : public juce::AudioProcessor,
+                                private juce::AsyncUpdater
 {
 public:
     // ★ Ver2.0: FX スロット数 (0=Chorus 1=Delay 2=Reverb 3=Amp)
@@ -201,6 +204,24 @@ private:
     juce::StringArray userWavetableFolders;
     juce::StringArray favoriteWavetables;
     std::atomic<bool> customWavetableLoaded{ false };
+
+    // ==========================================================================
+    // ★ Ver2.5 (G1): ウェーブテーブルのロードをオーディオスレッドから追い出す
+    //
+    //   従来は processBlock の中で voiceManager.loadFactoryWavetable() を
+    //   直接呼んでいた。その中身は
+    //     ・64フレーム x 2048サンプルを sin/pow で生成
+    //     ・5.24MB のバッファを 10 レベルぶん確保してコピー
+    //     ・removeAllJobs(true, 10) = 最大 10ms のブロッキング待ち
+    //   なので、波形を切り替えた瞬間に必ずドロップアウトしていた。
+    //   ここではフラグを立てるだけにして、実際の処理はメッセージスレッドで行う。
+    // ==========================================================================
+    std::atomic<int> pendingWavetableIndex{ -1000 }; // -1000 = 予約なし
+    void handleAsyncUpdate() override;
+
+    // ★ Ver2.5 (E2): MSEG 形状が変わったときだけ全ボイスへ配るための簡易チェックサム
+    uint32_t computeMsegHash() const noexcept;
+    uint32_t lastMsegHash = 0xFFFFFFFFu;
 
     int lastWaveIdxProcessor = -2;
 

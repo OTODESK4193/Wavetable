@@ -54,10 +54,29 @@ public:
         }
     }
 
+    // ==========================================================================
+    // ★ Ver2.5 CPU: MSEG 形状の配布を「変わったときだけ」にする。
+    //
+    //   従来は processBlock が毎ブロック無条件に呼んでいたため、
+    //   MsegState (32点 x 3float = 384B) を 32 ボイス x 2 基 = 24.5KB、
+    //   毎ブロックコピーしていた。さらに hasNewState が立つので
+    //   オーディオ側でもう 24.5KB コピーが走り、合計 50KB/ブロックの
+    //   まったく無駄なメモリ移動で L1/L2 キャッシュを汚していた。
+    //
+    //   MSEG エディタで点を動かしたときだけ配ればよい。
+    //   PluginProcessor 側が「形状が変わった」ことを世代番号で知らせる。
+    // ==========================================================================
     void updateMsegStates(const MsegState& state0, const MsegState& state1) {
         for (auto& voice : voices) {
             voice.updateMsegStates(state0, state1);
         }
+    }
+
+    // 世代番号が前回と違うときだけ配布する版（オーディオスレッドから毎ブロック呼ぶ用）
+    void updateMsegStatesIfChanged(const MsegState& state0, const MsegState& state1, uint32_t generation) {
+        if (generation == lastMsegGeneration) return;
+        lastMsegGeneration = generation;
+        updateMsegStates(state0, state1);
     }
 
     void noteOn(int noteNumber, float velocity, bool legatoEnabled) {
@@ -328,6 +347,7 @@ private:
 
     std::array<BassSynthVoice, 32> voices;
     int maxVoices = 12;
+    uint32_t lastMsegGeneration = 0xFFFFFFFFu; // ★ Ver2.5: MSEG 形状の世代番号
 
     // ★ Ver2.0: 表示専用のライブ変調量
     std::array<std::atomic<float>, BassSynthVoice::kNumDests> liveDestMods = {};

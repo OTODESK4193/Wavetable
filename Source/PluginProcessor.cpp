@@ -186,6 +186,13 @@ WavetableAudioProcessor::WavetableAudioProcessor()
 
     voiceManager.init(vp);
     voiceManager.updateMsegStates(msegStates[0], msegStates[1]);
+    lastMsegHash = computeMsegHash(); // ★ Ver2.5 (E2)
+
+    // ★ Ver2.5 (F1): ウェーブテーブルの生成はオシレーターのコンストラクタから外したので、
+    //   ここで【1 セットだけ】作って全ボイスで共有する。
+    //   従来はボイス 32 個がそれぞれ 5.24MB を確保して 31 個ぶんを捨てていた
+    //   （合計 168MB + 帯域制限 FFT 18,432 回 + スレッド 32 本）。
+    voiceManager.loadFactoryWavetable(0);
 
     // グローバル設定からのフォルダ復元
     juce::PropertiesFile::Options options;
@@ -202,7 +209,9 @@ WavetableAudioProcessor::WavetableAudioProcessor()
     }
 }
 
-WavetableAudioProcessor::~WavetableAudioProcessor() {}
+WavetableAudioProcessor::~WavetableAudioProcessor() {
+    cancelPendingUpdate(); // ★ Ver2.5: 破棄中に handleAsyncUpdate が走らないようにする
+}
 
 juce::AudioProcessorValueTreeState::ParameterLayout WavetableAudioProcessor::createParameterLayout()
 {
@@ -628,6 +637,45 @@ void WavetableAudioProcessor::setStateInformation(const void* data, int sizeInBy
     }
 }
 
+// ==============================================================================
+// ★ Ver2.5 (G1): メッセージスレッドで実際のウェーブテーブル生成を行う。
+//   processBlock からは triggerAsyncUpdate() が呼ばれるだけ（RT 安全）。
+// ==============================================================================
+void WavetableAudioProcessor::handleAsyncUpdate()
+{
+    const int idx = pendingWavetableIndex.exchange(-1000, std::memory_order_acquire);
+    if (idx == -1000) return;
+
+    currentCustomWavetablePath = "";
+    voiceManager.loadFactoryWavetable(juce::jlimit(0, 9, idx));
+    forceScopeUpdate.store(true);
+}
+
+// ==============================================================================
+// ★ Ver2.5 (E2): MSEG 形状の簡易チェックサム。
+//   実際に使っている点だけを見るので、通常 2〜8 点 = 数十バイトの読み出しで済む。
+//   これで「毎ブロック 24.5KB のコピー」を「変わったときだけ」に減らせる。
+// ==============================================================================
+uint32_t WavetableAudioProcessor::computeMsegHash() const noexcept
+{
+    uint32_t h = 2166136261u; // FNV-1a
+    auto mix = [&h](uint32_t v) { h ^= v; h *= 16777619u; };
+
+    for (int m = 0; m < 2; ++m) {
+        const auto& st = msegStates[m];
+        const int n = juce::jlimit(0, (int)MAX_MSEG_POINTS, st.numPoints);
+        mix((uint32_t)n);
+        for (int i = 0; i < n; ++i) {
+            const auto& pt = st.points[(size_t)i];
+            uint32_t bits;
+            std::memcpy(&bits, &pt.x, sizeof(bits));     mix(bits);
+            std::memcpy(&bits, &pt.y, sizeof(bits));     mix(bits);
+            std::memcpy(&bits, &pt.curve, sizeof(bits)); mix(bits);
+        }
+    }
+    return h;
+}
+
 void WavetableAudioProcessor::loadCustomWavetable(const juce::File& file) {
     if (file.getParentDirectory().getFileName() == "embedded_wavetables") {
         loadEmbeddedWavetable(file.getFileName());
@@ -797,8 +845,8 @@ void WavetableAudioProcessor::advanceGlobalModClocks(int numSamples, double bpm)
             pMsegAmt[s]->load(std::memory_order_relaxed),
             0, true, // グローバル・クロックは常に周回させる
             0.0f);   // ★ Ver2.4: アイドル表示にノート起点の DELAY は無い
-        // GUI 表示用に形状も渡す（固定長のコピーのみ。ヒープ確保は起きない）
-        globalMsegs[s].pushNewState(msegStates[m]);
+        // ★ Ver2.5 (E2): 形状の受け渡しは processBlock 側で「変わったときだけ」行う
+        //   （従来はここで毎ブロック 384B x 2 をコピーしていた）
         globalMsegs[s].advanceBlock(numSamples, bpm);
     }
 }
@@ -963,7 +1011,17 @@ void WavetableAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, juc
 
     // 最大発音数とMSEG状態の更新
     voiceManager.setMaxVoices((int)pMaxVoices->load(std::memory_order_relaxed));
-    voiceManager.updateMsegStates(msegStates[0], msegStates[1]);
+    // ★ Ver2.5 (E2): 形状が変わったときだけ全ボイスへ配る。
+    //   従来は毎ブロック 32 ボイス x 2 基 = 24.5KB を無条件にコピーしていた。
+    {
+        const uint32_t h = computeMsegHash();
+        if (h != lastMsegHash) {
+            lastMsegHash = h;
+            voiceManager.updateMsegStates(msegStates[0], msegStates[1]);
+            globalMsegs[0].pushNewState(msegStates[0]);
+            globalMsegs[1].pushNewState(msegStates[1]);
+        }
+    }
 
     int waveIdx = (int)pWave->load(std::memory_order_relaxed);
     if (waveIdx != lastWaveIdxProcessor) {
@@ -973,9 +1031,11 @@ void WavetableAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, juc
         else {
             lastWaveIdxProcessor = waveIdx;
             customWavetableLoaded.store(false);
-            currentCustomWavetablePath = "";
-            if (waveIdx >= 0 && waveIdx < 10) voiceManager.loadFactoryWavetable(waveIdx);
-            else if (waveIdx == -1) voiceManager.loadFactoryWavetable(0);
+            // ★ Ver2.5 (G1): ここでは「どれを読むか」を予約するだけ。
+            //   実際の生成（数MBの確保 + FFT）はメッセージスレッドで行う。
+            pendingWavetableIndex.store((waveIdx >= 0 && waveIdx < 10) ? waveIdx : 0,
+                                        std::memory_order_release);
+            triggerAsyncUpdate();
         }
     }
 

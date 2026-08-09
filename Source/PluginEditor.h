@@ -87,5 +87,24 @@ private:
     int blinkCounter = 0;
     juce::String lastWtName;
 
+    // ==========================================================================
+    // ★ Ver2.5 (G3) GUI 負荷: 60Hz のタイマー内で毎回
+    //     apvts.getRawParameterValue("matrix_src_" + juce::String(slot))
+    //   のように juce::String を組み立てて文字列検索していた。
+    //   18 レーン x 4 種 x 60Hz = 毎秒 4,320 回の文字列生成 + ハッシュ検索。
+    //   ポインタはずっと変わらないので、コンストラクタで 1 度だけ引いておく。
+    // ==========================================================================
+    struct MatrixParamPtrs {
+        std::atomic<float>* src = nullptr;
+        std::atomic<float>* dest = nullptr;
+        std::atomic<float>* amt = nullptr;
+        std::atomic<float>* bip = nullptr;
+    };
+    std::array<MatrixParamPtrs, WavetableAudioProcessor::kNumMatrixSlots> matrixPtrs;
+
+    // ★ Ver2.5 (G2): SOURCE 波形の更新は重い（512点 Morph + 1024点 FFT）ため
+    //   60Hz -> 20Hz に間引く。見た目の滑らかさは十分保たれる。
+    int scopeUpdateCounter = 0;
+
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(WavetableAudioProcessorEditor)
 };

@@ -111,12 +111,37 @@ public:
         phase = 0.0;
     }
 
-    inline float getNextSample(double bpm) {
-        // ★ オーディオスレッド側：新しい波形データが届いていたらコピーしてフラグを下ろす（ロックフリー）
-        if (hasNewState.exchange(false, std::memory_order_acquire)) {
-            activeState = pendingState;
-        }
+    // ==========================================================================
+    // ★ Ver2.5 CPU: 形状の取り込みを「毎サンプル」から「ブロック先頭 1 回」へ移動。
+    //
+    //   従来は getNextSample() の中で hasNewState.exchange() を毎サンプル
+    //   実行していた。これは x86 では lock 付き命令になり、パイプラインが止まる。
+    //   2 基 x 24 ボイス x 48000 = 毎秒 230 万回のロック命令が発生していた。
+    //   形状が届くのはブロック境界（GUI 操作時）だけなので、ここで 1 回見れば十分。
+    //   1 ブロック内で形状が切り替わらなくなるが、元々 GUI 側の更新は
+    //   ブロック単位でしか来ないので挙動は変わらない。
+    // ==========================================================================
+    inline void beginBlock() noexcept {
+        if (hasNewState.exchange(false, std::memory_order_acquire)) activeState = pendingState;
+    }
 
+    // ==========================================================================
+    // ★ Ver2.5 CPU: 位相だけ進めて、形状の評価（セグメント探索）はしない軽量版。
+    //   MATRIX で未使用の MSEG 用。値は誰も読まないので音は完全に同一で、
+    //   GUI のカーブ表示に必要な位相だけが今まで通り進む。
+    // ==========================================================================
+    inline void skipSample(double bpm) noexcept {
+        if (!(!loop && oneShotDone)) {
+            phase += static_cast<double>(currentFreq(bpm)) / sampleRate;
+            if (phase >= 1.0) {
+                if (!loop) { phase = 1.0; oneShotDone = true; }
+                else       { phase -= std::floor(phase); }
+            }
+        }
+        timeSinceTrigger += 1.0 / sampleRate;
+    }
+
+    inline float getNextSample(double bpm) {
         // ★ Ver2.2c: LOOP を「周回するか否か」の唯一のスイッチにした。
         //   Ver2.2b では TRIG = OneShot のときにしか効かなかったため、
         //   Free / Retrig で LOOP を切り替えても違いが出なかった。

@@ -37,6 +37,7 @@ public:
 
     void setSampleRate(double sr) {
         sampleRate = std::max(1.0, sr);
+        cachedSmoothInput = -1.0f; // ★ Ver2.5: SR が変わったら係数キャッシュを無効化
     }
 
     // ★ 変更: trigMode を追加
@@ -142,6 +143,30 @@ public:
         nextRandomVal = juce::Random::getSystemRandom().nextFloat() * 2.0f - 1.0f;
     }
 
+    // ==========================================================================
+    // ★ Ver2.5 CPU: 「位相だけ進めて、波形は評価しない」軽量版。
+    //
+    //   MATRIX のどのレーンでも使われていない LFO は、値を計算しても
+    //   destMods に足されないので音にはまったく影響しない。
+    //   ただし GUI のカーブ表示（再生位置の白ドット）は位相を読むので、
+    //   位相・S&H 乱数・経過時間だけは getNextSample() と同じように進める。
+    //   sin / exp / 平滑化を丸ごと省けるので、実質ゼロコストになる。
+    // ==========================================================================
+    inline void skipSample(double bpm) noexcept {
+        if (!(trigMode == 2 && oneShotDone)) {
+            phase += static_cast<double>(currentFreq(bpm)) / sampleRate;
+            if (phase >= 1.0) {
+                if (trigMode == 2) { phase = 1.0; oneShotDone = true; }
+                else {
+                    phase -= std::floor(phase);
+                    lastRandomVal = nextRandomVal;
+                    nextRandomVal = juce::Random::getSystemRandom().nextFloat() * 2.0f - 1.0f;
+                }
+            }
+        }
+        timeSinceTrigger += 1.0 / sampleRate;
+    }
+
     inline float getNextSample(double bpm) {
         float raw;
         if (trigMode == 2 && oneShotDone) {
@@ -197,10 +222,16 @@ public:
             return smoothedOut;
         }
 
+        // ★ Ver2.5 CPU: ここは毎サンプル呼ばれる。SMOOTH ノブを動かしていない限り
+        //   exp の入力は毎回まったく同じなので、変化したときだけ計算し直す。
+        //   （結果はビット単位で従来と同一）
         constexpr float kMaxSmoothSeconds = 0.35f; // ノブ最大で約350ms
-        const float tc = smooth * kMaxSmoothSeconds;
-        const float coeff = std::exp(-1.0f / (float)(sampleRate * juce::jmax(1.0e-4f, tc)));
-        smoothedOut += (target - smoothedOut) * (1.0f - coeff);
+        if (smooth != cachedSmoothInput) {
+            cachedSmoothInput = smooth;
+            const float tc = smooth * kMaxSmoothSeconds;
+            cachedSmoothCoeff = std::exp(-1.0f / (float)(sampleRate * juce::jmax(1.0e-4f, tc)));
+        }
+        smoothedOut += (target - smoothedOut) * (1.0f - cachedSmoothCoeff);
         return smoothedOut;
     }
 
@@ -227,6 +258,9 @@ private:
     float delayTime = 0.0f;      // 秒
     double timeSinceTrigger = 1.0e9; // ノートオンからの経過秒（十分大きい初期値＝最初からディレイなし）
     float smoothedOut = 0.0f;
+    // ★ Ver2.5 CPU: SMOOTH 係数（std::exp）のキャッシュ
+    float cachedSmoothInput = -1.0f;
+    float cachedSmoothCoeff = 0.0f;
 
     inline float getWaveformValue(float p) const {
         float out = 0.0f;

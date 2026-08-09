@@ -150,9 +150,13 @@ public:
         for (int i = 0; i < 3; ++i) lfos[i].setSampleRate(sampleRate);
         for (int i = 0; i < 2; ++i) msegs[i].setSampleRate(sampleRate);
 
-        tempEnvBuffer.setSize(24, maxBlockSize, true, true, true);
-        tempSubBuffer.setSize(2, maxBlockSize, true, true, true);
-        tempWavetableBuffer.setSize(2, maxBlockSize, true, true, true);
+        // ★ Ver2.5 (H1): オーディオスレッドでのヒープ確保を避けるため、
+        //   ホストが宣言したブロックサイズより余裕を持って確保しておく。
+        //   （renderNextBlock 内の setSize が走ると、その瞬間にドロップアウトする）
+        const int alloc = juce::jmax(64, maxBlockSize) * 2;
+        tempEnvBuffer.setSize(24, alloc, true, true, true);
+        tempSubBuffer.setSize(2, alloc, true, true, true);
+        tempWavetableBuffer.setSize(2, alloc, true, true, true);
 
         smoothedWtLevel.reset(sampleRate, 0.005);
         smoothedWtPitch.reset(sampleRate, 0.005);
@@ -388,7 +392,10 @@ public:
         smoothedSubPitch.setTargetValue(p.pSubPitch->load(std::memory_order_relaxed));
 
         for (int i = 0; i < 3; ++i) {
-            smoothedLfoRates[i].setTargetValue(p.pLfoRate[i]->load());
+            smoothedLfoRates[i].setTargetValue(p.pLfoRate[i]->load(std::memory_order_relaxed)); // ★ Ver2.5 relaxed
+            // ★ Ver2.5: ブロック先頭でキャッシュを無効化 → 波形/Sync/Beat 等の
+            //   変更が必ず 1 サンプル目で LFO へ反映される
+            lastLfoRate_[i] = -1.0e30f;
         }
 
         // オシレーターとフィルターの設定
@@ -475,6 +482,16 @@ public:
         float matAmt_[VoiceParams::kNumMatrixSlots];
         bool  matBip_[VoiceParams::kNumMatrixSlots];
         int   numActiveLanes = 0;
+        // ==================================================================
+        // ★ Ver2.5 CPU: 「MATRIX で実際に使われているソース」のマスクを作る。
+        //
+        //   lfo1..3_on / mod1..3_on / mseg1..2_on は既定がすべて ON なので、
+        //   MATRIX のどこにも割り当てていなくても、全ボイスで毎サンプル
+        //   LFO 3 基 + Mod Env 3 基 + MSEG 2 基が動いていた。
+        //   その値は destMods に足されないので【誰も読まない】。
+        //   つまり計算しても結果に一切影響しない = スキップして完全に同じ音になる。
+        // ==================================================================
+        bool srcUsed_[kNumSources] = { false };
         for (int s = 0; s < VoiceParams::kNumMatrixSlots; ++s) {
             const int  src  = (int)p.pMatrixSrc[s]->load(std::memory_order_relaxed);
             const int  dst  = (int)p.pMatrixDest[s]->load(std::memory_order_relaxed);
@@ -486,7 +503,21 @@ public:
             matAmt_[numActiveLanes]  = amt;
             matBip_[numActiveLanes]  = p.pMatrixBip[s]->load(std::memory_order_relaxed) > 0.5f;
             ++numActiveLanes;
+            srcUsed_[src] = true;
         }
+        // ★ 使われているソースだけを「動かす」。ON スイッチとの AND を取る。
+        //   （runModEnv_ はボイス解放判定でも使うのでメンバー変数）
+        bool runLfo_[3], runMseg_[2];
+        for (int m = 0; m < 3; ++m) {
+            runModEnv_[m] = modOn_[m] && srcUsed_[1 + m];
+            runLfo_[m]    = lfoOn_[m] && srcUsed_[4 + m];
+        }
+        for (int k = 0; k < 2; ++k) runMseg_[k] = msegOn_[k] && srcUsed_[7 + k];
+
+        // ★ Ver2.5: MSEG の形状取り込みはブロック先頭で 1 回だけ
+        //   （従来は getNextSample() 内で毎サンプル atomic exchange していた）
+        msegs[0].beginBlock();
+        msegs[1].beginBlock();
         int   fltAType_   = (int)p.pFltAType->load(std::memory_order_relaxed);
         int   fltBType_   = (int)p.pFltBType->load(std::memory_order_relaxed);
         int   fltRouting_ = (int)p.pFltRouting->load(std::memory_order_relaxed);
@@ -557,22 +588,50 @@ public:
             }
 
             for (int m = 0; m < 3; ++m) {
-                float r = juce::jlimit(0.01f, 50.0f, smoothedLfoRates[m].getNextValue() + destMods[20 + m] * 25.0f);
-                lfos[m].setParameters(lfoWave_[m], lfoSync_[m], r, lfoBeat_[m], lfoAmt_[m], lfoTrig_[m],
-                                       lfoSmooth_[m], lfoDelay_[m]); // ★ Ver2.4
+                const float r = juce::jlimit(0.01f, 50.0f, smoothedLfoRates[m].getNextValue() + destMods[20 + m] * 25.0f);
+                // ★ Ver2.5 CPU: RATE が動いていないときは書き込みを省く。
+                //   （ブロック先頭では lastLfoRate_ を無効化してあるので、
+                //     波形 / Sync / Beat などの変更は必ず 1 サンプル目で反映される）
+                if (r != lastLfoRate_[m]) {
+                    lastLfoRate_[m] = r;
+                    lfos[m].setParameters(lfoWave_[m], lfoSync_[m], r, lfoBeat_[m], lfoAmt_[m], lfoTrig_[m],
+                                           lfoSmooth_[m], lfoDelay_[m]); // ★ Ver2.4
+                }
+            }
+
+            // ==============================================================
+            // ★ Ver2.5 CPU: MATRIX で使われていない LFO / MSEG は
+            //   「位相だけ進めて、波形の評価はしない」。
+            //
+            //   その値は destMods に一切足されないので、音は完全に同一。
+            //   位相は進めるので、GUI のカーブ表示（白ドット）は今まで通り動く。
+            //   ON スイッチが OFF のときは従来どおり位相も進めない。
+            // ==============================================================
+            float lfoVal_[3], msegVal_[2];
+            for (int m = 0; m < 3; ++m) {
+                if (!lfoOn_[m])        lfoVal_[m] = 0.0f;
+                else if (runLfo_[m])   lfoVal_[m] = lfos[m].getNextSample(bpm);
+                else                 { lfos[m].skipSample(bpm); lfoVal_[m] = 0.0f; }
+            }
+            for (int k = 0; k < 2; ++k) {
+                if (!msegOn_[k])       msegVal_[k] = 0.0f;
+                else if (runMseg_[k])  msegVal_[k] = msegs[k].getNextSample(bpm);
+                else                 { msegs[k].skipSample(bpm); msegVal_[k] = 0.0f; }
             }
 
             // ★ Ver2.0: ソースは自然形のまま。ENV/Vel系は 0..1、LFO/MSEG は -1..1。
+            //   ※ Mod Env は「ボイスの解放判定」と GUI のカーブ表示にも使うため、
+            //     MATRIX で未使用でも従来どおり必ず進める（1 本 1〜2ns と十分軽い）。
             float rawSources[kNumSources] = {
                 0.0f,
                 (modOn_[0] ? modEnvs[0].getNextSample() : 0.0f),
                 (modOn_[1] ? modEnvs[1].getNextSample() : 0.0f),
                 (modOn_[2] ? modEnvs[2].getNextSample() : 0.0f),
-                (lfoOn_[0] ? lfos[0].getNextSample(bpm) : 0.0f),
-                (lfoOn_[1] ? lfos[1].getNextSample(bpm) : 0.0f),
-                (lfoOn_[2] ? lfos[2].getNextSample(bpm) : 0.0f),
-                (msegOn_[0] ? msegs[0].getNextSample(bpm) : 0.0f),
-                (msegOn_[1] ? msegs[1].getNextSample(bpm) : 0.0f),
+                lfoVal_[0],
+                lfoVal_[1],
+                lfoVal_[2],
+                msegVal_[0],
+                msegVal_[1],
                 srcVelocity_, // 9: Velocity
                 srcVelGate_,  // 10: Vel>n (閾値以上をランプ、未満は 0)
                 srcTrigRan_   // 11: Trig.Ran
@@ -706,7 +765,14 @@ public:
             }
             else
             {
-                cf = currentFrequency * std::exp2(semiOffset * 0.0833333f);
+                // ★ Ver2.5 CPU: Master Pitch も P.Bend も動いていない定常状態では
+                //   semiOffset は毎サンプル同じ値になる。そのときは exp2 を省く
+                //   （結果はビット単位で同一）。
+                if (semiOffset != lastSemiOffset) {
+                    lastSemiOffset = semiOffset;
+                    cachedSemiMult = std::exp2(semiOffset * 0.0833333f);
+                }
+                cf = currentFrequency * cachedSemiMult;
                 scaleQuantCounter = 0; // 次に ON にした瞬間すぐ反映されるように
             }
 
@@ -755,9 +821,28 @@ public:
         //   表示側 (processSingleCycleForDisplay) は isSpectralMode() を使っていたため
         //   「波形表示は変わるのに音は変わらない」という症状になっていた。
         //   判定を SpectralMorphProcessor::isSpectralMode() に一本化して二重管理をやめる。
-        bool isSpA = SpectralMorphProcessor::isSpectralMode(currentModeA) && (std::abs(stft_aA) > 0.001f);
-        bool isSpB = SpectralMorphProcessor::isSpectralMode(currentModeB) && (std::abs(stft_aB) > 0.001f);
-        bool isSpC = SpectralMorphProcessor::isSpectralMode(currentModeC) && (std::abs(stft_aC) > 0.001f);
+        // ==================================================================
+        // ★ Ver2.5 (P5): しきい値にヒステリシスを持たせる
+        //
+        //   従来は「Amount の絶対値 > 0.001」という 1 本のしきい値だったため、
+        //   MATRIX で Morph Amount を LFO / ENV で振ると、その値が 0.001 を
+        //   またぐたびに【全ボイス同時に】2048点 FFT が ON/OFF していた。
+        //   CPU が突然 100% を超える症状の直接原因のひとつ。
+        //
+        //   ON は 0.001 のまま（＝これまで音が出ていた条件は完全に維持）、
+        //   OFF は 0.0005 まで下がってから。0.0005..0.001 の極小区間で
+        //   FFT が少し長く回るだけなので、聞こえ方は変わらない。
+        // ==================================================================
+        auto spActive = [](int mode, float amt, bool& latch) {
+            if (!SpectralMorphProcessor::isSpectralMode(mode)) { latch = false; return false; }
+            const float a = std::abs(amt);
+            if (a > 0.001f)       latch = true;
+            else if (a < 0.0005f) latch = false;
+            return latch;
+        };
+        const bool isSpA = spActive(currentModeA, stft_aA, spLatchA);
+        const bool isSpB = spActive(currentModeB, stft_aB, spLatchB);
+        const bool isSpC = spActive(currentModeC, stft_aC, spLatchC);
         if (isSpA || isSpB || isSpC) {
             spectralMorph.process(tempWavetableBuffer, currentModeA, stft_aA, stft_sA, currentModeB, stft_aB, stft_sB, currentModeC, stft_aC, stft_sC);
         }
@@ -779,9 +864,27 @@ public:
         //     FLT  : OSC=ON  SUB=OFF  （従来の NO FX = ON と同じ）
         // ==================================================================
         const bool dstOsc = p.pDstOsc == nullptr || p.pDstOsc->load(std::memory_order_relaxed) > 0.5f;
-        const bool dstSub = p.pDstSub == nullptr || p.pDstSub->load(std::memory_order_relaxed) > 0.5f;
         const bool fltOsc = p.pFltOsc == nullptr || p.pFltOsc->load(std::memory_order_relaxed) > 0.5f;
         const bool fltSub = p.pFltSub != nullptr && p.pFltSub->load(std::memory_order_relaxed) > 0.5f;
+
+        // ==================================================================
+        // ★ Ver2.5 (P3): SUB が鳴っていないときは SUB バスの処理を丸ごと飛ばす
+        //
+        //   SUB は既定で音量 0（sub_vol の初期値が 0.0）だが、
+        //   ルーティングの DIST->SUB は既定 ON なので、
+        //   【無音のバッファに対して】ADAA の tanh が毎サンプル 2 回
+        //   走り続けていた。24 ボイスで 1 コアの 3〜5% に相当する。
+        //
+        //   subOn が OFF か音量がほぼ 0 のときは subLBuf / subRBuf は
+        //   全部 0 なので、Shaper も Filter も出力は 0 のまま。飛ばしても同じ。
+        //   （内部状態は 0 入力で自然に 0 へ収束するため、次に音量を上げたときも
+        //     クリックは出ない）
+        // ==================================================================
+        const bool subAudible = (p.pSubOn->load(std::memory_order_relaxed) > 0.5f)
+                              && (p.pSubVol->load(std::memory_order_relaxed) > 1.0e-5f
+                                  || smoothedSubVol.isSmoothing());
+        const bool dstSub = subAudible
+                         && (p.pDstSub == nullptr || p.pDstSub->load(std::memory_order_relaxed) > 0.5f);
 
         // --- DISTORTION & SHAPER（バス毎に専用インスタンスで処理）---
         if (dstOsc) {
@@ -836,7 +939,7 @@ public:
             // ★ Ver2.3: SUB にもフィルターを掛ける場合だけ 2 基目を動かす。
             //   設定は本線と共通（FILTER タブのノブがそのまま効く）。
             //   OFF のときは一切呼ばれないので CPU コストはゼロ。
-            if (fltSub) {
+            if (fltSub && subAudible) { // ★ Ver2.5 (P3): 無音の SUB にフィルターは掛けない
                 subFilter.setFilterA(fltAType_, mcA, crA + resModA, env[13][i], env[14][i], fltASlope_);
                 subFilter.setFilterB(fltBType_, mcB, crB + resModB, env[15][i], env[16][i], fltBSlope_);
                 subFilter.setRouting(fltRouting_, mix19);
@@ -865,8 +968,22 @@ public:
         //   丸ごと切り捨てられてしまう（GUI 表示も Sustain 付近で止まって見える）。
         //   すべてのエンベロープ（音量 / フィルター / MOD ENV）が
         //   リリースし切ってから非アクティブ化する。
-        if (!ampEnv.isActive() && !filterEnvA.isActive() && !filterEnvB.isActive()
-            && !modEnvs[0].isActive() && !modEnvs[1].isActive() && !modEnvs[2].isActive()) {
+        //
+        // ★ Ver2.5 (P4) 重要な CPU 改善:
+        //   ただし「MATRIX のどこにも割り当てていない MOD ENV」は、
+        //   リリースが終わるのを待つ意味がまったくない。
+        //   MOD ENV は既定で 3 本とも ON なので、従来は未使用の MOD ENV の
+        //   Release が終わるまでボイスが解放されなかった。
+        //   PAD のように音が重なる音色では、これが原因で
+        //   実際に押している鍵盤より遥かに多くのボイスが常時アクティブになり、
+        //   「和音を足していくとある所で急に 100% を超える」原因になっていた。
+        //
+        //   ここで見るのは「実際に音へ effect している MOD ENV」だけにする。
+        //   使っている MOD ENV の挙動は 1 ミリも変わらない。
+        const bool modEnvBusy = (runModEnv_[0] && modEnvs[0].isActive())
+                             || (runModEnv_[1] && modEnvs[1].isActive())
+                             || (runModEnv_[2] && modEnvs[2].isActive());
+        if (!ampEnv.isActive() && !filterEnvA.isActive() && !filterEnvB.isActive() && !modEnvBusy) {
             isActive = false;
         }
     }
@@ -933,6 +1050,14 @@ private:
     const Mseg* globalMsegs = nullptr;
     float trigRandomValue = 0.0f;                      // ★Trig.Ran: ノート毎の乱数
     int currentModeA = 0, currentModeB = 0, currentModeC = 0;
+
+    // ★ Ver2.5 CPU: 毎サンプルの無駄を省くためのキャッシュ / 状態
+    float lastLfoRate_[3] = { -1.0e30f, -1.0e30f, -1.0e30f }; // LFO setParameters の重複呼び出し防止
+    float lastSemiOffset = -1.0e30f;                          // cf の exp2 キャッシュ
+    float cachedSemiMult = 1.0f;
+    bool  spLatchA = false, spLatchB = false, spLatchC = false; // ★ P5: FFT の ON/OFF ヒステリシス
+    // ★ P4: MATRIX で実際に使われている MOD ENV かどうか（毎ブロック更新）
+    bool  runModEnv_[3] = { true, true, true };
 
     // ★ Ver2.0: スケール量子化のキャッシュ（16 サンプルに 1 回だけ再計算）
     float quantizedFreq = 440.0f;

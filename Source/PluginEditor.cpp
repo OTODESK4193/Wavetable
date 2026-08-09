@@ -207,6 +207,19 @@ WavetableAudioProcessorEditor::WavetableAudioProcessorEditor(WavetableAudioProce
     // 各パネルはメンバ初期化時（テーマ確定前）に構築されているため、ここで色を貼り直す
     applyTheme(lastThemeIndex, false);
 
+    // ★ Ver2.5 (G3): MATRIX のパラメータポインタを 1 度だけ引いておく
+    //   （従来は 60Hz のタイマー内で毎回 juce::String を組み立てて検索していた）
+    {
+        auto& ap = audioProcessor.getAPVTS();
+        for (int i = 0; i < WavetableAudioProcessor::kNumMatrixSlots; ++i) {
+            const juce::String si = juce::String(i);
+            matrixPtrs[(size_t)i].src  = ap.getRawParameterValue("matrix_src_"  + si);
+            matrixPtrs[(size_t)i].dest = ap.getRawParameterValue("matrix_dest_" + si);
+            matrixPtrs[(size_t)i].amt  = ap.getRawParameterValue("matrix_amt_"  + si);
+            matrixPtrs[(size_t)i].bip  = ap.getRawParameterValue("matrix_bip_"  + si);
+        }
+    }
+
     startTimerHz(60);
     setSize(1180, 800);
 }
@@ -423,15 +436,17 @@ void WavetableAudioProcessorEditor::timerCallback()
 
     for (int slot = 0; slot < WavetableAudioProcessor::kNumMatrixSlots; ++slot)
     {
-        const juce::String si = juce::String(slot);
-        const int srcIdx  = (int)apvts.getRawParameterValue("matrix_src_"  + si)->load();
-        const int destIdx = (int)apvts.getRawParameterValue("matrix_dest_" + si)->load();
-        const float amt   = apvts.getRawParameterValue("matrix_amt_" + si)->load();
+        // ★ Ver2.5 (G3): 文字列検索をやめ、キャッシュ済みポインタを使う
+        const auto& mp = matrixPtrs[(size_t)slot];
+        if (mp.src == nullptr) continue;
+        const int srcIdx  = (int)mp.src->load(std::memory_order_relaxed);
+        const int destIdx = (int)mp.dest->load(std::memory_order_relaxed);
+        const float amt   = mp.amt->load(std::memory_order_relaxed);
 
         if (srcIdx > 0 && destIdx > 0 && destIdx < kNumDests)
         {
             // ★ Ver2.0: 極性はレーン毎に持つ
-            const bool isBipolar = apvts.getRawParameterValue("matrix_bip_" + si)->load() > 0.5f;
+            const bool isBipolar = mp.bip->load(std::memory_order_relaxed) > 0.5f;
 
             float minDelta = 0.0f, maxDelta = 0.0f;
             if (isBipolar)
@@ -509,10 +524,18 @@ void WavetableAudioProcessorEditor::timerCallback()
     colorPanel .applyModRings(modMin, modMax, modLive);
     configPanel.applyModRings(modMin, modMax, modLive);
 
-    // --- SOURCE 波形を毎フレーム更新（変調アニメの遅延を排除） ---
-    std::array<float, 512> tempBuffer;
-    audioProcessor.getStaticWaveform(tempBuffer);
-    scope.updateStaticWave(tempBuffer.data(), 512);
+    // --- SOURCE 波形の更新 ---
+    // ★ Ver2.5 (G2): ここは 512 点の Morph ワープ + Hermite 補間に加えて
+    //   1024 点 FFT（processSingleCycleForDisplay）まで走る、GUI で一番重い処理。
+    //   60Hz で回す必要はまったくないので 20Hz に間引く。
+    //   見た目の滑らかさは変わらず、GUI スレッドの負荷は 1/3 になる。
+    if (++scopeUpdateCounter >= 3)
+    {
+        scopeUpdateCounter = 0;
+        std::array<float, 512> tempBuffer;
+        audioProcessor.getStaticWaveform(tempBuffer);
+        scope.updateStaticWave(tempBuffer.data(), 512);
+    }
 }
 
 // ==============================================================================
