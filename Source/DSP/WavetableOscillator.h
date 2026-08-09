@@ -444,8 +444,17 @@ public:
         size_t f0_base = static_cast<size_t>(frameIdx) * static_cast<size_t>(set->frameSize);
         size_t f1_base = static_cast<size_t>(std::min(frameIdx + 1, set->numFrames - 1)) * static_cast<size_t>(set->frameSize);
 
-        // ★ Ver2.5: レーンごとのアキュムレータ（従来の outL_simd / outR_simd と同じ役割）
-        float accL[SimdWidth] = {}, accR[SimdWidth] = {};
+        // ★ Ver2.5: 合算だけは従来どおり本物の SIMD 命令で行う。
+        //
+        //   ここをスカラーの `acc[i] += vAmp[i] * pan[i]` に書き換えると、
+        //   コンパイラが積和を FMA 命令に融合してしまい（GCC の -ffp-contract=fast /
+        //   MSVC の /fp:fast は既定で融合する）、途中の丸めが 1 回減って
+        //   結果が元と変わってしまう。実測でユニゾン 9 以上のときだけ
+        //   最大 4.8e-07 ずれることを確認した（ブロックが 2 つになり、
+        //   加算の相手が 0 でなくなるため）。
+        //   JUCE の SIMDRegister は intrinsics なので融合されない。
+        //   よって「スカラー処理は素の配列 / 合算は SIMD」が正解になる。
+        SIMDFloat outL_simd(0.0f), outR_simd(0.0f);
         int numBlocks = (unisonCount + SimdWidth - 1) / SimdWidth;
 
         float fadeWidth = juce::jlimit(0.001f, 0.03f, baseFreq * 0.00001f);
@@ -482,7 +491,8 @@ public:
                 }
             }
 
-            float vAmp[SimdWidth] = {}, nextP[SimdWidth] = {};
+            alignas(32) float vAmp[SimdWidth] = {};
+            float nextP[SimdWidth] = {};
 
             if (hasMorph) {
                 for (int i = 0; i < lanes; ++i) {
@@ -592,20 +602,19 @@ public:
                     nextP[i] = pNext;
                 }
             }
-            // ★ Ver2.5: レーンごとの積和。従来の SIMD 加算とまったく同じ順序・同じ値。
-            //   使っていないレーンは vAmp = 0・panL/panR = 0 なので加算しても 0。
-            //   位相も従来どおり据え置きになる（書き込まないだけ）。
-            for (int i = 0; i < lanes; ++i) {
-                accL[i] += vAmp[i] * panL[b][i];
-                accR[i] += vAmp[i] * panR[b][i];
-                phases[b][i] = nextP[i];
-            }
+            // ★ Ver2.5: 合算は従来と同じ SIMD 命令（乗算 -> 加算）で行う。
+            //   使っていないレーンは vAmp = 0 / panL・panR = 0 なので寄与しない。
+            const SIMDFloat vA = SIMDFloat::fromRawArray(vAmp);
+            outL_simd += vA * SIMDFloat::fromRawArray(panL[b]);
+            outR_simd += vA * SIMDFloat::fromRawArray(panR[b]);
+            // 位相は使ったレーンだけ書き戻す（未使用レーンは従来どおり据え置き）
+            for (int i = 0; i < lanes; ++i) phases[b][i] = nextP[i];
         }
 
         float finalL = 0.0f, finalR = 0.0f;
         for (int i = 0; i < SimdWidth; ++i) {
-            finalL += accL[i] * wtLevel;
-            finalR += accR[i] * wtLevel;
+            finalL += outL_simd.get((size_t)i) * wtLevel;
+            finalR += outR_simd.get((size_t)i) * wtLevel;
         }
         
         float nextL = finalL - dcFilterL_x1 + 0.999f * dcFilterL_y1;

@@ -6,6 +6,7 @@
 #include <array>
 #include <vector>
 #include <mutex>
+#include <cstring> // ★ Ver2.5: computeMsegHash() の std::memcpy 用
 #include "DSP/WavetableOscillator.h"
 #include "DSP/SpectralMorphProcessor.h"
 #include "DSP/DualFilterEngine.h"

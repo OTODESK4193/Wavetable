@@ -1,3 +1,62 @@
+# Ver 2.5 — CPU 最適化（2026-08-09）
+
+DSP アルゴリズムは変更していません。グループ 1 の修正は **出力がビット単位で従来と同一**
+であることを、変更前後のコードを同時ビルドして 409,600 サンプル比較し確認済みです
+（ユニゾン 1〜12 すべて / グライド・ビブラート・フィルター ENV 変調あり）。
+詳細は `CPU_AUDIT_2026-08-09.md` を参照。
+
+## 音が 1 ビットも変わらない修正
+
+- **WavetableOscillator: `recalculate()` を 3 分割**
+  `exp2(cents*p/1200)` を `detuneRatio[]` にキャッシュし、周波数変更時は掛け算 1 回 + 除算 1 回に。
+  パンの `cos/sin` は width / unison / 150Hz 境界が変わったときだけ再計算。
+  Glide やビブラート（LFO → Master Pitch）使用時に毎サンプル走っていた
+  「ユニゾン数ぶんの exp2 + cos + sin + sqrt」（実測 uni=7 で 132ns / uni=12 で 211ns）を解消。
+- **WavetableOscillator: `SIMDRegister` のスカラーアクセスを全廃**
+  毎サンプル 70〜90 回あった `.get(i)` / `.set(i)`（＝ベクタレジスタのメモリ往復）を
+  素の `alignas(32) float` 配列に置換。合算だけは従来どおり SIMD 命令のまま残す
+  （スカラー化するとコンパイラが FMA へ融合し、丸めが 1 回減って結果が変わるため）。
+- **WavetableOscillator: 内側ループを実際に使うレーン数だけ回す**（ユニゾン 1 なら 1/8）
+- **毎サンプルの `exp` / `exp2` をキャッシュ**（P.Decay 係数 / dynamicPitchMult / cf）
+- **MATRIX で未使用の LFO / MSEG をスキップ**（`Lfo::skipSample()` / `Mseg::skipSample()` を新設）
+  位相だけ進めるので GUI のカーブ表示は従来どおり動く。
+- **`lfos[m].setParameters()` を RATE 変化時のみに**
+- **`Lfo` の SMOOTH 係数（`std::exp`）をキャッシュ**
+- **`Mseg::beginBlock()` を新設**。毎サンプルのアトミック RMW（x86 の lock 命令）を
+  ブロック先頭 1 回へ。
+- **MSEG 形状の配布を変化時のみに**（毎ブロック 24.5KB × 2 のコピーを廃止）
+- **起動時のテーブル生成を 1 回だけに**
+  従来はボイス 32 個それぞれがコンストラクタで 5.24MB を確保して 31 個ぶんを捨てていた。
+  168MB / スレッド 32 本 / FFT 18,432 回 → 5.24MB / スレッド 1 本 / FFT 576 回。
+- **ウェーブテーブルのロードをオーディオスレッドから追放**（`AsyncUpdater` 経由）
+  波形切替時に `processBlock` 内で数 MB の確保と最大 10ms のブロッキング待ちが
+  起きていたのを解消（切替時のドロップアウトが無くなる）。
+- **GUI: SOURCE 波形の更新を 60Hz → 20Hz**（512点 Morph + 1024点 FFT）
+- **GUI: MATRIX パラメータの文字列検索をポインタキャッシュへ**（毎秒 4,320 回 → 0）
+- **`LadderFilter`: `G / G² / G³ / G⁴ / D` を `setParameters()` へ移動**
+- オーディオスレッドでのヒープ確保回避（バッファ事前確保）、`memory_order_relaxed` 漏れ修正
+
+## ご承認いただいた変更（音が僅かに変わる可能性がある項目）
+
+- **P1: `ln(cosh)` / `tanh` を高精度近似へ**（SineShaper / LadderFilter / Comb / Phaser）
+  区間分割 + Chebyshev 補間多項式。実測 2.21x / 3.58x 高速化。
+  倍精度の厳密解を基準にすると **新実装のほうが 2〜4 倍正確**
+  （ADAA は差を微小量で割るため、旧実装は大きな |x| で float の丸めが増幅されていた）。
+- **P3: SUB が無音のとき SUB バスの Shaper / Filter を丸ごとスキップ**
+- **P4: ボイス解放判定から「MATRIX 未使用の MOD ENV」を除外**
+  MOD ENV は既定で 3 本とも ON なので、使っていなくてもその Release が終わるまで
+  ボイスが解放されず、PAD で実際の押鍵数より遥かに多くのボイスが常時アクティブになっていた。
+- **P5: Spectral FFT の ON/OFF しきい値にヒステリシス**（ON 0.001 / OFF 0.0005）
+  Morph Amount を変調すると全ボイスで同時に 2048 点 FFT が ON/OFF し、
+  CPU が突発的に跳ね上がっていたのを解消。
+
+※ P2（Drive=1.0 で ADAA をバイパス）は**不採用**。現在の音をそのまま維持しています。
+
+## 検証中に見つけて修正したバグ
+
+- `MaxBlocks * SimdWidth`（AVX2 では 16）が `MaxVoices`（12）を超えるため、
+  ユニゾン 9 以上で `detuneRatio[]` の配列外へ書き込んでいた（本 Ver で追加した箇所）
+
 # Wavetable 開発変更履歴（内部ドキュメント）
 
 BassSynth の DSP / アルゴリズムをそのまま引き継ぎ、GUI を Granular 風（カラーテーマ別 ArcStyle）に
