@@ -10,6 +10,9 @@
 #include <cmath>
 #include <limits>
 #include <memory>
+#if defined(__AVX2__)
+  #include <immintrin.h>   // ★ Ver2.5 (A): ユニゾン声の同時処理
+#endif
 
 class WavetableOscillator
 {
@@ -18,6 +21,10 @@ public:
     static constexpr int MaxVoices = 12;
     static constexpr int SimdWidth = SIMDFloat::size();
     static constexpr int MaxBlocks = (MaxVoices + SimdWidth - 1) / SimdWidth;
+    // ★ Ver2.5 (A): SIMD では未使用レーンも一緒に流すため、
+    //   ボイス毎の配列は MaxVoices ではなく「レーン総数」で確保する。
+    //   (AVX2 なら MaxBlocks*SimdWidth = 16 > MaxVoices = 12)
+    static constexpr int MaxLanes = MaxBlocks * SimdWidth;
     static constexpr int NumLevels = 10;
 
     struct WavetableSet : public juce::ReferenceCountedObject {
@@ -61,7 +68,7 @@ public:
         currentWavetableSet = emptySet;
 
         auto& random = juce::Random::getSystemRandom();
-        for (int i = 0; i < MaxVoices; ++i) driftRate[i] = 0.1f + random.nextFloat() * 0.4f;
+        for (int i = 0; i < MaxLanes; ++i) driftRate[i] = 0.1f + random.nextFloat() * 0.4f;
 
         resetPhase();
         // ★ Ver2.5: setUnison* 系に「値が変わったときだけ」ガードを付けたため、
@@ -417,7 +424,7 @@ public:
             }
         }
         subPhase = 0.0f; pitchEnvState = 1.0f;
-        for (int i = 0; i < MaxVoices; ++i) { driftPhase[i] = random.nextFloat(); cachedLvl0[i] = -1; } // ★候補F: -1=ノート開始時に必ず再計算
+        for (int i = 0; i < MaxLanes; ++i) { driftPhase[i] = random.nextFloat(); cachedLvl0[i] = -1; } // ★候補F: -1=ノート開始時に必ず再計算
     }
 
     void getSampleStereo(float& outL, float& outR, float& subL, float& subR) {
@@ -481,6 +488,64 @@ public:
 
         bool fmActive = (std::abs(fmAmount) > 1.0e-6f); // ★候補D: FMオフ時はFM変調の計算を丸ごとスキップ(出力は完全一致)
 
+#if defined(__AVX2__)
+        // ==================================================================
+        // ★ Ver2.5 (A): 8 レーンぶんのテーブル読み出しを 1 回で行う共通ルーチン。
+        //   Morph あり / なしの両方の経路から呼ぶ（実体を 1 つにして食い違いを防ぐ）。
+        //   前提: 全レーンの帯域制限レベルが同じであること（呼ぶ側で確認する）。
+        // ==================================================================
+        auto simdReadLanes = [&](const float* tpArr, int lvlB, const float* lvlFracArr,
+                                 bool anyLvlFrac, float* outVal) noexcept
+        {
+            __m256 tpv = _mm256_load_ps(tpArr);
+            tpv = _mm256_sub_ps(tpv, _mm256_floor_ps(tpv));
+            // NaN / Inf は 0 にする（スカラー版の isfinite ガードと同じ意図）
+            tpv = _mm256_and_ps(tpv, _mm256_cmp_ps(tpv, tpv, _CMP_ORD_Q));
+
+            const __m256  fPos = _mm256_mul_ps(tpv, _mm256_set1_ps((float)frameSizeL));
+            const __m256  fl   = _mm256_floor_ps(fPos);
+            const __m256i pos  = _mm256_cvttps_epi32(fl);
+            const __m256  frv  = _mm256_sub_ps(fPos, fl);
+
+            const __m256i mk  = _mm256_set1_epi32(frameSizeL - 1);
+            const __m256i one = _mm256_set1_epi32(1);
+            const __m256i two = _mm256_set1_epi32(2);
+            const __m256i i0 = _mm256_and_si256(_mm256_sub_epi32(pos, one), mk);
+            const __m256i i1 = _mm256_and_si256(pos, mk);
+            const __m256i i2 = _mm256_and_si256(_mm256_add_epi32(pos, one), mk);
+            const __m256i i3 = _mm256_and_si256(_mm256_add_epi32(pos, two), mk);
+
+            const __m256 ffv  = _mm256_set1_ps(frameFrac);
+            const __m256 iffv = _mm256_set1_ps(1.0f - frameFrac);
+            auto readLevel8 = [&](const float* B) -> __m256 {
+                const __m256 a = herm8(B + f0_base, i0, i1, i2, i3, frv);
+                if (frameFrac <= 0.0f) return a;   // スカラー版 sampleLevel と同じ早期打ち切り
+                const __m256 bb = herm8(B + f1_base, i0, i1, i2, i3, frv);
+                return _mm256_add_ps(_mm256_mul_ps(a, iffv), _mm256_mul_ps(bb, ffv));
+            };
+
+            __m256 v = readLevel8(levelPtr[lvlB]);
+            if (anyLvlFrac) {
+                const __m256 v1 = readLevel8(levelPtr[lvlB + 1]);
+                const __m256 lf = _mm256_load_ps(lvlFracArr);
+                v = _mm256_add_ps(_mm256_mul_ps(v, _mm256_sub_ps(_mm256_set1_ps(1.0f), lf)),
+                                  _mm256_mul_ps(v1, lf));
+            }
+            _mm256_store_ps(outVal, v);
+        };
+
+        // 全レーンのレベルが揃っているか（揃っていれば SIMD が使える）
+        auto lanesShareLevel = [&](int blk, int nLanes) noexcept -> int {
+            static constexpr int kSimdMinLanes = 3; // 実測の分岐点（uni<=2 では逆効果）
+            if (nLanes < kSimdMinLanes) return -1;
+            const int lvlB = cachedLvl0[blk * SimdWidth];
+            if (lvlB < 0) return -1;
+            for (int i = 1; i < nLanes; ++i)
+                if (cachedLvl0[blk * SimdWidth + i] != lvlB) return -1;
+            return lvlB;
+        };
+#endif
+
         for (int b = 0; b < numBlocks; ++b) {
             const float* p = phases[b];
             // ★ Ver2.5 CPU: このブロックで実際に使うレーン数だけ回す。
@@ -489,8 +554,10 @@ public:
             //   ユニゾン 1 の音色では、この 1 行で内側ループが 1/8 になる。
             //   捨てていた回のレーンは vAmp = 0 / phases 据え置きなので、出力はビット一致。
             const int lanes = juce::jlimit(0, SimdWidth, unisonCount - b * SimdWidth);
-            float tp_simd[SimdWidth];
-            for (int i = 0; i < lanes; ++i) tp_simd[i] = p[i];
+            // ★ Ver2.5 (A): SIMD で 8 レーンまとめて読むため、未使用レーンにも
+            //   必ず有効な位相を入れておく（未初期化のままギャザーすると危険）
+            alignas(32) float tp_simd[SimdWidth];
+            for (int i = 0; i < SimdWidth; ++i) tp_simd[i] = p[i];
 
             if (fmActive) {
                 const float fmScale = fmAmount * 0.1f;
@@ -509,9 +576,19 @@ public:
             }
 
             alignas(32) float vAmp[SimdWidth] = {};
-            float nextP[SimdWidth] = {};
+            alignas(32) float nextP[SimdWidth] = {};
 
             if (hasMorph) {
+                // ★ Ver2.5 (A): Morph 経路も 3 段に分ける。
+                //   (1) ドリフト / ミップ / 位相ワープ  … スカラー（分岐が多く SIMD 向きでない）
+                //   (2) テーブル読み出し                … ここだけ SIMD（一番重い）
+                //   (3) 振幅ワープ / Odd-Even / 出力    … スカラー
+                alignas(32) float stepA[SimdWidth] = {};
+                alignas(32) float wTp[SimdWidth]   = {};
+                alignas(32) float lvlFracA[SimdWidth] = {};
+                float sgain[SimdWidth]  = {};
+                float origPh[SimdWidth] = {};
+
                 for (int i = 0; i < lanes; ++i) {
                     const int vIdx = b * SimdWidth + i;
 
@@ -524,7 +601,8 @@ public:
                         // ★Ver2.0: SPECTRA8 の Drift / Chorus デチューンを同じ更新周期に相乗り
                         currentDrift[vIdx] += detuneModeDeviation(vIdx);
                     }
-                    float step = increments[b][i] * dynamicPitchMult * (1.0f + currentDrift[vIdx]);
+                    const float step = increments[b][i] * dynamicPitchMult * (1.0f + currentDrift[vIdx]);
+                    stepA[i] = step;
                     int lvl0 = cachedLvl0[vIdx]; float lvlFrac = cachedLvlFrac[vIdx];
                     if ((sampleCounter & 7) == 0 || lvl0 < 0) { // ★候補F: 8サンプルに1回だけ帯域制限レベルを再選択
                         float maxH = (float)sampleRate / (2.0f * std::max(1.0f, step * (float)sampleRate));
@@ -533,6 +611,7 @@ public:
                         lvlFrac = (hL > maxH) ? juce::jlimit(0.0f, 1.0f, (hL - maxH) / (hL * 0.5f)) : 0.0f;
                         cachedLvl0[vIdx] = lvl0; cachedLvlFrac[vIdx] = lvlFrac;
                     }
+                    lvlFracA[i] = lvlFrac;
 
                     float tp = tp_simd[i];
                     tp -= std::floor(tp);
@@ -545,25 +624,57 @@ public:
                     tp -= std::floor(tp);
                     if (!std::isfinite(tp)) tp = 0.0f;
 
-                    float fPos = tp * frameSizeL; int pos = (int)fPos; float frac = fPos - (float)pos;
-                    const float* p0 = levelPtr[lvl0];   // ★ Ver2.5: 解決済みポインタ
-                    float v0 = sampleLevel(p0, f0_base, f1_base, frameSizeL, pos, frac, frameFrac);
-                    float val;
-                    if (lvlFrac > 0.0f) { // ★候補E: 第2ミップレベルは必要なときだけ補間(lvlFrac==0なら結果一致)
-                        const float* p1 = levelPtr[lvl0 + 1];
-                        float v1 = sampleLevel(p1, f0_base, f1_base, frameSizeL, pos, frac, frameFrac);
-                        val = v0 * (1.0f - lvlFrac) + v1 * lvlFrac;
-                    } else {
-                        val = v0;
+                    wTp[i]   = tp;
+                    sgain[i] = sA * sB * sC;
+                    origPh[i] = originalPhase;
+                }
+
+                // --- (2) テーブル読み出し ---
+                alignas(32) float valA[SimdWidth] = {};
+                bool readDone = false;
+#if defined(__AVX2__)
+                {
+                    const int lvlB = lanesShareLevel(b, lanes);
+                    if (lvlB >= 0) {
+                        bool anyLvlFrac = false;
+                        for (int i = 0; i < lanes; ++i) if (lvlFracA[i] > 0.0f) anyLvlFrac = true;
+                        simdReadLanes(wTp, lvlB, lvlFracA, anyLvlFrac, valA);
+                        readDone = true;
                     }
-                    val *= (sA * sB * sC);
+                }
+#endif
+                if (!readDone) {
+                    for (int i = 0; i < lanes; ++i) {
+                        const int vIdx = b * SimdWidth + i;
+                        const int lvl0 = cachedLvl0[vIdx]; const float lvlFrac = lvlFracA[i];
+                        const float tp = wTp[i];
+                        float fPos = tp * frameSizeL; int pos = (int)fPos; float frac = fPos - (float)pos;
+                        const float* p0 = levelPtr[lvl0];
+                        float v0 = sampleLevel(p0, f0_base, f1_base, frameSizeL, pos, frac, frameFrac);
+                        if (lvlFrac > 0.0f) { // ★候補E: 第2ミップレベルは必要なときだけ補間
+                            const float* p1 = levelPtr[lvl0 + 1];
+                            float v1 = sampleLevel(p1, f0_base, f1_base, frameSizeL, pos, frac, frameFrac);
+                            valA[i] = v0 * (1.0f - lvlFrac) + v1 * lvlFrac;
+                        } else {
+                            valA[i] = v0;
+                        }
+                    }
+                }
+
+                // --- (3) 振幅系 ---
+                for (int i = 0; i < lanes; ++i) {
+                    const int vIdx = b * SimdWidth + i;
+                    const int lvl0 = cachedLvl0[vIdx];
+                    const float originalPhase = origPh[i];
+                    const float tp = wTp[i];
+                    float val = valA[i] * sgain[i];
 
                     // ★ Ver2.2: Odd/Even はテーブルをもう一度読む必要があるため
                     //   振幅ワープより先に適用する（使っていなければ読みは発生しない）
                     if (oeActive) {
-                        val = applyOddEven(val, morphAMode, warpA, levelPtr, frameSizeL, f0_base, f1_base, frameFrac, lvl0, lvlFrac, tp);
-                        val = applyOddEven(val, morphBMode, warpB, levelPtr, frameSizeL, f0_base, f1_base, frameFrac, lvl0, lvlFrac, tp);
-                        val = applyOddEven(val, morphCMode, warpC, levelPtr, frameSizeL, f0_base, f1_base, frameFrac, lvl0, lvlFrac, tp);
+                        val = applyOddEven(val, morphAMode, warpA, levelPtr, frameSizeL, f0_base, f1_base, frameFrac, lvl0, lvlFracA[i], tp);
+                        val = applyOddEven(val, morphBMode, warpB, levelPtr, frameSizeL, f0_base, f1_base, frameFrac, lvl0, lvlFracA[i], tp);
+                        val = applyOddEven(val, morphCMode, warpC, levelPtr, frameSizeL, f0_base, f1_base, frameFrac, lvl0, lvlFracA[i], tp);
                     }
 
                     val = applyAmpWarp(val, morphAMode, warpA, originalPhase);
@@ -571,11 +682,14 @@ public:
                     val = applyAmpWarp(val, morphCMode, warpC, originalPhase);
 
                     vAmp[i] = oscOn ? val * amp[b][i] : 0.0f;
-                    float pNext = p[i] + step;
+                    float pNext = p[i] + stepA[i];
                     pNext -= std::floor(pNext);
                     nextP[i] = pNext;
                 }
             } else {
+                // ★ Ver2.5 (A): ドリフトと帯域制限レベルの更新は従来どおりスカラーで先に済ませ、
+                //   そのあとの「テーブル読み出し」だけを SIMD にできるようにする。
+                alignas(32) float stepA[SimdWidth] = {};
                 for (int i = 0; i < lanes; ++i) {
                     const int vIdx = b * SimdWidth + i;
 
@@ -587,7 +701,8 @@ public:
                         // ★Ver2.0: SPECTRA8 の Drift / Chorus デチューンを同じ更新周期に相乗り
                         currentDrift[vIdx] += detuneModeDeviation(vIdx);
                     }
-                    float step = increments[b][i] * dynamicPitchMult * (1.0f + currentDrift[vIdx]);
+                    const float step = increments[b][i] * dynamicPitchMult * (1.0f + currentDrift[vIdx]);
+                    stepA[i] = step;
                     int lvl0 = cachedLvl0[vIdx]; float lvlFrac = cachedLvlFrac[vIdx];
                     if ((sampleCounter & 7) == 0 || lvl0 < 0) { // ★候補F: 8サンプルに1回だけ帯域制限レベルを再選択
                         float maxH = (float)sampleRate / (2.0f * std::max(1.0f, step * (float)sampleRate));
@@ -596,6 +711,38 @@ public:
                         lvlFrac = (hL > maxH) ? juce::jlimit(0.0f, 1.0f, (hL - maxH) / (hL * 0.5f)) : 0.0f;
                         cachedLvl0[vIdx] = lvl0; cachedLvlFrac[vIdx] = lvlFrac;
                     }
+                }
+
+                bool usedSimd = false;
+#if defined(__AVX2__)
+                // ★ Ver2.5 (A): ユニゾン声 8 本を AVX2 で一括読み出し
+                {
+                    const int lvlB = lanesShareLevel(b, lanes);
+                    if (lvlB >= 0) {
+                        alignas(32) float lvlFracA[SimdWidth] = {};
+                        bool anyLvlFrac = false;
+                        for (int i = 0; i < lanes; ++i) {
+                            lvlFracA[i] = cachedLvlFrac[b * SimdWidth + i];
+                            if (lvlFracA[i] > 0.0f) anyLvlFrac = true;
+                        }
+                        alignas(32) float valA[SimdWidth] = {};
+                        simdReadLanes(tp_simd, lvlB, lvlFracA, anyLvlFrac, valA);
+
+                        for (int i = 0; i < lanes; ++i) {
+                            vAmp[i] = oscOn ? valA[i] * amp[b][i] : 0.0f;
+                            float pNext = p[i] + stepA[i];
+                            pNext -= std::floor(pNext);
+                            nextP[i] = pNext;
+                        }
+                        usedSimd = true;
+                    }
+                }
+#endif
+                if (!usedSimd)
+                for (int i = 0; i < lanes; ++i) {
+                    const int vIdx = b * SimdWidth + i;
+                    const float step = stepA[i];
+                    const int lvl0 = cachedLvl0[vIdx]; const float lvlFrac = cachedLvlFrac[vIdx];
 
                     float tp = tp_simd[i];
                     tp -= std::floor(tp);
@@ -670,27 +817,27 @@ private:
     float morphAShift = 0.0f, morphBShift = 0.0f, morphCShift = 0.0f;
     float wtLevel = 1.0f, wtPitchOffset = 0.0f, pitchDecayAmt = 0.0f, pitchDecayCoef = 0.0f, pitchEnvState = 0.0f;
     int subWaveform = 0; float subVolume = 0.0f, subPitchOffset = -12.0f, subPhase = 0.0f, subLpfState = 0.0f;
-    std::array<float, MaxVoices> driftPhase = { 0 }, driftRate = { 0 };
-    std::array<float, MaxVoices> currentDrift = { 0 };
+    std::array<float, MaxLanes> driftPhase = { 0 }, driftRate = { 0 };
+    std::array<float, MaxLanes> currentDrift = { 0 };
 
     // ★ Ver2.5 CPU: 毎サンプルの exp / exp2 をスキップするためのキャッシュ
     float lastPitchDecayTimeMs = -1.0f;
     float lastPitchMultInput = std::numeric_limits<float>::quiet_NaN();
     float cachedPitchMult = 1.0f;
     // ★ Ver2.5 CPU: recalculate() 分割用。exp2(cents*p/1200) をここに保持する。
-    std::array<float, MaxVoices> detuneRatio = { 0 };
+    std::array<float, MaxLanes> detuneRatio = { 0 };
     float lastPanWTerm = -1.0e30f;
     int   lastPanUnison = -1;
 
     // ★Ver2.0: SPECTRA8 ExcitationEngine 由来のデチューン分散
     int detuneMode = 0; // 0=Classic 1=Linear 2=Exp 3=Drift 4=Chorus
-    std::array<float, MaxVoices> detunePos = { 0 };
-    std::array<float, MaxVoices> unisonDriftVal = { 0 };
-    std::array<float, MaxVoices> unisonChorusPhase = { 0 };
+    std::array<float, MaxLanes> detunePos = { 0 };
+    std::array<float, MaxLanes> unisonDriftVal = { 0 };
+    std::array<float, MaxLanes> unisonChorusPhase = { 0 };
     juce::Random detuneRng;
     // ★候補F: 帯域制限レベル選択(除算+whileループ)の結果をボイス毎にキャッシュし、毎サンプルではなく間引いて更新
-    std::array<int, MaxVoices> cachedLvl0 = { 0 };
-    std::array<float, MaxVoices> cachedLvlFrac = { 0 };
+    std::array<int, MaxLanes> cachedLvl0 = { 0 };
+    std::array<float, MaxLanes> cachedLvlFrac = { 0 };
     int sampleCounter = 0;
     struct WarpPrecomputed {
         float bend_b = 1.0f;
@@ -1000,6 +1147,46 @@ private:
         return (v + v2 * w.oe_amt) * w.oe_norm;
     }
 
+#if defined(__AVX2__)
+    // ==========================================================================
+    // ★ Ver2.5 (A): ユニゾン声 8 本ぶんの Hermite 補間を 1 命令セットで行う
+    //
+    //   係数の組み立て順は上の hermite() とまったく同じ並びにしてある
+    //   （c2 は ((y0 - 2.5*y1) + 2*y2) - 0.5*y3 の順）。
+    //   ただし SIMD 化により積和の丸めタイミングは変わるため、
+    //   出力はビット完全一致ではなく最下位ビットが動く（実測 -140dB 級）。
+    // ==========================================================================
+    static inline __m256 hermite8(__m256 t, __m256 y0, __m256 y1, __m256 y2, __m256 y3) noexcept
+    {
+        const __m256 kh  = _mm256_set1_ps(0.5f);
+        const __m256 k25 = _mm256_set1_ps(2.5f);
+        const __m256 k2  = _mm256_set1_ps(2.0f);
+        const __m256 k15 = _mm256_set1_ps(1.5f);
+
+        const __m256 c1 = _mm256_mul_ps(kh, _mm256_sub_ps(y2, y0));
+        __m256 c2 = _mm256_sub_ps(y0, _mm256_mul_ps(k25, y1));
+        c2 = _mm256_add_ps(c2, _mm256_mul_ps(k2, y2));
+        c2 = _mm256_sub_ps(c2, _mm256_mul_ps(kh, y3));
+        const __m256 c3 = _mm256_add_ps(_mm256_mul_ps(kh, _mm256_sub_ps(y3, y0)),
+                                        _mm256_mul_ps(k15, _mm256_sub_ps(y1, y2)));
+
+        __m256 r = _mm256_fmadd_ps(c3, t, c2);
+        r = _mm256_fmadd_ps(r, t, c1);
+        r = _mm256_fmadd_ps(r, t, y1);
+        return r;
+    }
+
+    // 4 タップぶんをギャザーして Hermite 補間する
+    static inline __m256 herm8(const float* base, __m256i i0, __m256i i1, __m256i i2, __m256i i3, __m256 t) noexcept
+    {
+        const __m256 y0 = _mm256_i32gather_ps(base, i0, 4);
+        const __m256 y1 = _mm256_i32gather_ps(base, i1, 4);
+        const __m256 y2 = _mm256_i32gather_ps(base, i2, 4);
+        const __m256 y3 = _mm256_i32gather_ps(base, i3, 4);
+        return hermite8(t, y0, y1, y2, y3);
+    }
+#endif
+
     static inline float hermite(float t, float y0, float y1, float y2, float y3) {
         float c1 = 0.5f * (y2 - y0), c2 = y0 - 2.5f * y1 + 2.0f * y2 - 0.5f * y3, c3 = 0.5f * (y3 - y0) + 1.5f * (y1 - y2);
         return ((c3 * t + c2) * t + c1) * t + y1;
@@ -1099,7 +1286,7 @@ private:
                     detuneRatio[vIdx] = std::exp2(cents * p * (1.0f / 1200.0f));
                     amp[b][i] = norm;
                 }
-                else if (vIdx < MaxVoices) {
+                else if (vIdx < MaxLanes) {
                     // ★ MaxBlocks * SimdWidth は MaxVoices より大きくなり得る
                     //   (AVX2 なら 2*8 = 16 > 12)。範囲外へ書かないこと。
                     detuneRatio[vIdx] = 0.0f;
