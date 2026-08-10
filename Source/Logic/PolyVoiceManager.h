@@ -79,7 +79,34 @@ public:
         updateMsegStates(state0, state1);
     }
 
+    // ★ Ver2.6.2: その鍵がいま押されているか（ノートスタックにあるか）
+    bool isKeyHeld(int noteNumber) const {
+        for (const auto& k : noteStack) if (k.noteNumber == noteNumber) return true;
+        return false;
+    }
+
     void noteOn(int noteNumber, float velocity, bool legatoEnabled) {
+        // ==================================================================
+        // ★ Ver2.6.2 不具合修正: レガートは「別の鍵がまだ押されている」ときだけ成立する
+        //
+        //   従来は hasActiveVoices() だけを見ていた。しかし「アクティブ」には
+        //   【リリース中のボイス】も含まれる。そのため
+        //     ノートオン -> ノートオフ -> すぐ同じ音をノートオン
+        //   としたとき、まだ余韻が残っているボイスがレガート対象に選ばれ、
+        //   BassSynthVoice::noteOn(isLegato = true) -> AdsrEnvelope::noteOn(true) が
+        //   「レガート中はエンベロープを再トリガーしない」で即 return するため、
+        //   ampEnv が Release のまま＝【音がまったく出ない】状態になっていた。
+        //   余韻が消えて isActive が false になるまで復帰しないので、
+        //   「しっかり音が消えないと次の音が鳴らない」という症状になる。
+        //   Poly を増やしても、レガート分岐が空きボイス探索より先に return するため効果がない。
+        //
+        //   本来レガートは「前の鍵を押したまま次の鍵を弾く」＝音が重なるときの機能。
+        //   そこで【他の鍵が実際に押されているか】を判定条件にする。
+        // ==================================================================
+        bool anotherKeyHeld = false;
+        for (const auto& k : noteStack)
+            if (k.noteNumber != noteNumber) { anotherKeyHeld = true; break; }
+
         // ノートスタックの更新：すでにある場合は一度削除し、最新として末尾に追加
         noteStack.erase(std::remove_if(noteStack.begin(), noteStack.end(),
             [noteNumber](const KeyInfo& k) { return k.noteNumber == noteNumber; }), noteStack.end());
@@ -93,13 +120,17 @@ public:
         }
 
         // --- レガート制御 ---
-        // UI側でレガート（legatoEnabled）が有効かつ、すでにアクティブなボイスがあれば
-        if (legatoEnabled && hasActiveVoices()) {
+        if (legatoEnabled && anotherKeyHeld) {
             int activeVoiceIdx = -1;
             uint32_t latestTime = 0;
-            // 最も新しく発音されたアクティブなボイスを探す
+            // 「まだ押されている鍵を鳴らしている」ボイスの中から最新のものを選ぶ。
+            // リリース中のボイス（鍵が離れている）は対象外。
             for (int i = 0; i < maxVoices; ++i) {
-                if (voices[i].getIsActive() && voices[i].getOnTime() > latestTime) {
+                if (!voices[i].getIsActive()) continue;
+                const int vn = voices[i].getNoteNumber();
+                if (vn == noteNumber) continue;   // いま押した音そのものは対象外
+                if (!isKeyHeld(vn)) continue;     // ★ リリース中のボイスへはレガートしない
+                if (voices[i].getOnTime() > latestTime) {
                     latestTime = voices[i].getOnTime();
                     activeVoiceIdx = i;
                 }
@@ -148,11 +179,17 @@ public:
                 // まだキーが押されている場合、最後のキー（最新のキー）へ遷移させる
                 auto nextKey = noteStack.back();
                 
-                // 現在鳴っているアクティブなボイスを見つけ、そのボイスのピッチを移行
+                // ★ Ver2.6.2: 遷移させるのは「いま離した鍵を鳴らしていたボイス」か
+                //   「まだ押されている鍵を鳴らしているボイス」だけ。
+                //   昔の余韻（リリース中）のボイスを掴んでしまうと、
+                //   そこへレガートで音程だけ移り、やはり無音のままになる。
                 int activeVoiceIdx = -1;
                 uint32_t latestTime = 0;
                 for (int i = 0; i < maxVoices; ++i) {
-                    if (voices[i].getIsActive() && voices[i].getOnTime() > latestTime) {
+                    if (!voices[i].getIsActive()) continue;
+                    const int vn = voices[i].getNoteNumber();
+                    if (vn != noteNumber && !isKeyHeld(vn)) continue;
+                    if (voices[i].getOnTime() > latestTime) {
                         latestTime = voices[i].getOnTime();
                         activeVoiceIdx = i;
                     }
