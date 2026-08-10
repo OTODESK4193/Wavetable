@@ -1,0 +1,13 @@
+﻿<?xml version="1.0" encoding="utf-8"?>
+<Project ToolsVersion="18.0" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+  <ItemGroup>
+    <CustomBuild Include="D:\VST_Project\Wavetable\build\build_juce\tools\CMakeFiles\77ed2d4d7b41c08c202c9f057bb3e10d\INSTALL_force.rule">
+      <Filter>CMake Rules</Filter>
+    </CustomBuild>
+  </ItemGroup>
+  <ItemGroup>
+    <Filter Include="CMake Rules">
+      <UniqueIdentifier>{80C527DE-8A3A-3DF5-BC64-D8507565B7FB}</UniqueIdentifier>
+    </Filter>
+  </ItemGroup>
+</Project>

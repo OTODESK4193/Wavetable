@@ -1,0 +1,62 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<Solution>
+	<Configurations>
+		<BuildType Name="Debug"/>
+		<BuildType Name="Release"/>
+		<BuildType Name="MinSizeRel"/>
+		<BuildType Name="RelWithDebInfo"/>
+		<Platform Name="x64"/>
+	</Configurations>
+	<Project Path="WavetableFactoryTables.vcxproj" Type="8bc9ceb8-8b4a-11d0-8d11-00a0c91bc942" Id="d3b2526a-da41-3786-a407-cb7e474bde63">
+		<BuildDependency Project="ZERO_CHECK.vcxproj"/>
+	</Project>
+	<Project Path="Wavetable_rc_lib.vcxproj" Type="8bc9ceb8-8b4a-11d0-8d11-00a0c91bc942" Id="d9dbb049-110a-3a80-a528-ff920b558ea9">
+		<BuildDependency Project="ZERO_CHECK.vcxproj"/>
+	</Project>
+	<Folder Name="/CMakePredefinedTargets/">
+		<Project Path="ALL_BUILD.vcxproj" Type="8bc9ceb8-8b4a-11d0-8d11-00a0c91bc942" Id="ffaf8469-a7ba-3754-bf19-9a548ca38096" DefaultStartup="true">
+			<BuildDependency Project="Wavetable.vcxproj"/>
+			<BuildDependency Project="WavetableFactoryTables.vcxproj"/>
+			<BuildDependency Project="Wavetable_Standalone.vcxproj"/>
+			<BuildDependency Project="Wavetable_VST3.vcxproj"/>
+			<BuildDependency Project="Wavetable_rc_lib.vcxproj"/>
+			<BuildDependency Project="ZERO_CHECK.vcxproj"/>
+		</Project>
+		<Project Path="INSTALL.vcxproj" Type="8bc9ceb8-8b4a-11d0-8d11-00a0c91bc942" Id="47bf12e7-7829-327e-9a88-255eeda8cf2b">
+			<BuildDependency Project="ALL_BUILD.vcxproj"/>
+			<BuildDependency Project="ZERO_CHECK.vcxproj"/>
+			<Build Solution="Debug|*" Project="false"/>
+			<Build Solution="Release|*" Project="false"/>
+			<Build Solution="MinSizeRel|*" Project="false"/>
+			<Build Solution="RelWithDebInfo|*" Project="false"/>
+		</Project>
+		<Project Path="ZERO_CHECK.vcxproj" Type="8bc9ceb8-8b4a-11d0-8d11-00a0c91bc942" Id="fdda16ce-c056-381e-ab01-68bf34c0c67c"/>
+	</Folder>
+	<Folder Name="/Wavetable/">
+		<Project Path="Wavetable.vcxproj" Type="8bc9ceb8-8b4a-11d0-8d11-00a0c91bc942" Id="9f85618c-202d-3892-83ea-b99f1210ed05">
+			<BuildDependency Project="WavetableFactoryTables.vcxproj"/>
+			<BuildDependency Project="ZERO_CHECK.vcxproj"/>
+		</Project>
+		<Project Path="Wavetable_All.vcxproj" Type="8bc9ceb8-8b4a-11d0-8d11-00a0c91bc942" Id="6a8d1298-16b5-37a6-92d3-c7d42cd1b5f6">
+			<BuildDependency Project="Wavetable_Standalone.vcxproj"/>
+			<BuildDependency Project="Wavetable_VST3.vcxproj"/>
+			<BuildDependency Project="ZERO_CHECK.vcxproj"/>
+			<Build Solution="Debug|*" Project="false"/>
+			<Build Solution="Release|*" Project="false"/>
+			<Build Solution="MinSizeRel|*" Project="false"/>
+			<Build Solution="RelWithDebInfo|*" Project="false"/>
+		</Project>
+		<Project Path="Wavetable_Standalone.vcxproj" Type="8bc9ceb8-8b4a-11d0-8d11-00a0c91bc942" Id="10897fea-6454-3214-98a2-a893639987d5">
+			<BuildDependency Project="Wavetable.vcxproj"/>
+			<BuildDependency Project="WavetableFactoryTables.vcxproj"/>
+			<BuildDependency Project="Wavetable_rc_lib.vcxproj"/>
+			<BuildDependency Project="ZERO_CHECK.vcxproj"/>
+		</Project>
+		<Project Path="Wavetable_VST3.vcxproj" Type="8bc9ceb8-8b4a-11d0-8d11-00a0c91bc942" Id="0dd53e07-ee00-3158-b1e9-7b0c02c0fa98">
+			<BuildDependency Project="Wavetable.vcxproj"/>
+			<BuildDependency Project="WavetableFactoryTables.vcxproj"/>
+			<BuildDependency Project="Wavetable_rc_lib.vcxproj"/>
+			<BuildDependency Project="ZERO_CHECK.vcxproj"/>
+		</Project>
+	</Folder>
+</Solution>

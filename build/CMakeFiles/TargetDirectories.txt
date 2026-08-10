@@ -1,0 +1,14 @@
+D:/VST_Project/Wavetable/build/CMakeFiles/Wavetable.dir
+D:/VST_Project/Wavetable/build/CMakeFiles/Wavetable_All.dir
+D:/VST_Project/Wavetable/build/CMakeFiles/Wavetable_Standalone.dir
+D:/VST_Project/Wavetable/build/CMakeFiles/Wavetable_rc_lib.dir
+D:/VST_Project/Wavetable/build/CMakeFiles/Wavetable_VST3.dir
+D:/VST_Project/Wavetable/build/CMakeFiles/WavetableFactoryTables.dir
+D:/VST_Project/Wavetable/build/CMakeFiles/INSTALL.dir
+D:/VST_Project/Wavetable/build/CMakeFiles/ALL_BUILD.dir
+D:/VST_Project/Wavetable/build/CMakeFiles/ZERO_CHECK.dir
+D:/VST_Project/Wavetable/build/build_juce/CMakeFiles/INSTALL.dir
+D:/VST_Project/Wavetable/build/build_juce/CMakeFiles/ALL_BUILD.dir
+D:/VST_Project/Wavetable/build/build_juce/modules/CMakeFiles/INSTALL.dir
+D:/VST_Project/Wavetable/build/build_juce/extras/Build/CMakeFiles/INSTALL.dir
+D:/VST_Project/Wavetable/build/build_juce/extras/Build/juceaide/CMakeFiles/INSTALL.dir

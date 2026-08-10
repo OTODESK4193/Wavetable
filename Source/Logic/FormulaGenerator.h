@@ -41,6 +41,12 @@ namespace FormulaGen
     inline const std::vector<WaveCategory>& waveDb()
     {
         static const std::vector<WaveCategory> db = {
+            { "Morph / Multi-Stage", {
+                { "Sine -> Square -> FM", "lerp(sin({t}),sgn(sin({t})),min(1,y*2))*(1-step(.5,y))+lerp(sgn(sin({t})),sin({t}+sin(2*{t})*4),max(0,(y-.5)*2))*step(.5,y)", "Morphs from Pure Sine (y=0) to Square (y=0.5) to Metallic FM Growl (y=1)." },
+                { "Sine -> Saw -> Fold", "lerp(sin({t}),1-2*{x},min(1,y*2))*(1-step(.5,y))+sin((1-2*{x})*(1+(y-.5)*8))*step(.5,y)", "Morphs from Sine to Moog Saw to Wavefolder distortion." },
+                { "Pulse -> PWM -> Sync", "sgn(sin({t}+y*3.14))*(1-step(.7,y))+(sin(10*{t}*(1+y*3))*(1-cos({t}))/2)*step(.7,y)", "Pulse width modulation morphing into windowed sync." },
+                { "Additive Sub Sweep", "sin({t})+y*.5*sin(2*{t})+pow(y,2)*.3*sin(3*{t})+pow(y,3)*.2*sin(4*{t})", "Harmonics 1 to 4 build up smoothly across WT position." },
+            }},
             { "Analog / Basic", {
                 { "Pure Sine",     "sin({t})",                              "Pure sine wave. Sub bass / FM base." },
                 { "Linear Saw",    "1-2*{x}",                               "Ideal sawtooth. Bright, rich harmonics." },
@@ -111,12 +117,14 @@ namespace FormulaGen
             { "Self FM",     "phase_add",  "sin({t})*{amt}*5",                       3,  false, "Noisy self-modulation" },
             { "Reverb",      "mix",        "{v}+.6*sin({t}+{amt}*20)",               1,  false, "Metallic comb filter" },
             { "Diffusion",   "mix",        "{v}+{amt}*.3*sin({x}*251)*exp(-{x}*5)",  1,  false, "High-frequency noise grain" },
+            { "Sub Gen",     "mix",        "{v}+.5*{amt}*sin({t}*.5)",               1,  false, "Sub-octave bass generator" },
             { "Hard Sync",   "time_scale", "(1+{amt})",                             10,  false, "Pitch rise" },
             { "Win Sync",    "time_scale", "(1+{amt})",                             10,  true,  "Windowed sync (formant)" },
             { "PWM",         "x_shift",    "{amt}*.5",                               1,  false, "Pulse width" },
             { "Bend",        "x_warp",     "pow({x},1/(1+{amt}))",                   3,  false, "Left/right stretch (warp)" },
             { "Tremolo",     "amp",        "{v}*(1-{amt}*.5+{amt}*.5*sin({t}))",     1,  false, "Volume wobble" },
             { "Ring Mod",    "amp",        "{v}*sin({t}*(1+{amt}*10))",              5,  false, "Dissonant ring mod" },
+            { "Formant Shift","amp",       "{v}*(.5+.5*cos({t}*(1+{amt}*4)))",       1,  false, "Vocal formant shift" },
             { "Gater",       "amp",        "{v}*max(sgn(sin({t}*{amt}*10)),0)",      5,  false, "Rhythmic gate" },
             { "Bitcrush",    "bitcrush",   "",                                       1,  false, "Lo-fi stepped waveform" },
             { "Fold Dist",   "shape",      "sin({v}*(1+{amt}*4))",                   3,  false, "Foldback distortion" },
@@ -132,13 +140,14 @@ namespace FormulaGen
     // Equivalent of JS "val.toFixed(2).replace(/\.?0+$/,'').replace(/^0\./,'.')"
     inline juce::String formatNum(double v)
     {
-        juce::String s(v, 2);
+        juce::String s(v, 10);
         if (s.containsChar('.'))
         {
             while (s.endsWithChar('0')) s = s.dropLastCharacters(1);
             if (s.endsWithChar('.')) s = s.dropLastCharacters(1);
         }
         if (s.startsWith("0.")) s = s.substring(1);
+        else if (s.startsWith("-0.")) s = "-" + s.substring(2);
         return s;
     }
 
@@ -151,7 +160,7 @@ namespace FormulaGen
                                   const std::array<bool, SLOT_COUNT>& linkY)
     {
         const auto& mods = modDb();
-        const juce::String PI2 = "6.28";
+        const juce::String PI2 = "6.28318530717958647692";
 
         juce::String t_scale, t_add, x_shift;
         juce::String x_warp_code = "{x}";

@@ -27,7 +27,7 @@ public:
         pos = 0;
         try {
             double result = parseExpression();
-            return std::isnan(result) || !std::isfinite(result) ? 0.0 : result;
+            return (std::isnan(result) || !std::isfinite(result)) ? 0.0 : result;
         }
         catch (...) {
             return 0.0;
@@ -62,6 +62,10 @@ private:
     double x = 0.0;
     double y = 0.0;
 
+    static inline double safeVal(double v) {
+        return (std::isnan(v) || !std::isfinite(v)) ? 0.0 : v;
+    }
+
     char peek() const {
         if (pos < formula.length()) return formula[pos];
         return '\0';
@@ -94,7 +98,7 @@ private:
                 break;
             }
         }
-        return result;
+        return safeVal(result);
     }
 
     double parseTerm() {
@@ -108,13 +112,13 @@ private:
             else if (c == '/') {
                 consume('/');
                 double denom = parseFactor();
-                result = (denom == 0.0) ? 0.0 : (result / denom);
+                result = (denom == 0.0 || !std::isfinite(denom)) ? 0.0 : safeVal(result / denom);
             }
             else {
                 break;
             }
         }
-        return result;
+        return safeVal(result);
     }
 
     double parseFactor() {
@@ -130,9 +134,11 @@ private:
         double result = parsePrimary();
         if (peek() == '^') {
             consume('^');
-            result = std::pow(result, parseFactor());
+            double expVal = parseFactor();
+            if (result < 0.0 && std::floor(expVal) != expVal) result = 0.0;
+            else result = safeVal(std::pow(result, expVal));
         }
-        return result;
+        return safeVal(result);
     }
 
     double parsePrimary() {
@@ -150,23 +156,31 @@ private:
             while (std::isdigit(static_cast<unsigned char>(peek())) || peek() == '.') {
                 numStr += get();
             }
+            // 科学表記 (e.g. 1e-3, 2.5e+10) 対応
+            if (peek() == 'e' || peek() == 'E') {
+                numStr += get();
+                if (peek() == '+' || peek() == '-') numStr += get();
+                while (std::isdigit(static_cast<unsigned char>(peek()))) numStr += get();
+            }
             try {
-                return std::stod(numStr);
+                return safeVal(std::stod(numStr));
             }
             catch (...) {
                 return 0.0;
             }
         }
 
-        if (std::isalpha(static_cast<unsigned char>(c))) {
+        if (std::isalpha(static_cast<unsigned char>(c)) || c == '_') {
             std::string name = "";
-            while (std::isalpha(static_cast<unsigned char>(peek()))) {
+            while (std::isalpha(static_cast<unsigned char>(peek())) || peek() == '_' || std::isdigit(static_cast<unsigned char>(peek()))) {
                 name += get();
             }
 
             if (name == "x") return x;
             if (name == "y") return y;
             if (name == "pi") return 3.14159265358979323846;
+            if (name == "e") return 2.71828182845904523536;
+            if (name == "tau") return 6.28318530717958647692;
 
             if (peek() == '(') {
                 consume('(');
@@ -178,40 +192,79 @@ private:
                 }
                 consume(')');
 
-                if (name == "sin" && args.size() >= 1) return std::sin(args[0]);
-                if (name == "cos" && args.size() >= 1) return std::cos(args[0]);
-                if (name == "tan" && args.size() >= 1) return std::tan(args[0]);
-                if (name == "sinh" && args.size() >= 1) return std::sinh(args[0]);
-                if (name == "cosh" && args.size() >= 1) return std::cosh(args[0]);
-                if (name == "tanh" && args.size() >= 1) return std::tanh(args[0]);
-                if (name == "asin" && args.size() >= 1) return std::asin(args[0]);
-                if (name == "acos" && args.size() >= 1) return std::acos(args[0]);
-                if (name == "atan" && args.size() >= 1) return std::atan(args[0]);
+                if (name == "sin" && args.size() >= 1) return safeVal(std::sin(args[0]));
+                if (name == "cos" && args.size() >= 1) return safeVal(std::cos(args[0]));
+                if (name == "tan" && args.size() >= 1) return safeVal(std::tan(args[0]));
+                if (name == "sinh" && args.size() >= 1) return safeVal(std::sinh(std::clamp(args[0], -700.0, 700.0)));
+                if (name == "cosh" && args.size() >= 1) return safeVal(std::cosh(std::clamp(args[0], -700.0, 700.0)));
+                if (name == "tanh" && args.size() >= 1) return safeVal(std::tanh(args[0]));
+                if (name == "asin" && args.size() >= 1) return safeVal(std::asin(std::clamp(args[0], -1.0, 1.0)));
+                if (name == "acos" && args.size() >= 1) return safeVal(std::acos(std::clamp(args[0], -1.0, 1.0)));
+                if (name == "atan" && args.size() >= 1) return safeVal(std::atan(args[0]));
+                if (name == "atan2" && args.size() >= 2) return safeVal(std::atan2(args[0], args[1]));
                 if (name == "abs" && args.size() >= 1) return std::abs(args[0]);
-                if (name == "sqrt" && args.size() >= 1) return std::sqrt(std::max(0.0, args[0]));
-                if (name == "exp" && args.size() >= 1) return std::exp(args[0]);
-                if (name == "log" && args.size() >= 1) return std::log(std::max(1e-9, args[0]));
-                if (name == "log10" && args.size() >= 1) return std::log10(std::max(1e-9, args[0]));
+                if (name == "sqrt" && args.size() >= 1) return safeVal(std::sqrt(std::max(0.0, args[0])));
+                if (name == "cbrt" && args.size() >= 1) return safeVal(std::cbrt(args[0]));
+                if (name == "exp" && args.size() >= 1) return safeVal(std::exp(std::clamp(args[0], -700.0, 700.0)));
+                if (name == "exp2" && args.size() >= 1) return safeVal(std::exp2(std::clamp(args[0], -1022.0, 1023.0)));
+                if (name == "log" && args.size() >= 1) return safeVal(std::log(std::max(1e-300, args[0])));
+                if (name == "log2" && args.size() >= 1) return safeVal(std::log2(std::max(1e-300, args[0])));
+                if (name == "log10" && args.size() >= 1) return safeVal(std::log10(std::max(1e-300, args[0])));
                 if (name == "sgn" && args.size() >= 1) return (args[0] > 0.0) ? 1.0 : ((args[0] < 0.0) ? -1.0 : 0.0);
                 if (name == "sign" && args.size() >= 1) return (args[0] > 0.0) ? 1.0 : ((args[0] < 0.0) ? -1.0 : 0.0);
                 if (name == "max" && args.size() >= 2) return std::max(args[0], args[1]);
                 if (name == "min" && args.size() >= 2) return std::min(args[0], args[1]);
-                if (name == "pow" && args.size() >= 2) return std::pow(args[0], args[1]);
+                if (name == "pow" && args.size() >= 2) {
+                    if (args[0] < 0.0 && std::floor(args[1]) != args[1]) return 0.0;
+                    return safeVal(std::pow(args[0], args[1]));
+                }
                 if (name == "mod" && args.size() >= 2) {
                     double a = args[0];
                     double b = args[1];
-                    if (b == 0.0) return 0.0;
+                    if (b == 0.0 || !std::isfinite(b)) return 0.0;
                     double r = std::fmod(a, b);
-                    return (r < 0.0) ? (r + std::abs(b)) : r;
+                    return safeVal((r < 0.0) ? (r + std::abs(b)) : r);
+                }
+                if (name == "fmod" && args.size() >= 2) {
+                    if (args[1] == 0.0 || !std::isfinite(args[1])) return 0.0;
+                    return safeVal(std::fmod(args[0], args[1]));
+                }
+                if (name == "floor" && args.size() >= 1) return safeVal(std::floor(args[0]));
+                if (name == "ceil" && args.size() >= 1) return safeVal(std::ceil(args[0]));
+                if (name == "round" && args.size() >= 1) return safeVal(std::round(args[0]));
+                if (name == "trunc" && args.size() >= 1) return safeVal(std::trunc(args[0]));
+                if (name == "frac" && args.size() >= 1) return safeVal(args[0] - std::floor(args[0]));
+                if (name == "clamp" && args.size() >= 3) {
+                    double lo = std::min(args[1], args[2]);
+                    double hi = std::max(args[1], args[2]);
+                    return std::clamp(args[0], lo, hi);
+                }
+                if (name == "lerp" && args.size() >= 3) return safeVal(args[0] + (args[1] - args[0]) * args[2]);
+                if (name == "step" && args.size() >= 2) return (args[1] >= args[0]) ? 1.0 : 0.0;
+                if (name == "smoothstep" && args.size() >= 3) {
+                    double edge0 = args[0];
+                    double edge1 = args[1];
+                    double x_in = args[2];
+                    double diff = edge1 - edge0;
+                    if (std::abs(diff) < 1e-15) diff = (diff >= 0 ? 1e-15 : -1e-15);
+                    double t = std::clamp((x_in - edge0) / diff, 0.0, 1.0);
+                    return safeVal(t * t * (3.0 - 2.0 * t));
                 }
                 if (name == "rnd" && args.size() >= 1) {
                     static std::random_device rd;
                     static std::mt19937 gen(rd());
                     static std::uniform_real_distribution<double> dis(0.0, 1.0);
-                    return dis(gen) * args[0];
+                    return safeVal(dis(gen) * args[0]);
                 }
+                if (name == "noise" && args.size() >= 1) {
+                    uint32_t h = static_cast<uint32_t>(args[0] * 12345.6789);
+                    h ^= h >> 16; h *= 0x45d9f3b; h ^= h >> 16;
+                    return (double)(h & 0x7FFFFFFF) / (double)0x7FFFFFFF * 2.0 - 1.0;
+                }
+                if (name == "hypot" && args.size() >= 2) return safeVal(std::hypot(args[0], args[1]));
+                throw std::runtime_error("Unknown function: " + name);
             }
-            throw std::runtime_error("Unknown function or token: " + name);
+            throw std::runtime_error("Unknown variable: " + name);
         }
 
         throw std::runtime_error("Unexpected token");

@@ -1,0 +1,66 @@
+﻿<?xml version="1.0" encoding="utf-8"?>
+<Project ToolsVersion="18.0" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+  <ItemGroup>
+    <ClCompile Include="D:\VST_Project\Wavetable\build\juce_binarydata_WavetableFactoryTables\JuceLibraryCode\BinaryData1.cpp">
+      <Filter>Source Files</Filter>
+    </ClCompile>
+    <ClCompile Include="D:\VST_Project\Wavetable\build\juce_binarydata_WavetableFactoryTables\JuceLibraryCode\BinaryData2.cpp">
+      <Filter>Source Files</Filter>
+    </ClCompile>
+    <ClCompile Include="D:\VST_Project\Wavetable\build\juce_binarydata_WavetableFactoryTables\JuceLibraryCode\BinaryData3.cpp">
+      <Filter>Source Files</Filter>
+    </ClCompile>
+    <ClCompile Include="D:\VST_Project\Wavetable\build\juce_binarydata_WavetableFactoryTables\JuceLibraryCode\BinaryData4.cpp">
+      <Filter>Source Files</Filter>
+    </ClCompile>
+    <ClCompile Include="D:\VST_Project\Wavetable\build\juce_binarydata_WavetableFactoryTables\JuceLibraryCode\BinaryData5.cpp">
+      <Filter>Source Files</Filter>
+    </ClCompile>
+    <ClCompile Include="D:\VST_Project\Wavetable\build\juce_binarydata_WavetableFactoryTables\JuceLibraryCode\BinaryData6.cpp">
+      <Filter>Source Files</Filter>
+    </ClCompile>
+    <ClCompile Include="D:\VST_Project\Wavetable\build\juce_binarydata_WavetableFactoryTables\JuceLibraryCode\BinaryData7.cpp">
+      <Filter>Source Files</Filter>
+    </ClCompile>
+    <ClCompile Include="D:\VST_Project\Wavetable\build\juce_binarydata_WavetableFactoryTables\JuceLibraryCode\BinaryData8.cpp">
+      <Filter>Source Files</Filter>
+    </ClCompile>
+    <ClCompile Include="D:\VST_Project\Wavetable\build\juce_binarydata_WavetableFactoryTables\JuceLibraryCode\BinaryData9.cpp">
+      <Filter>Source Files</Filter>
+    </ClCompile>
+    <ClCompile Include="D:\VST_Project\Wavetable\build\juce_binarydata_WavetableFactoryTables\JuceLibraryCode\BinaryData10.cpp">
+      <Filter>Source Files</Filter>
+    </ClCompile>
+    <ClCompile Include="D:\VST_Project\Wavetable\build\juce_binarydata_WavetableFactoryTables\JuceLibraryCode\BinaryData11.cpp">
+      <Filter>Source Files</Filter>
+    </ClCompile>
+    <ClCompile Include="D:\VST_Project\Wavetable\build\juce_binarydata_WavetableFactoryTables\JuceLibraryCode\BinaryData12.cpp">
+      <Filter>Source Files</Filter>
+    </ClCompile>
+    <ClCompile Include="D:\VST_Project\Wavetable\build\juce_binarydata_WavetableFactoryTables\JuceLibraryCode\BinaryData13.cpp">
+      <Filter>Source Files</Filter>
+    </ClCompile>
+  </ItemGroup>
+  <ItemGroup>
+    <ClInclude Include="D:\VST_Project\Wavetable\build\juce_binarydata_WavetableFactoryTables\JuceLibraryCode\BinaryData.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
+  </ItemGroup>
+  <ItemGroup>
+    <CustomBuild Include="D:\VST_Project\Wavetable\build\CMakeFiles\5a4b69aac2e04b4cebd6ca6247be6556\BinaryData1.cpp.rule">
+      <Filter>CMake Rules</Filter>
+    </CustomBuild>
+    <CustomBuild Include="D:\VST_Project\Wavetable\CMakeLists.txt" />
+  </ItemGroup>
+  <ItemGroup>
+    <Filter Include="CMake Rules">
+      <UniqueIdentifier>{3E6BB353-10D4-391F-84D3-E23901B193CE}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="Header Files">
+      <UniqueIdentifier>{DBB3FAF9-8D69-3F20-A929-B56BCCF5FCD9}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="Source Files">
+      <UniqueIdentifier>{A97F4B5A-B404-30D9-A4AF-1A9422B3DE7D}</UniqueIdentifier>
+    </Filter>
+  </ItemGroup>
+</Project>

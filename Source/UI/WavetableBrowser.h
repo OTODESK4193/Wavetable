@@ -16,29 +16,46 @@ public:
 
     void paint(juce::Graphics& g) override
     {
-        g.setColour(WTColors::bg.darker(0.1f));
-        g.fillRoundedRectangle(getLocalBounds().toFloat(), 4.0f);
-        g.setColour(WTColors::panelLine);
-        g.drawRoundedRectangle(getLocalBounds().toFloat().reduced(0.5f), 4.0f, 1.0f);
+        auto bounds = getLocalBounds().toFloat();
+
+        // 1. ダークパネル背景 & 枠線
+        g.setColour(WTColors::bg.darker(0.3f));
+        g.fillRoundedRectangle(bounds, 6.0f);
+
+        g.setColour(WTColors::panelLine.withAlpha(0.6f));
+        g.drawRoundedRectangle(bounds.reduced(0.5f), 6.0f, 1.0f);
+
+        // 2. 背景グリッドガイド
+        auto b = bounds.reduced(6.0f);
+        g.setColour(WTColors::panelLine.withAlpha(0.2f));
+        g.drawHorizontalLine((int)b.getCentreY(), b.getX(), b.getRight());
+        g.drawHorizontalLine((int)(b.getY() + b.getHeight() * 0.25f), b.getX(), b.getRight());
+        g.drawHorizontalLine((int)(b.getY() + b.getHeight() * 0.75f), b.getX(), b.getRight());
+
+        g.drawVerticalLine((int)b.getCentreX(), b.getY(), b.getBottom());
+        g.drawVerticalLine((int)(b.getX() + b.getWidth() * 0.25f), b.getY(), b.getBottom());
+        g.drawVerticalLine((int)(b.getX() + b.getWidth() * 0.75f), b.getY(), b.getBottom());
 
         if (samples.size() < 2) return;
 
+        // 3. 波形パス構築
         juce::Path path;
-        auto b = getLocalBounds().toFloat().reduced(4.0f);
         for (size_t i = 0; i < samples.size(); ++i)
         {
             float x = b.getX() + b.getWidth() * (float)i / (float)(samples.size() - 1);
-            float y = b.getCentreY() - samples[i] * b.getHeight() * 0.48f;
+            float y = b.getCentreY() - samples[i] * b.getHeight() * 0.45f;
             if (i == 0) path.startNewSubPath(x, y);
             else        path.lineTo(x, y);
         }
 
-        g.setColour(WTColors::panelLine.withAlpha(0.5f));
-        g.drawHorizontalLine((int)b.getCentreY(), b.getX(), b.getRight());
-
+        // 4. 太めのグロー線（外側二重ストローク）
+        juce::ColourGradient glowGrad(WTColors::mint.withAlpha(0.25f), b.getX(), 0.0f,
+                                       WTColors::lavender.withAlpha(0.25f), b.getRight(), 0.0f, false);
+        g.setGradientFill(glowGrad);
+        // メイン波形線 (鮮やか)
         juce::ColourGradient grad(WTColors::mint, b.getX(), 0.0f, WTColors::lavender, b.getRight(), 0.0f, false);
         g.setGradientFill(grad);
-        g.strokePath(path, juce::PathStrokeType(1.6f));
+        g.strokePath(path, juce::PathStrokeType(2.0f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
     }
 
 private:
@@ -255,87 +272,45 @@ public:
         std::string err;
         if (!parser.validate(err))
         {
-            miniScope.setSamples({});
+        miniScope.setSamples({});
             return;
         }
 
         constexpr int N = 128;
         std::vector<float> preview((size_t)N);
-        float maxAbs = 0.0001f;
+        float maxAbs = 0.0f;
         for (int i = 0; i < N; ++i)
         {
             double xVal = (double)i / (double)N;
             double v = parser.evaluate(xVal, yVal);
+            if (std::isnan(v) || !std::isfinite(v)) v = 0.0;
             preview[(size_t)i] = (float)v;
             maxAbs = juce::jmax(maxAbs, std::abs((float)v));
         }
-        for (auto& v : preview) v /= maxAbs;
+
+        if (maxAbs < 0.00001f)
+        {
+            std::fill(preview.begin(), preview.end(), 0.0f);
+        }
+        else
+        {
+            for (auto& v : preview) v /= maxAbs;
+        }
         miniScope.setSamples(std::move(preview));
     }
 
     void requestPreview()
     {
         pendingPreviewAfterGenerate = true;
-        generateWavetable();
+        generateWavetable(false); // 試聴プレビュー時は本体波形を更新しない
     }
 
     void resized() override
     {
         auto area = getLocalBounds().reduced(8);
 
-        // --- 上段: Category / Wave 選択（左半分）と MiniScope（右半分）---
-        auto topRow = area.removeFromTop(70);
-        int half = (topRow.getWidth() - 10) / 2;
-        auto leftCol = topRow.removeFromLeft(half);
-        topRow.removeFromLeft(10);
-
-        categoryBox.setBounds(leftCol.removeFromTop(22));
-        leftCol.removeFromTop(3);
-        waveBox.setBounds(leftCol.removeFromTop(22));
-        leftCol.removeFromTop(3);
-        waveDescLabel.setBounds(leftCol);
-
-        area.removeFromTop(6);
-
-        // --- 中段: Modスロット（左半分）と MiniScope + Position（右半分）---
-        int modSectionH = 40 * FormulaGen::SLOT_COUNT + 2 * (FormulaGen::SLOT_COUNT - 1);
-        auto midRow = area.removeFromTop(modSectionH);
-        int modHalf = (midRow.getWidth() - 10) / 2;
-        auto modCol = midRow.removeFromLeft(modHalf);
-        midRow.removeFromLeft(10);
-        auto scopeCol = midRow;
-
-        // Mod スロット（左半分）
-        for (auto& s : slots)
-        {
-            auto slotArea = modCol.removeFromTop(40);
-            auto header = slotArea.removeFromTop(20);
-            s.linkToggle.setBounds(header.removeFromRight(46));
-            header.removeFromRight(4);
-            s.modBox.setBounds(header);
-            slotArea.removeFromTop(2);
-            s.amtSlider.setBounds(slotArea.removeFromTop(16));
-            modCol.removeFromTop(2);
-        }
-
-        // MiniScope + Position スライダー + LFO ボタン（右半分）
-        auto posRow = scopeCol.removeFromBottom(20);
-        scopeCol.removeFromBottom(4);
-        miniScope.setBounds(scopeCol);
-
-        // Position 行: [POS ラベル][スライダー][LFO ボタン]
-        positionLabel.setBounds(posRow.removeFromLeft(30));
-        posRow.removeFromLeft(4);
-        lfoBtn.setBounds(posRow.removeFromRight(40));
-        posRow.removeFromRight(4);
-        positionSlider.setBounds(posRow);
-
-        area.removeFromTop(6);
-
-        // --- 下段: 数式エディタ / ステータス / ボタン ---
+        // --- 最下段: ステータス / ボタン群 ---
         auto bottom = area.removeFromBottom(16 + 6 + 30 + 6 + 26);
-        formulaEditor.setBounds(area);
-
         statusLabel.setBounds(bottom.removeFromTop(16));
         bottom.removeFromTop(6);
 
@@ -347,6 +322,51 @@ public:
 
         bottom.removeFromTop(6);
         previewSoundBtn.setBounds(bottom);
+
+        // --- 下段: 数式エディタ ---
+        area.removeFromBottom(6);
+        auto formulaArea = area.removeFromBottom(juce::jmax(46, area.getHeight() / 4));
+        formulaEditor.setBounds(formulaArea);
+
+        area.removeFromBottom(6);
+
+        // --- メイン上部エリア: 左右2列に分割 ---
+        int halfW = (area.getWidth() - 10) / 2;
+        auto leftCol = area.removeFromLeft(halfW);
+        area.removeFromLeft(10);
+        auto rightCol = area;
+
+        // 左カラム: Category / Wave 選択 / モジュレーション
+        categoryBox.setBounds(leftCol.removeFromTop(22));
+        leftCol.removeFromTop(3);
+        waveBox.setBounds(leftCol.removeFromTop(22));
+        leftCol.removeFromTop(3);
+        waveDescLabel.setBounds(leftCol.removeFromTop(18));
+        leftCol.removeFromTop(6);
+
+        for (auto& s : slots)
+        {
+            auto slotArea = leftCol.removeFromTop(38);
+            auto header = slotArea.removeFromTop(20);
+            s.linkToggle.setBounds(header.removeFromRight(46));
+            header.removeFromRight(4);
+            s.modBox.setBounds(header);
+            slotArea.removeFromTop(2);
+            s.amtSlider.setBounds(slotArea.removeFromTop(14));
+            leftCol.removeFromTop(2);
+        }
+
+        // 右カラム: POSスライダー行（下部20px） + 残り高さすべてを MiniScope に！
+        auto posRow = rightCol.removeFromBottom(20);
+        rightCol.removeFromBottom(4);
+        miniScope.setBounds(rightCol);
+
+        // Position 行: [POS ラベル][スライダー][LFO ボタン]
+        positionLabel.setBounds(posRow.removeFromLeft(30));
+        posRow.removeFromLeft(4);
+        lfoBtn.setBounds(posRow.removeFromRight(40));
+        posRow.removeFromRight(4);
+        positionSlider.setBounds(posRow);
     }
 
     // ★ LFO タイマーコールバック: Position を自動的にスイープ
@@ -359,10 +379,9 @@ public:
         positionSlider.setValue(pos, juce::sendNotificationSync);
     }
 
-    // ★ Ver2.0: 生成は 64 x 2048 = 131072 回の数式評価でメッセージスレッドを数百 ms 占有するため、
-    //   先に "Generating..." を表示してから、描画が済むだけの猶予を置いて本処理へ入る。
-    //   （同期実行のままだと表示が塗られる前にブロックされ、ユーザーには何も見えない）
-    void generateWavetable()
+    // ★ 修正: numFrames を 256 にして 2048 x 256 業界標準規格にする。
+    //   updateSynth = true (Update Wavetable ボタンが押された時) のみ本体のオシレーター波形を更新する。
+    void generateWavetable(bool updateSynth = true)
     {
         juce::String formulaText = formulaEditor.getText().trim();
         if (formulaText.isEmpty())
@@ -373,19 +392,19 @@ public:
         }
 
         statusLabel.setColour(juce::Label::textColourId, WTColors::babyBlue);
-        statusLabel.setText("Generating...", juce::dontSendNotification);
+        statusLabel.setText("Generating 2048x256 WT...", juce::dontSendNotification);
         generateBtn.setEnabled(false);
         saveBtn.setEnabled(false);
         statusLabel.repaint();
 
         juce::Timer::callAfterDelay(40,
-            [safe = juce::Component::SafePointer<FormulaPanel>(this)]
+            [safe = juce::Component::SafePointer<FormulaPanel>(this), updateSynth]
             {
-                if (safe != nullptr) safe->runGeneration();
+                if (safe != nullptr) safe->runGeneration(updateSynth);
             });
     }
 
-    void runGeneration()
+    void runGeneration(bool updateSynth)
     {
         // 終了時に必ずボタンを戻す
         struct ScopedReenable
@@ -415,7 +434,8 @@ public:
             return;
         }
 
-        const int numFrames = 64;
+        // ★ 業界標準規格: 2048 サンプル × 256 フレーム
+        const int numFrames = 256;
         const int frameSize = 2048;
         const int totalSamples = numFrames * frameSize;
 
@@ -424,23 +444,53 @@ public:
 
         bool hasError = false;
         try {
+            std::vector<float> frameMaxes(numFrames, 0.0f);
+            float globalMax = 0.0f;
+
             for (int f = 0; f < numFrames; ++f)
             {
                 double yVal = (numFrames == 1) ? 0.0 : (double)f / (double)(numFrames - 1);
+                float fMax = 0.0f;
                 for (int i = 0; i < frameSize; ++i)
                 {
                     double xVal = (double)i / (double)frameSize;
                     double val = parser.evaluate(xVal, yVal);
-                    writePtr[f * frameSize + i] = (float)val;
+                    if (std::isnan(val) || !std::isfinite(val)) val = 0.0;
+                    float fVal = (float)val;
+                    writePtr[f * frameSize + i] = fVal;
+                    fMax = std::max(fMax, std::abs(fVal));
                 }
+                frameMaxes[f] = fMax;
+                globalMax = std::max(globalMax, fMax);
             }
 
-            float maxVal = 0.0f;
-            for (int i = 0; i < totalSamples; ++i) {
-                maxVal = std::max(maxVal, std::abs(writePtr[i]));
+            if (globalMax < 0.00001f)
+            {
+                buffer.clear();
             }
-            if (maxVal > 0.0001f) {
-                buffer.applyGain(0.95f / maxVal);
+            else
+            {
+                float globalGain = 0.95f / globalMax;
+                for (int f = 0; f < numFrames; ++f)
+                {
+                    float fMax = frameMaxes[f];
+                    auto* fPtr = writePtr + f * frameSize;
+
+                    if (fMax < 0.00001f)
+                    {
+                        std::fill(fPtr, fPtr + frameSize, 0.0f);
+                    }
+                    else
+                    {
+                        // 各フレームで過度な極小フレームが無音化しないよう、個別のピークゲインと全体ゲインをブレンドして安全にスケーリング
+                        float localGain = 0.95f / fMax;
+                        float blendedGain = std::min(localGain, globalGain * 0.5f + localGain * 0.5f);
+                        for (int i = 0; i < frameSize; ++i)
+                        {
+                            fPtr[i] *= blendedGain;
+                        }
+                    }
+                }
             }
         }
         catch (const std::exception& e) {
