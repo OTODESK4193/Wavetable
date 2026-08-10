@@ -187,7 +187,10 @@ public:
         positionSlider.setValue(0.0, juce::dontSendNotification);
         positionSlider.setColour(juce::Slider::trackColourId, WTColors::lavender);
         positionSlider.setTooltip("WT Position (Y) for preview");
-        positionSlider.onValueChange = [this] { refreshMiniScopeFromPosition(); };
+        positionSlider.onValueChange = [this] { 
+            refreshMiniScopeFromPosition(); 
+            if (onPositionScrubbed) onPositionScrubbed(positionSlider.getValue());
+        };
 
         addAndMakeVisible(positionLabel);
         positionLabel.setColour(juce::Label::textColourId, WTColors::textDim);
@@ -647,6 +650,9 @@ private:
         juce::Slider amtSlider;
     };
     std::array<ModSlot, FormulaGen::SLOT_COUNT> slots;
+
+public:
+    std::function<void(double)> onPositionScrubbed;
 };
 
 class WavetableBrowser : public juce::Component
@@ -710,6 +716,13 @@ public:
         formulaPanel.onPreviewModeToggled = [this](bool active, const juce::File& f) {
             if (onPreviewModeToggled)
                 onPreviewModeToggled(active, f);
+        };
+        formulaPanel.onPositionScrubbed = [this](double y) {
+            if (auto* prm = apvts.getParameter("osc_pos"))
+            {
+                // osc_pos param is normalized 0.0 to 1.0
+                prm->setValueNotifyingHost((float)y);
+            }
         };
 
         currentFactoryIndex = (int)apvts.getRawParameterValue("osc_wave")->load();
