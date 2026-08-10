@@ -174,7 +174,7 @@ public:
         statusLabel.setFont(13.0f);
         statusLabel.setText("Adjust the wave / FX controls, then click Update Wavetable", juce::dontSendNotification);
 
-        addChildComponent(progressBar);
+        addAndMakeVisible(progressBar);
         progressBar.setColour(juce::ProgressBar::foregroundColourId, WTColors::mint);
         progressBar.setColour(juce::ProgressBar::backgroundColourId, WTColors::bg.darker(0.2f));
         progressBar.setVisible(false);
@@ -287,6 +287,11 @@ public:
         currentFormulaText = result;
         formulaEditor.setText(result, juce::dontSendNotification);
         refreshMiniScopeFromPosition();
+
+        if (previewSoundBtn.getToggleState() && !isGenerating)
+        {
+            generateWavetable(false);
+        }
     }
 
     // ★ Positionスライダーの現在値でミニスコープを更新する
@@ -345,10 +350,10 @@ public:
     {
         auto area = getLocalBounds().reduced(8);
 
-        auto bottom = area.removeFromBottom(16 + 2 + 4 + 4 + 30 + 6 + 26);
+        auto bottom = area.removeFromBottom(16 + 2 + 10 + 4 + 30 + 6 + 26);
         statusLabel.setBounds(bottom.removeFromTop(16));
         bottom.removeFromTop(2);
-        progressBar.setBounds(bottom.removeFromTop(4));
+        progressBar.setBounds(bottom.removeFromTop(10));
         bottom.removeFromTop(4);
 
         auto btnRow = bottom.removeFromTop(30);
@@ -417,7 +422,7 @@ public:
         {
             const int numFrames = 256;
             const int frameSize = 2048;
-            const int framesPerStep = 32; // 32フレームずつ処理（計8ステップ）
+            const int framesPerStep = 8; // 8フレームずつ処理（計32ステップ）に変更してプログレスバーを視認しやすくする
 
             int endFrame = std::min(numFrames, currentGenerationFrame + framesPerStep);
             auto* writePtr = generatedBuffer.getWritePointer(0);
