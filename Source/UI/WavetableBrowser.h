@@ -45,7 +45,7 @@ private:
     std::vector<float> samples;
 };
 
-class FormulaPanel : public juce::Component
+class FormulaPanel : public juce::Component, private juce::Timer
 {
 public:
     std::function<void(const juce::File&)> onFileGenerated;
@@ -126,7 +126,48 @@ public:
         statusLabel.setFont(13.0f);
         statusLabel.setText("Adjust the wave / FX controls, then click Update Wavetable", juce::dontSendNotification);
 
+        // ★ 追加: Positionスライダー（ミニスコープのY値を手動制御）
+        addAndMakeVisible(positionSlider);
+        positionSlider.setSliderStyle(juce::Slider::LinearHorizontal);
+        positionSlider.setTextBoxStyle(juce::Slider::NoTextBox, true, 0, 0);
+        positionSlider.setRange(0.0, 1.0, 0.01);
+        positionSlider.setValue(0.0, juce::dontSendNotification);
+        positionSlider.setColour(juce::Slider::trackColourId, WTColors::lavender);
+        positionSlider.setTooltip("WT Position (Y) for preview");
+        positionSlider.onValueChange = [this] { refreshMiniScopeFromPosition(); };
+
+        addAndMakeVisible(positionLabel);
+        positionLabel.setColour(juce::Label::textColourId, WTColors::textDim);
+        positionLabel.setFont(11.0f);
+        positionLabel.setText("POS", juce::dontSendNotification);
+        positionLabel.setJustificationType(juce::Justification::centredRight);
+
+        // ★ 追加: LFOボタン（ONの間 Position を自動往復）
+        addAndMakeVisible(lfoBtn);
+        lfoBtn.setButtonText("LFO");
+        lfoBtn.setColour(juce::TextButton::buttonColourId, WTColors::knobTrack);
+        lfoBtn.setColour(juce::TextButton::buttonOnColourId, WTColors::lavender.withMultipliedBrightness(0.6f));
+        lfoBtn.setClickingTogglesState(true);
+        lfoBtn.setTooltip("Auto-sweep Position (Y)");
+        lfoBtn.onClick = [this]
+        {
+            if (lfoBtn.getToggleState())
+            {
+                lfoPhase = 0.0;
+                startTimerHz(30);
+            }
+            else
+            {
+                stopTimer();
+            }
+        };
+
         rebuildWaveList();
+    }
+
+    ~FormulaPanel() override
+    {
+        stopTimer();
     }
 
     void rebuildWaveList()
@@ -190,12 +231,20 @@ public:
         }
 
         juce::String result = FormulaGen::generate(baseFormula, modType, amt01, linkY);
+        currentFormulaText = result;
         formulaEditor.setText(result, juce::dontSendNotification);
-        updateMiniScope(result);
+        refreshMiniScopeFromPosition();
+    }
+
+    // ★ Positionスライダーの現在値でミニスコープを更新する
+    void refreshMiniScopeFromPosition()
+    {
+        double yVal = positionSlider.getValue();
+        updateMiniScope(currentFormulaText, yVal);
     }
 
     // ★ 追加: フル生成 (64x2048) はせず、1フレーム分だけ軽量に評価してミニスコープへ表示する
-    void updateMiniScope(const juce::String& formulaText)
+    void updateMiniScope(const juce::String& formulaText, double yVal)
     {
         FormulaParser parser;
         if (!parser.setFormula(formulaText.toStdString()))
@@ -216,7 +265,7 @@ public:
         for (int i = 0; i < N; ++i)
         {
             double xVal = (double)i / (double)N;
-            double v = parser.evaluate(xVal, 0.0);
+            double v = parser.evaluate(xVal, yVal);
             preview[(size_t)i] = (float)v;
             maxAbs = juce::jmax(maxAbs, std::abs((float)v));
         }
@@ -234,11 +283,11 @@ public:
     {
         auto area = getLocalBounds().reduced(8);
 
+        // --- 上段: Category / Wave 選択（左半分）と MiniScope（右半分）---
         auto topRow = area.removeFromTop(70);
         int half = (topRow.getWidth() - 10) / 2;
         auto leftCol = topRow.removeFromLeft(half);
         topRow.removeFromLeft(10);
-        miniScope.setBounds(topRow);
 
         categoryBox.setBounds(leftCol.removeFromTop(22));
         leftCol.removeFromTop(3);
@@ -248,20 +297,42 @@ public:
 
         area.removeFromTop(6);
 
-        int slotH = 40;
+        // --- 中段: Modスロット（左半分）と MiniScope + Position（右半分）---
+        int modSectionH = 40 * FormulaGen::SLOT_COUNT + 2 * (FormulaGen::SLOT_COUNT - 1);
+        auto midRow = area.removeFromTop(modSectionH);
+        int modHalf = (midRow.getWidth() - 10) / 2;
+        auto modCol = midRow.removeFromLeft(modHalf);
+        midRow.removeFromLeft(10);
+        auto scopeCol = midRow;
+
+        // Mod スロット（左半分）
         for (auto& s : slots)
         {
-            auto slotArea = area.removeFromTop(slotH);
+            auto slotArea = modCol.removeFromTop(40);
             auto header = slotArea.removeFromTop(20);
             s.linkToggle.setBounds(header.removeFromRight(46));
             header.removeFromRight(4);
             s.modBox.setBounds(header);
             slotArea.removeFromTop(2);
             s.amtSlider.setBounds(slotArea.removeFromTop(16));
-            area.removeFromTop(2);
+            modCol.removeFromTop(2);
         }
+
+        // MiniScope + Position スライダー + LFO ボタン（右半分）
+        auto posRow = scopeCol.removeFromBottom(20);
+        scopeCol.removeFromBottom(4);
+        miniScope.setBounds(scopeCol);
+
+        // Position 行: [POS ラベル][スライダー][LFO ボタン]
+        positionLabel.setBounds(posRow.removeFromLeft(30));
+        posRow.removeFromLeft(4);
+        lfoBtn.setBounds(posRow.removeFromRight(40));
+        posRow.removeFromRight(4);
+        positionSlider.setBounds(posRow);
+
         area.removeFromTop(6);
 
+        // --- 下段: 数式エディタ / ステータス / ボタン ---
         auto bottom = area.removeFromBottom(16 + 6 + 30 + 6 + 26);
         formulaEditor.setBounds(area);
 
@@ -276,6 +347,16 @@ public:
 
         bottom.removeFromTop(6);
         previewSoundBtn.setBounds(bottom);
+    }
+
+    // ★ LFO タイマーコールバック: Position を自動的にスイープ
+    void timerCallback() override
+    {
+        lfoPhase += 0.02; // 約 30Hz × 0.02 ≒ 1周期約1.7秒
+        if (lfoPhase > 2.0) lfoPhase -= 2.0;
+        // 三角波: 0→1→0
+        double pos = (lfoPhase <= 1.0) ? lfoPhase : (2.0 - lfoPhase);
+        positionSlider.setValue(pos, juce::sendNotificationSync);
     }
 
     // ★ Ver2.0: 生成は 64 x 2048 = 131072 回の数式評価でメッセージスレッドを数百 ms 占有するため、
@@ -460,6 +541,13 @@ private:
     juce::ComboBox categoryBox, waveBox;
     juce::Label waveDescLabel;
     MiniScope miniScope;
+    juce::String currentFormulaText; // ★ 現在の数式テキスト（ミニスコープ更新用キャッシュ）
+
+    // ★ 追加: Position スライダー + LFO ボタン
+    juce::Slider positionSlider;
+    juce::Label positionLabel;
+    juce::TextButton lfoBtn;
+    double lfoPhase = 0.0;
 
     struct ModSlot
     {
@@ -524,6 +612,7 @@ public:
         // ★ 追加: FormulaPanelの初期化
         addChildComponent(formulaPanel);
         formulaPanel.onFileGenerated = [this](const juce::File& f) {
+            setOscWaveToCustom();  // ★ 修正: カスタム波形フラグを立てないとシンセ本体に反映されなかった
             if (onCustomFileSelected)
                 onCustomFileSelected(f);
         };
