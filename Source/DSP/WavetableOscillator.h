@@ -203,6 +203,31 @@ public:
         runBandlimitingTask(myJobId, newSet, tempRaw);
     }
 
+    void loadPreviewWavetableFile(const juce::File& file) {
+        if (!file.existsAsFile()) return;
+        ensureFormatManager();
+        std::unique_ptr<juce::AudioFormatReader> reader(formatManager.createReaderFor(file));
+        if (reader == nullptr) return;
+
+        WavetableSet::Ptr newSet = new WavetableSet();
+        juce::AudioBuffer<float> tempRaw(1, (int)reader->lengthInSamples);
+        reader->read(&tempRaw, 0, (int)reader->lengthInSamples, 0, true, false);
+
+        newSet->totalSamples = tempRaw.getNumSamples();
+        newSet->frameSize = (newSet->totalSamples >= 2048) ? 2048 : newSet->totalSamples;
+        newSet->numFrames = std::max(1, newSet->totalSamples / newSet->frameSize);
+
+        for (int lvl = 0; lvl < NumLevels; ++lvl) {
+            newSet->levels[lvl].setSize(1, newSet->totalSamples);
+            newSet->levels[lvl].makeCopyOf(tempRaw);
+        }
+        previewWavetableSet = newSet;
+    }
+
+    void setFormulaPreviewActive(bool active) {
+        formulaPreviewActive.store(active, std::memory_order_relaxed);
+    }
+
     void loadEmbeddedWavetableData(const void* data, size_t size) {
         const int myJobId = ++(*loadJobId);
         if (data == nullptr || size == 0) return;
@@ -436,7 +461,9 @@ public:
     void getSampleStereo(float& outL, float& outR, float& subL, float& subR) {
         sampleCounter++;
         outL = 0.0f; outR = 0.0f; subL = 0.0f; subR = 0.0f;
-        WavetableSet::Ptr set = currentWavetableSet.get();
+        WavetableSet::Ptr set = (formulaPreviewActive.load(std::memory_order_relaxed) && previewWavetableSet != nullptr) 
+                                ? previewWavetableSet.get() 
+                                : currentWavetableSet.get();
         if (set == nullptr || set->totalSamples == 0) return;
 
         pitchEnvState = (pitchEnvState < 0.0001f) ? 0.0f : pitchEnvState * pitchDecayCoef;
@@ -930,6 +957,8 @@ private:
     std::shared_ptr<std::atomic<int>> loadJobId = std::make_shared<std::atomic<int>>(0);
     bool formatsRegistered = false;
     juce::ReferenceCountedObjectPtr<WavetableSet> currentWavetableSet;
+    juce::ReferenceCountedObjectPtr<WavetableSet> previewWavetableSet;
+    std::atomic<bool> formulaPreviewActive{ false };
     // ==========================================================================
     // ★ Ver2.5 CPU: SIMDRegister -> 素の float 配列へ
     //

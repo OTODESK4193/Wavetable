@@ -54,6 +54,18 @@ public:
         }
     }
 
+    void loadPreviewWavetable(const juce::File& file) {
+        for (auto& voice : voices) {
+            voice.loadPreviewWavetable(file);
+        }
+    }
+
+    void setFormulaPreviewActive(bool active) {
+        for (auto& voice : voices) {
+            voice.setFormulaPreviewActive(active);
+        }
+    }
+
     // ==========================================================================
     // ★ Ver2.5 CPU: MSEG 形状の配布を「変わったときだけ」にする。
     //

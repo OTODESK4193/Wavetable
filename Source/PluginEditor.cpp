@@ -113,7 +113,7 @@ WavetableAudioProcessorEditor::WavetableAudioProcessorEditor(WavetableAudioProce
     browser.onFavoritesChanged     = [this](const juce::StringArray& f) { audioProcessor.setFavorites(f); };
     browser.onCustomFileSelected   = [this](const juce::File& f) { audioProcessor.loadCustomWavetable(f); };
     browser.onFactoryIndexSelected = [this](int idx)             { audioProcessor.loadFactoryWavetable(idx); };
-    browser.onPreviewRequested     = [this]                      { audioProcessor.triggerPreviewNote(); };
+    browser.onPreviewModeToggled   = [this](bool active, const juce::File& f) { audioProcessor.setFormulaPreview(active, f); };
 
     // --- プリセット・ブラウザ ---
     addChildComponent(presetBrowser);

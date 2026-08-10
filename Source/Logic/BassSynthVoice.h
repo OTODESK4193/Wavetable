@@ -216,6 +216,14 @@ public:
         oscillator.loadEmbeddedWavetableData(data, size);
     }
 
+    void loadPreviewWavetable(const juce::File& file) {
+        oscillator.loadPreviewWavetableFile(file);
+    }
+
+    void setFormulaPreviewActive(bool active) {
+        oscillator.setFormulaPreviewActive(active);
+    }
+
     void noteOn(int noteNumber, float velocity, bool isLegato) {
         bool wasActive = isActive;
         currentNoteNumber = noteNumber;

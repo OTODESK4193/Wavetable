@@ -66,7 +66,18 @@ class FormulaPanel : public juce::Component, private juce::Timer
 {
 public:
     std::function<void(const juce::File&)> onFileGenerated;
-    std::function<void()> onPreviewRequested; // ★ 追加: プレビュー再生要求
+    std::function<void(bool active, const juce::File& tempFile)> onPreviewModeToggled;
+
+private:
+    FormulaParser stepParser;
+    juce::AudioBuffer<float> generatedBuffer;
+    bool isGenerating = false;
+    int currentGenerationFrame = 0;
+    float globalGenerationMax = 0.0f;
+    std::vector<float> frameMaxes;
+    bool shouldUpdateSynthOnComplete = false;
+
+public:
 
     FormulaPanel()
     {
@@ -134,14 +145,39 @@ public:
         saveBtn.setEnabled(false);
 
         addAndMakeVisible(previewSoundBtn);
-        previewSoundBtn.setColour(juce::TextButton::buttonColourId, WTColors::babyBlue.withMultipliedBrightness(0.45f));
-        previewSoundBtn.setTooltip("Load the current formula and play a note while sweeping the WT position (Y), like the web generator's Auto-Wobble preview.");
-        previewSoundBtn.onClick = [this] { requestPreview(); };
+        previewSoundBtn.setButtonText(juce::String::fromUTF8("\xE2\x8C\xA8 Preview Mode (Off)"));
+        previewSoundBtn.setClickingTogglesState(true); // ★ 点灯（トグル）式ボタンにする！
+        previewSoundBtn.setColour(juce::TextButton::buttonColourId, WTColors::knobTrack);
+        previewSoundBtn.setColour(juce::TextButton::buttonOnColourId, WTColors::mint.withMultipliedBrightness(0.65f)); // ★ ON時に明るいミント色で点灯！
+        previewSoundBtn.setTooltip("Toggle Preview Mode: When ON, play keyboard notes to test formula sound without modifying synth oscillator waveform.");
+        previewSoundBtn.onClick = [this]
+        {
+            bool isOn = previewSoundBtn.getToggleState();
+            previewSoundBtn.setButtonText(isOn ? juce::String::fromUTF8("\xE2\x8C\xA8 Preview Mode (ON)") 
+                                              : juce::String::fromUTF8("\xE2\x8C\xA8 Preview Mode (Off)"));
+            if (isOn)
+            {
+                // 勝手に音は鳴らさず、試聴波形を生成して鍵盤受け取り状態にする
+                generateWavetable(false);
+            }
+            else
+            {
+                if (onPreviewModeToggled)
+                    onPreviewModeToggled(false, tempFile);
+                statusLabel.setColour(juce::Label::textColourId, WTColors::textDim);
+                statusLabel.setText("Preview Mode OFF", juce::dontSendNotification);
+            }
+        };
 
         addAndMakeVisible(statusLabel);
         statusLabel.setColour(juce::Label::textColourId, WTColors::textDim);
         statusLabel.setFont(13.0f);
         statusLabel.setText("Adjust the wave / FX controls, then click Update Wavetable", juce::dontSendNotification);
+
+        addChildComponent(progressBar);
+        progressBar.setColour(juce::ProgressBar::foregroundColourId, WTColors::mint);
+        progressBar.setColour(juce::ProgressBar::backgroundColourId, WTColors::bg.darker(0.2f));
+        progressBar.setVisible(false);
 
         // ★ 追加: Positionスライダー（ミニスコープのY値を手動制御）
         addAndMakeVisible(positionSlider);
@@ -302,17 +338,18 @@ public:
     void requestPreview()
     {
         pendingPreviewAfterGenerate = true;
-        generateWavetable(false); // 試聴プレビュー時は本体波形を更新しない
+        generateWavetable(false);
     }
 
     void resized() override
     {
         auto area = getLocalBounds().reduced(8);
 
-        // --- 最下段: ステータス / ボタン群 ---
-        auto bottom = area.removeFromBottom(16 + 6 + 30 + 6 + 26);
+        auto bottom = area.removeFromBottom(16 + 2 + 4 + 4 + 30 + 6 + 26);
         statusLabel.setBounds(bottom.removeFromTop(16));
-        bottom.removeFromTop(6);
+        bottom.removeFromTop(2);
+        progressBar.setBounds(bottom.removeFromTop(4));
+        bottom.removeFromTop(4);
 
         auto btnRow = bottom.removeFromTop(30);
         int btnW = (btnRow.getWidth() - 8) / 2;
@@ -323,20 +360,17 @@ public:
         bottom.removeFromTop(6);
         previewSoundBtn.setBounds(bottom);
 
-        // --- 下段: 数式エディタ ---
         area.removeFromBottom(6);
         auto formulaArea = area.removeFromBottom(juce::jmax(46, area.getHeight() / 4));
         formulaEditor.setBounds(formulaArea);
 
         area.removeFromBottom(6);
 
-        // --- メイン上部エリア: 左右2列に分割 ---
         int halfW = (area.getWidth() - 10) / 2;
         auto leftCol = area.removeFromLeft(halfW);
         area.removeFromLeft(10);
         auto rightCol = area;
 
-        // 左カラム: Category / Wave 選択 / モジュレーション
         categoryBox.setBounds(leftCol.removeFromTop(22));
         leftCol.removeFromTop(3);
         waveBox.setBounds(leftCol.removeFromTop(22));
@@ -356,12 +390,10 @@ public:
             leftCol.removeFromTop(2);
         }
 
-        // 右カラム: POSスライダー行（下部20px） + 残り高さすべてを MiniScope に！
         auto posRow = rightCol.removeFromBottom(20);
         rightCol.removeFromBottom(4);
         miniScope.setBounds(rightCol);
 
-        // Position 行: [POS ラベル][スライダー][LFO ボタン]
         positionLabel.setBounds(posRow.removeFromLeft(30));
         posRow.removeFromLeft(4);
         lfoBtn.setBounds(posRow.removeFromRight(40));
@@ -369,18 +401,59 @@ public:
         positionSlider.setBounds(posRow);
     }
 
-    // ★ LFO タイマーコールバック: Position を自動的にスイープ
     void timerCallback() override
     {
-        lfoPhase += 0.02; // 約 30Hz × 0.02 ≒ 1周期約1.7秒
-        if (lfoPhase > 2.0) lfoPhase -= 2.0;
-        // 三角波: 0→1→0
-        double pos = (lfoPhase <= 1.0) ? lfoPhase : (2.0 - lfoPhase);
-        positionSlider.setValue(pos, juce::sendNotificationSync);
+        // 1. LFO アニメーション
+        if (lfoBtn.getToggleState() && !isGenerating)
+        {
+            lfoPhase += 0.02;
+            if (lfoPhase > 2.0) lfoPhase -= 2.0;
+            double pos = (lfoPhase <= 1.0) ? lfoPhase : (2.0 - lfoPhase);
+            positionSlider.setValue(pos, juce::sendNotificationSync);
+        }
+
+        // 2. タイマー駆動のステップ波形生成（プログレスバー表示用）
+        if (isGenerating)
+        {
+            const int numFrames = 256;
+            const int frameSize = 2048;
+            const int framesPerStep = 32; // 32フレームずつ処理（計8ステップ）
+
+            int endFrame = std::min(numFrames, currentGenerationFrame + framesPerStep);
+            auto* writePtr = generatedBuffer.getWritePointer(0);
+
+            for (int f = currentGenerationFrame; f < endFrame; ++f)
+            {
+                double yVal = (numFrames == 1) ? 0.0 : (double)f / (double)(numFrames - 1);
+                float fMax = 0.0f;
+                for (int i = 0; i < frameSize; ++i)
+                {
+                    double xVal = (double)i / (double)frameSize;
+                    double val = stepParser.evaluate(xVal, yVal);
+                    if (std::isnan(val) || !std::isfinite(val)) val = 0.0;
+                    float fVal = (float)val;
+                    writePtr[f * frameSize + i] = fVal;
+                    fMax = std::max(fMax, std::abs(fVal));
+                }
+                frameMaxes[f] = fMax;
+                globalGenerationMax = std::max(globalGenerationMax, fMax);
+            }
+
+            currentGenerationFrame = endFrame;
+            generationProgress = (double)currentGenerationFrame / (double)numFrames;
+            progressBar.repaint();
+
+            if (currentGenerationFrame >= numFrames)
+            {
+                // 生成完了！
+                isGenerating = false;
+                if (!lfoBtn.getToggleState()) stopTimer();
+
+                finishGenerationTask();
+            }
+        }
     }
 
-    // ★ 修正: numFrames を 256 にして 2048 x 256 業界標準規格にする。
-    //   updateSynth = true (Update Wavetable ボタンが押された時) のみ本体のオシレーター波形を更新する。
     void generateWavetable(bool updateSynth = true)
     {
         juce::String formulaText = formulaEditor.getText().trim();
@@ -391,35 +464,7 @@ public:
             return;
         }
 
-        statusLabel.setColour(juce::Label::textColourId, WTColors::babyBlue);
-        statusLabel.setText("Generating 2048x256 WT...", juce::dontSendNotification);
-        generateBtn.setEnabled(false);
-        saveBtn.setEnabled(false);
-        statusLabel.repaint();
-
-        juce::Timer::callAfterDelay(40,
-            [safe = juce::Component::SafePointer<FormulaPanel>(this), updateSynth]
-            {
-                if (safe != nullptr) safe->runGeneration(updateSynth);
-            });
-    }
-
-    void runGeneration(bool updateSynth)
-    {
-        // 終了時に必ずボタンを戻す
-        struct ScopedReenable
-        {
-            juce::TextButton& b;
-            ~ScopedReenable() { b.setEnabled(true); }
-        } reenable{ generateBtn };
-
-        bool wantPreview = pendingPreviewAfterGenerate;
-        pendingPreviewAfterGenerate = false;
-
-        juce::String formulaText = formulaEditor.getText().trim();
-
-        FormulaParser parser;
-        if (!parser.setFormula(formulaText.toStdString()))
+        if (!stepParser.setFormula(formulaText.toStdString()))
         {
             statusLabel.setColour(juce::Label::textColourId, juce::Colours::red);
             statusLabel.setText("Invalid formula string!", juce::dontSendNotification);
@@ -427,87 +472,69 @@ public:
         }
 
         std::string errMsg;
-        if (!parser.validate(errMsg))
+        if (!stepParser.validate(errMsg))
         {
             statusLabel.setColour(juce::Label::textColourId, juce::Colours::red);
             statusLabel.setText("Parser Error: " + juce::String(errMsg), juce::dontSendNotification);
             return;
         }
 
-        // ★ 業界標準規格: 2048 サンプル × 256 フレーム
+        shouldUpdateSynthOnComplete = updateSynth;
+        currentGenerationFrame = 0;
+        globalGenerationMax = 0.0f;
+        frameMaxes.assign(256, 0.0f);
+        generatedBuffer.setSize(1, 2048 * 256);
+        generatedBuffer.clear();
+
+        generationProgress = 0.0;
+        progressBar.setVisible(true);
+
+        statusLabel.setColour(juce::Label::textColourId, WTColors::babyBlue);
+        statusLabel.setText("Generating 2048x256 WT...", juce::dontSendNotification);
+        generateBtn.setEnabled(false);
+        saveBtn.setEnabled(false);
+        statusLabel.repaint();
+
+        isGenerating = true;
+        startTimerHz(60); // 60Hz タイマーでステップ生成開始！
+    }
+
+    void finishGenerationTask()
+    {
+        generateBtn.setEnabled(true);
+        progressBar.setVisible(false);
+
         const int numFrames = 256;
         const int frameSize = 2048;
         const int totalSamples = numFrames * frameSize;
+        auto* writePtr = generatedBuffer.getWritePointer(0);
 
-        juce::AudioBuffer<float> buffer(1, totalSamples);
-        auto* writePtr = buffer.getWritePointer(0);
-
-        bool hasError = false;
-        try {
-            std::vector<float> frameMaxes(numFrames, 0.0f);
-            float globalMax = 0.0f;
-
+        if (globalGenerationMax < 0.00001f)
+        {
+            generatedBuffer.clear();
+        }
+        else
+        {
+            float globalGain = 0.95f / globalGenerationMax;
             for (int f = 0; f < numFrames; ++f)
             {
-                double yVal = (numFrames == 1) ? 0.0 : (double)f / (double)(numFrames - 1);
-                float fMax = 0.0f;
-                for (int i = 0; i < frameSize; ++i)
+                float fMax = frameMaxes[f];
+                auto* fPtr = writePtr + f * frameSize;
+
+                if (fMax < 0.00001f)
                 {
-                    double xVal = (double)i / (double)frameSize;
-                    double val = parser.evaluate(xVal, yVal);
-                    if (std::isnan(val) || !std::isfinite(val)) val = 0.0;
-                    float fVal = (float)val;
-                    writePtr[f * frameSize + i] = fVal;
-                    fMax = std::max(fMax, std::abs(fVal));
+                    std::fill(fPtr, fPtr + frameSize, 0.0f);
                 }
-                frameMaxes[f] = fMax;
-                globalMax = std::max(globalMax, fMax);
-            }
-
-            if (globalMax < 0.00001f)
-            {
-                buffer.clear();
-            }
-            else
-            {
-                float globalGain = 0.95f / globalMax;
-                for (int f = 0; f < numFrames; ++f)
+                else
                 {
-                    float fMax = frameMaxes[f];
-                    auto* fPtr = writePtr + f * frameSize;
-
-                    if (fMax < 0.00001f)
+                    float localGain = 0.95f / fMax;
+                    float blendedGain = std::min(localGain, globalGain * 0.5f + localGain * 0.5f);
+                    for (int i = 0; i < frameSize; ++i)
                     {
-                        std::fill(fPtr, fPtr + frameSize, 0.0f);
-                    }
-                    else
-                    {
-                        // 各フレームで過度な極小フレームが無音化しないよう、個別のピークゲインと全体ゲインをブレンドして安全にスケーリング
-                        float localGain = 0.95f / fMax;
-                        float blendedGain = std::min(localGain, globalGain * 0.5f + localGain * 0.5f);
-                        for (int i = 0; i < frameSize; ++i)
-                        {
-                            fPtr[i] *= blendedGain;
-                        }
+                        fPtr[i] *= blendedGain;
                     }
                 }
             }
-        }
-        catch (const std::exception& e) {
-            statusLabel.setColour(juce::Label::textColourId, juce::Colours::red);
-            statusLabel.setText(juce::String("Error: ") + e.what(), juce::dontSendNotification);
-            hasError = true;
-        }
-        catch (...) {
-            statusLabel.setColour(juce::Label::textColourId, juce::Colours::red);
-            statusLabel.setText("An unknown parsing error occurred.", juce::dontSendNotification);
-            hasError = true;
-        }
-
-        if (hasError)
-        {
-            saveBtn.setEnabled(false);
-            return;
         }
 
         juce::File tempDir = juce::File::getSpecialLocation(juce::File::tempDirectory);
@@ -517,27 +544,35 @@ public:
 
         std::unique_ptr<juce::FileOutputStream> outStream(tempFile.createOutputStream());
         if (outStream != nullptr)
+        {
+            juce::WavAudioFormat wavFormat;
+            std::unique_ptr<juce::AudioFormatWriter> writer(wavFormat.createWriterFor(outStream.get(), 44100.0, 1, 24, {}, 0));
+            if (writer != nullptr)
             {
-                juce::WavAudioFormat wavFormat;
-                std::unique_ptr<juce::AudioFormatWriter> writer(wavFormat.createWriterFor(outStream.get(), 44100.0, 1, 24, {}, 0));
-                if (writer != nullptr)
+                outStream.release();
+                writer->writeFromAudioSampleBuffer(generatedBuffer, 0, totalSamples);
+                writer.reset();
+
+                saveBtn.setEnabled(true);
+
+                if (shouldUpdateSynthOnComplete)
                 {
-                    outStream.release();
-                    writer->writeFromAudioSampleBuffer(buffer, 0, totalSamples);
-                    writer.reset();
-
                     statusLabel.setColour(juce::Label::textColourId, WTColors::mint);
-                    statusLabel.setText("Wavetable updated!", juce::dontSendNotification);
-
-                    saveBtn.setEnabled(true);
-
+                    statusLabel.setText("Wavetable Applied to Synth!", juce::dontSendNotification);
                     if (onFileGenerated)
                         onFileGenerated(tempFile);
-
-                    if (wantPreview && onPreviewRequested)
-                        onPreviewRequested();
-                    return;
                 }
+                else
+                {
+                    if (onPreviewModeToggled && previewSoundBtn.getToggleState())
+                    {
+                        onPreviewModeToggled(true, tempFile);
+                        statusLabel.setColour(juce::Label::textColourId, WTColors::mint);
+                        statusLabel.setText("Preview Mode ON: Play keyboard to test sound!", juce::dontSendNotification);
+                    }
+                }
+                return;
+            }
         }
 
         statusLabel.setColour(juce::Label::textColourId, juce::Colours::red);
@@ -583,11 +618,12 @@ private:
     juce::TextButton saveBtn{ "Save as WAV..." };
     juce::TextButton previewSoundBtn{ juce::String::fromUTF8("\xE2\x96\xB6 Play Preview") };
     juce::Label statusLabel;
+    double generationProgress = 0.0;
+    juce::ProgressBar progressBar{ generationProgress };
     juce::File tempFile;
     std::unique_ptr<juce::FileChooser> chooser;
     bool pendingPreviewAfterGenerate = false;
 
-    // ★ 追加: 数式ジェネレーター用UI
     juce::ComboBox categoryBox, waveBox;
     juce::Label waveDescLabel;
     MiniScope miniScope;
@@ -616,7 +652,7 @@ public:
     std::function<void(const juce::StringArray&)> onUserFoldersChanged;
     std::function<void(const juce::StringArray&)> onFavoritesChanged;
     std::function<void()> onCloseRequested;
-    std::function<void()> onPreviewRequested; // ★ 追加: FormulaPanelのプレビュー再生要求を上位へ中継
+    std::function<void(bool active, const juce::File& tempFile)> onPreviewModeToggled;
 
     WavetableBrowser(juce::AudioProcessorValueTreeState& vts) : apvts(vts)
     {
@@ -662,13 +698,13 @@ public:
         // ★ 追加: FormulaPanelの初期化
         addChildComponent(formulaPanel);
         formulaPanel.onFileGenerated = [this](const juce::File& f) {
-            setOscWaveToCustom();  // ★ 修正: カスタム波形フラグを立てないとシンセ本体に反映されなかった
+            setOscWaveToCustom();  // ★ 修正: Update Wavetableボタンが押された時のみ本体波形として反映
             if (onCustomFileSelected)
                 onCustomFileSelected(f);
         };
-        formulaPanel.onPreviewRequested = [this] {
-            if (onPreviewRequested)
-                onPreviewRequested();
+        formulaPanel.onPreviewModeToggled = [this](bool active, const juce::File& f) {
+            if (onPreviewModeToggled)
+                onPreviewModeToggled(active, f);
         };
 
         currentFactoryIndex = (int)apvts.getRawParameterValue("osc_wave")->load();

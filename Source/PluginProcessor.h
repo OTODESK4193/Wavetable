@@ -108,6 +108,20 @@ public:
     void loadEmbeddedWavetable(const juce::String& name);
     void loadFactoryWavetable(int index);
 
+    // ★ Formula Preview Mode: 本体波形を変更せず、プレビュー試聴時のみ優先波形をボイスに指示する
+    void setFormulaPreview(bool active, const juce::File& tempFile)
+    {
+        if (active && tempFile.existsAsFile())
+        {
+            voiceManager.loadPreviewWavetable(tempFile);
+            voiceManager.setFormulaPreviewActive(true);
+        }
+        else
+        {
+            voiceManager.setFormulaPreviewActive(false);
+        }
+    }
+
     // ★ 追加: Formulaジェネレーターの「Play Preview」用。
     //   ロックフリーにメッセージスレッドから要求 → 次の processBlock で
     //   noteOn し、一定時間後に自動で noteOff する。
