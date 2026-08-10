@@ -97,12 +97,31 @@ namespace FormulaGen
                 { "Gaussian Grain", "sin(10*{t})*exp(-50*pow({x}-.5,2))",         "Smooth granular grain." },
                 { "Tri Grain",      "sin(10*{t})*(1-abs(2*{x}-1))",               "Sharp digital grain." },
             }},
-            { "Digi / Phase", {
-                { "Chirp Sweep", "sin({t}*{x}*10)",          "Rising-frequency chirp." },
-                { "Bitcrush",    "sin({t})-mod(sin({t}),.2)","Stepped lo-fi sound." },
-                { "XOR Sim",     "sgn(sin(2*{t})*sin(2.5*{t}))", "Pseudo-XOR noise." },
-                { "Kink Phase",  "sin(pow({x},2.5)*6.28)",   "CZ-style phase distortion." },
-                { "Foldback",    "sin(sin({t})*10)",         "Aggressive foldback distortion." },
+            { "Wobble / Dubstep", {
+                { "Cyber Wobble",  "tanh(sin({t}*(1+y*8))*(2+y*12))", "Heavy growl wobble morphing across position y." },
+                { "Talking Growl", "sin({t}+sin({t}*(1.5+y*4))*(3+y*8))*(.6+.4*cos(2*{t}*(1+y)))", "Vowel talking growl bass." },
+                { "Modern Yoi",    "lerp(sin({t}+sin(2*{t})*2),sgn(sin({t}*3))*sin(5*{t}),y)", "Modern dubstep Yoi morph." },
+                { "Sub Wobbler",   "sin({t})+sin({t}*(.5+y*2))*y*.7", "Deep sub bass wobble." },
+            }},
+            { "Sizzle / High Noise", {
+                { "Hi-Hat Sizzle", "sin(12*{t})*exp(-4*{x})+noise({x}*120)*exp(-3*{x})", "High-frequency metallic sizzle." },
+                { "Cymbal Crash",  "(sin(17.3*{t})+sin(29.7*{t})+noise({x}*200)*2)*exp(-2*{x})", "Dense metallic cymbal sizzle." },
+                { "White Sizzle",  "noise({x}*300)*sin(50*{t})", "Aggressive sizzle noise burst." },
+            }},
+            { "Glass / Shatter", {
+                { "Glass Shatter", "sin(33.1*{t}+noise({x}*400)*25)*exp(-12*{x})*(1-step(.6,{x}))", "Sharp shattering glass transient." },
+                { "Crystal Shard", "(sin(14.7*{t})+sin(37.1*{t})*.7)*exp(-8*{x})+noise({x}*300)*exp(-20*{x})", "Shimmering crystal break." },
+                { "Ice Fracture",  "sin({t}*(10+30*pow({x},.3)))*exp(-15*{x})", "High-pitch ice fracture crackle." },
+            }},
+            { "Water / Droplets", {
+                { "Water Drop",  "sin({t}*(1+12*exp(-18*{x})))*exp(-6*{x})", "Frequency-dropping water droplet." },
+                { "Hydro Pluck", "sin(8*{t}+25*exp(-35*{x}))*exp(-8*{x})", "Aquatic hydro droplet transient." },
+                { "Ripple Wave", "sin(6*{t})*exp(-4*{x})*cos(40*{x})", "Smooth liquid ripple texture." },
+            }},
+            { "Creative / FX", {
+                { "Quantum Plasma", "sin({t}*(1+sin(7*{t}*y)*3))*(1-abs(2*{x}-1))", "Morphing energy beam plasma." },
+                { "Cyber Laser",    "sin(100*{t}*exp(-15*{x}))*exp(-4*{x})", "Sci-fi laser beam sweep." },
+                { "Stargate Warp",  "sin({t}+sin({t}*5.5)*cos({t}*.5*y)*10)", "Complex cosmic portal texture." },
             }},
         };
         return db;
