@@ -2,14 +2,101 @@
 #include <JuceHeader.h>
 #include "../GUI/ColorPalette.h"
 #include "../Logic/FormulaParser.h"
+#include "../Logic/FormulaGenerator.h"
+
+// ★ 追加: 生成中の波形をミニスコープとして描画する小さなコンポーネント
+class MiniScope : public juce::Component
+{
+public:
+    void setSamples(std::vector<float> newSamples)
+    {
+        samples = std::move(newSamples);
+        repaint();
+    }
+
+    void paint(juce::Graphics& g) override
+    {
+        g.setColour(WTColors::bg.darker(0.1f));
+        g.fillRoundedRectangle(getLocalBounds().toFloat(), 4.0f);
+        g.setColour(WTColors::panelLine);
+        g.drawRoundedRectangle(getLocalBounds().toFloat().reduced(0.5f), 4.0f, 1.0f);
+
+        if (samples.size() < 2) return;
+
+        juce::Path path;
+        auto b = getLocalBounds().toFloat().reduced(4.0f);
+        for (size_t i = 0; i < samples.size(); ++i)
+        {
+            float x = b.getX() + b.getWidth() * (float)i / (float)(samples.size() - 1);
+            float y = b.getCentreY() - samples[i] * b.getHeight() * 0.48f;
+            if (i == 0) path.startNewSubPath(x, y);
+            else        path.lineTo(x, y);
+        }
+
+        g.setColour(WTColors::panelLine.withAlpha(0.5f));
+        g.drawHorizontalLine((int)b.getCentreY(), b.getX(), b.getRight());
+
+        juce::ColourGradient grad(WTColors::mint, b.getX(), 0.0f, WTColors::lavender, b.getRight(), 0.0f, false);
+        g.setGradientFill(grad);
+        g.strokePath(path, juce::PathStrokeType(1.6f));
+    }
+
+private:
+    std::vector<float> samples;
+};
 
 class FormulaPanel : public juce::Component
 {
 public:
     std::function<void(const juce::File&)> onFileGenerated;
+    std::function<void()> onPreviewRequested; // ★ 追加: プレビュー再生要求
 
     FormulaPanel()
     {
+        // ★ 数式ジェネレーターUI (index.html のロジック移植)。トグルは廃止し、常にジェネレーターとして動作する。
+        addAndMakeVisible(categoryBox);
+        addAndMakeVisible(waveBox);
+        addAndMakeVisible(waveDescLabel);
+        waveDescLabel.setColour(juce::Label::textColourId, WTColors::textDim);
+        waveDescLabel.setFont(11.5f);
+        waveDescLabel.setJustificationType(juce::Justification::topLeft);
+        waveDescLabel.setMinimumHorizontalScale(1.0f);
+
+        addAndMakeVisible(miniScope);
+
+        for (auto& db : FormulaGen::waveDb())
+            categoryBox.addItem(db.name, categoryBox.getNumItems() + 1);
+        categoryBox.setSelectedItemIndex(0, juce::dontSendNotification);
+        categoryBox.onChange = [this] { rebuildWaveList(); };
+
+        waveBox.onChange = [this] { updateWaveDesc(); regenerateFormula(); };
+
+        for (int i = 0; i < FormulaGen::SLOT_COUNT; ++i)
+        {
+            auto& s = slots[(size_t)i];
+            addAndMakeVisible(s.modBox);
+            for (auto& m : FormulaGen::modDb())
+                s.modBox.addItem(m.name, s.modBox.getNumItems() + 1);
+            s.modBox.setSelectedItemIndex(0, juce::dontSendNotification);
+            s.modBox.setTooltip(FormulaGen::modDb()[0].desc);
+            s.modBox.onChange = [this, i] { onModSlotChanged(i); };
+
+            addAndMakeVisible(s.linkToggle);
+            s.linkToggle.setButtonText("Y");
+            s.linkToggle.setToggleState(true, juce::dontSendNotification);
+            s.linkToggle.setColour(juce::ToggleButton::textColourId, WTColors::textDim);
+            s.linkToggle.setTooltip("LINK Y: amount follows the frame position (Y)");
+            s.linkToggle.onClick = [this] { regenerateFormula(); };
+
+            addAndMakeVisible(s.amtSlider);
+            s.amtSlider.setSliderStyle(juce::Slider::LinearHorizontal);
+            s.amtSlider.setTextBoxStyle(juce::Slider::NoTextBox, true, 0, 0);
+            s.amtSlider.setRange(0.0, 100.0, 1.0);
+            s.amtSlider.setValue(0.0, juce::dontSendNotification);
+            s.amtSlider.setColour(juce::Slider::trackColourId, WTColors::mint);
+            s.amtSlider.onValueChange = [this] { regenerateFormula(); };
+        }
+
         addAndMakeVisible(formulaEditor);
         formulaEditor.setMultiLine(true);
         formulaEditor.setReturnKeyStartsNewLine(true);
@@ -18,16 +105,7 @@ public:
         formulaEditor.setColour(juce::TextEditor::textColourId, WTColors::text);
         formulaEditor.setColour(juce::TextEditor::outlineColourId, WTColors::panelLine);
         formulaEditor.setColour(juce::TextEditor::focusedOutlineColourId, WTColors::mint);
-        formulaEditor.setTextToShowWhenEmpty("Paste DUNE 3 Formula here...\ne.g. sin(x * pi * 2) * (1 - y)", WTColors::textDim);
-
-        // デフォルトでユーザーが提示したGrowlベースの数式を設定
-        formulaEditor.setText("((sin((x*6.28+sin((x*6.28))*(2*y)*8)))*sin((x*6.28+sin((x*6.28))*(2*y)*8)*(1+(2*y)*10)))*max(sgn(abs(((sin((x*6.28+sin((x*6.28))*(2*y)*8)))*sin((x*6.28+sin((x*6.28))*(2*y)*8)*(1+(2*y)*10))))-(.34*y)*.5),0)");
-
-        addAndMakeVisible(webLinkBtn);
-        webLinkBtn.setColour(juce::TextButton::buttonColourId, WTColors::lavender.withMultipliedBrightness(0.45f));
-        webLinkBtn.onClick = [] {
-            juce::URL("https://otodesk4193.github.io/wavetable-generator/").launchInDefaultBrowser();
-        };
+        formulaEditor.setTextToShowWhenEmpty("Formula will appear here...", WTColors::textDim);
 
         addAndMakeVisible(generateBtn);
         generateBtn.setColour(juce::TextButton::buttonColourId, WTColors::mint.withMultipliedBrightness(0.45f));
@@ -38,28 +116,166 @@ public:
         saveBtn.onClick = [this] { saveWavetable(); };
         saveBtn.setEnabled(false);
 
+        addAndMakeVisible(previewSoundBtn);
+        previewSoundBtn.setColour(juce::TextButton::buttonColourId, WTColors::babyBlue.withMultipliedBrightness(0.45f));
+        previewSoundBtn.setTooltip("Load the current formula and play a note while sweeping the WT position (Y), like the web generator's Auto-Wobble preview.");
+        previewSoundBtn.onClick = [this] { requestPreview(); };
+
         addAndMakeVisible(statusLabel);
         statusLabel.setColour(juce::Label::textColourId, WTColors::textDim);
-        statusLabel.setFont(14.0f);
-        statusLabel.setText("Enter a formula and click Generate", juce::dontSendNotification);
+        statusLabel.setFont(13.0f);
+        statusLabel.setText("Adjust the wave / FX controls, then click Update Wavetable", juce::dontSendNotification);
+
+        rebuildWaveList();
+    }
+
+    void rebuildWaveList()
+    {
+        waveBox.clear(juce::dontSendNotification);
+        int catIdx = juce::jmax(0, categoryBox.getSelectedItemIndex());
+        auto& cats = FormulaGen::waveDb();
+        if (catIdx >= (int)cats.size()) return;
+        for (auto& w : cats[(size_t)catIdx].waves)
+            waveBox.addItem(w.name, waveBox.getNumItems() + 1);
+        waveBox.setSelectedItemIndex(0, juce::dontSendNotification);
+        updateWaveDesc();
+        regenerateFormula();
+    }
+
+    void updateWaveDesc()
+    {
+        int catIdx = juce::jmax(0, categoryBox.getSelectedItemIndex());
+        int waveIdx = juce::jmax(0, waveBox.getSelectedItemIndex());
+        auto& cats = FormulaGen::waveDb();
+        if (catIdx >= (int)cats.size() || waveIdx >= (int)cats[(size_t)catIdx].waves.size()) return;
+        waveDescLabel.setText(cats[(size_t)catIdx].waves[(size_t)waveIdx].desc, juce::dontSendNotification);
+    }
+
+    void onModSlotChanged(int i)
+    {
+        auto& s = slots[(size_t)i];
+        int modIdx = juce::jmax(0, s.modBox.getSelectedItemIndex());
+        auto& mods = FormulaGen::modDb();
+        bool isNone = (modIdx == 0);
+
+        s.modBox.setTooltip(mods[(size_t)modIdx].desc);
+        if (!isNone && s.amtSlider.getValue() == 0.0)
+            s.amtSlider.setValue(40.0, juce::dontSendNotification);
+        if (isNone)
+            s.amtSlider.setValue(0.0, juce::dontSendNotification);
+
+        regenerateFormula();
+    }
+
+    // ★ 数式ジェネレーターの再計算 (index.html の generate() 相当)。
+    //   数式テキストとミニスコープはその場で軽量に更新するだけで、
+    //   実際にシンセ本体へロードするのは「Update Wavetable」ボタンを押したときのみ。
+    void regenerateFormula()
+    {
+        int catIdx = juce::jmax(0, categoryBox.getSelectedItemIndex());
+        int waveIdx = juce::jmax(0, waveBox.getSelectedItemIndex());
+        auto& cats = FormulaGen::waveDb();
+        if (catIdx >= (int)cats.size() || waveIdx >= (int)cats[(size_t)catIdx].waves.size()) return;
+        juce::String baseFormula = cats[(size_t)catIdx].waves[(size_t)waveIdx].formula;
+
+        std::array<int, FormulaGen::SLOT_COUNT> modType{};
+        std::array<double, FormulaGen::SLOT_COUNT> amt01{};
+        std::array<bool, FormulaGen::SLOT_COUNT> linkY{};
+        for (int i = 0; i < FormulaGen::SLOT_COUNT; ++i)
+        {
+            auto& s = slots[(size_t)i];
+            modType[(size_t)i] = juce::jmax(0, s.modBox.getSelectedItemIndex());
+            amt01[(size_t)i] = s.amtSlider.getValue() / 100.0;
+            linkY[(size_t)i] = s.linkToggle.getToggleState();
+        }
+
+        juce::String result = FormulaGen::generate(baseFormula, modType, amt01, linkY);
+        formulaEditor.setText(result, juce::dontSendNotification);
+        updateMiniScope(result);
+    }
+
+    // ★ 追加: フル生成 (64x2048) はせず、1フレーム分だけ軽量に評価してミニスコープへ表示する
+    void updateMiniScope(const juce::String& formulaText)
+    {
+        FormulaParser parser;
+        if (!parser.setFormula(formulaText.toStdString()))
+        {
+            miniScope.setSamples({});
+            return;
+        }
+        std::string err;
+        if (!parser.validate(err))
+        {
+            miniScope.setSamples({});
+            return;
+        }
+
+        constexpr int N = 128;
+        std::vector<float> preview((size_t)N);
+        float maxAbs = 0.0001f;
+        for (int i = 0; i < N; ++i)
+        {
+            double xVal = (double)i / (double)N;
+            double v = parser.evaluate(xVal, 0.0);
+            preview[(size_t)i] = (float)v;
+            maxAbs = juce::jmax(maxAbs, std::abs((float)v));
+        }
+        for (auto& v : preview) v /= maxAbs;
+        miniScope.setSamples(std::move(preview));
+    }
+
+    void requestPreview()
+    {
+        pendingPreviewAfterGenerate = true;
+        generateWavetable();
     }
 
     void resized() override
     {
-        auto area = getLocalBounds().reduced(10);
-        formulaEditor.setBounds(area.removeFromTop(area.getHeight() - 144));
-        
-        area.removeFromTop(10);
-        webLinkBtn.setBounds(area.removeFromTop(24));
+        auto area = getLocalBounds().reduced(8);
 
-        area.removeFromTop(10);
-        statusLabel.setBounds(area.removeFromTop(24));
-        
-        area.removeFromTop(10);
-        int btnW = (area.getWidth() - 10) / 2;
-        generateBtn.setBounds(area.removeFromLeft(btnW));
-        area.removeFromLeft(10);
-        saveBtn.setBounds(area);
+        auto topRow = area.removeFromTop(70);
+        int half = (topRow.getWidth() - 10) / 2;
+        auto leftCol = topRow.removeFromLeft(half);
+        topRow.removeFromLeft(10);
+        miniScope.setBounds(topRow);
+
+        categoryBox.setBounds(leftCol.removeFromTop(22));
+        leftCol.removeFromTop(3);
+        waveBox.setBounds(leftCol.removeFromTop(22));
+        leftCol.removeFromTop(3);
+        waveDescLabel.setBounds(leftCol);
+
+        area.removeFromTop(6);
+
+        int slotH = 40;
+        for (auto& s : slots)
+        {
+            auto slotArea = area.removeFromTop(slotH);
+            auto header = slotArea.removeFromTop(20);
+            s.linkToggle.setBounds(header.removeFromRight(46));
+            header.removeFromRight(4);
+            s.modBox.setBounds(header);
+            slotArea.removeFromTop(2);
+            s.amtSlider.setBounds(slotArea.removeFromTop(16));
+            area.removeFromTop(2);
+        }
+        area.removeFromTop(6);
+
+        auto bottom = area.removeFromBottom(16 + 6 + 30 + 6 + 26);
+        formulaEditor.setBounds(area);
+
+        statusLabel.setBounds(bottom.removeFromTop(16));
+        bottom.removeFromTop(6);
+
+        auto btnRow = bottom.removeFromTop(30);
+        int btnW = (btnRow.getWidth() - 8) / 2;
+        generateBtn.setBounds(btnRow.removeFromLeft(btnW));
+        btnRow.removeFromLeft(8);
+        saveBtn.setBounds(btnRow);
+
+        bottom.removeFromTop(6);
+        previewSoundBtn.setBounds(bottom);
     }
 
     // ★ Ver2.0: 生成は 64 x 2048 = 131072 回の数式評価でメッセージスレッドを数百 ms 占有するため、
@@ -96,6 +312,9 @@ public:
             juce::TextButton& b;
             ~ScopedReenable() { b.setEnabled(true); }
         } reenable{ generateBtn };
+
+        bool wantPreview = pendingPreviewAfterGenerate;
+        pendingPreviewAfterGenerate = false;
 
         juce::String formulaText = formulaEditor.getText().trim();
 
@@ -177,12 +396,15 @@ public:
                     writer.reset();
 
                     statusLabel.setColour(juce::Label::textColourId, WTColors::mint);
-                    statusLabel.setText("Wavetable generated successfully!", juce::dontSendNotification);
-                    
+                    statusLabel.setText("Wavetable updated!", juce::dontSendNotification);
+
                     saveBtn.setEnabled(true);
-                    
+
                     if (onFileGenerated)
                         onFileGenerated(tempFile);
+
+                    if (wantPreview && onPreviewRequested)
+                        onPreviewRequested();
                     return;
                 }
         }
@@ -226,12 +448,26 @@ public:
 
 private:
     juce::TextEditor formulaEditor;
-    juce::TextButton generateBtn{ "Generate & Preview" };
+    juce::TextButton generateBtn{ "Update Wavetable" };
     juce::TextButton saveBtn{ "Save as WAV..." };
-    juce::TextButton webLinkBtn{ "Open Online Generator..." };
+    juce::TextButton previewSoundBtn{ juce::String::fromUTF8("\xE2\x96\xB6 Play Preview") };
     juce::Label statusLabel;
     juce::File tempFile;
     std::unique_ptr<juce::FileChooser> chooser;
+    bool pendingPreviewAfterGenerate = false;
+
+    // ★ 追加: 数式ジェネレーター用UI
+    juce::ComboBox categoryBox, waveBox;
+    juce::Label waveDescLabel;
+    MiniScope miniScope;
+
+    struct ModSlot
+    {
+        juce::ComboBox modBox;
+        juce::ToggleButton linkToggle;
+        juce::Slider amtSlider;
+    };
+    std::array<ModSlot, FormulaGen::SLOT_COUNT> slots;
 };
 
 class WavetableBrowser : public juce::Component
@@ -242,6 +478,7 @@ public:
     std::function<void(const juce::StringArray&)> onUserFoldersChanged;
     std::function<void(const juce::StringArray&)> onFavoritesChanged;
     std::function<void()> onCloseRequested;
+    std::function<void()> onPreviewRequested; // ★ 追加: FormulaPanelのプレビュー再生要求を上位へ中継
 
     WavetableBrowser(juce::AudioProcessorValueTreeState& vts) : apvts(vts)
     {
@@ -289,6 +526,10 @@ public:
         formulaPanel.onFileGenerated = [this](const juce::File& f) {
             if (onCustomFileSelected)
                 onCustomFileSelected(f);
+        };
+        formulaPanel.onPreviewRequested = [this] {
+            if (onPreviewRequested)
+                onPreviewRequested();
         };
 
         currentFactoryIndex = (int)apvts.getRawParameterValue("osc_wave")->load();

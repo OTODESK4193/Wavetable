@@ -1087,6 +1087,51 @@ void WavetableAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, juc
         }
     }
 
+    // ★ 追加: Formulaジェネレーターの「Play Preview」ボタンからのノート要求を処理する。
+    //   メッセージスレッドから previewNoteRequest 経由でロックフリーに渡され、
+    //   ここでボイスに noteOn し、指定時間が経過したら noteOff する。
+    {
+        double sr = getSampleRate() > 0.0 ? getSampleRate() : 44100.0;
+
+        int reqNote = previewNoteRequest.exchange(-1, std::memory_order_acq_rel);
+        if (reqNote >= 0)
+        {
+            int prevNote = previewActiveNote.load(std::memory_order_relaxed);
+            if (prevNote >= 0)
+                voiceManager.noteOff(prevNote, false);
+
+            voiceManager.noteOn(reqNote, previewVelocity.load(std::memory_order_relaxed), false);
+            previewActiveNote.store(reqNote, std::memory_order_release);
+            int totalSamples = (int)(sr * (double)previewDurationMs.load(std::memory_order_relaxed) / 1000.0);
+            previewTotalSamples.store(totalSamples, std::memory_order_relaxed);
+            previewSamplesRemaining.store(totalSamples, std::memory_order_release);
+        }
+
+        int active = previewActiveNote.load(std::memory_order_relaxed);
+        if (active >= 0)
+        {
+            // ★ Web版の "Auto-Wobble" 相当: プレビュー中は WT Position (Y) を
+            //   サイン波でゆっくり掃引し、生成した数式がフレーム間でどう
+            //   変化するかを耳で確認できるようにする。ノブ/モッドマトリクスは
+            //   プレビュー終了まで一時的に無視する（BassSynthVoice 側で分岐）。
+            int total = juce::jmax(1, previewTotalSamples.load(std::memory_order_relaxed));
+            int remainingBefore = previewSamplesRemaining.load(std::memory_order_relaxed);
+            double elapsedSec = (double)(total - remainingBefore) / sr;
+            constexpr double sweepRateHz = 0.45;
+            float sweepPos = 0.5f + 0.5f * (float)std::sin(2.0 * juce::MathConstants<double>::pi * sweepRateHz * elapsedSec);
+            BassSynthVoice::setPreviewPositionOverride(sweepPos);
+
+            int remaining = previewSamplesRemaining.fetch_sub(buffer.getNumSamples(), std::memory_order_acq_rel)
+                             - buffer.getNumSamples();
+            if (remaining <= 0)
+            {
+                voiceManager.noteOff(active, false);
+                previewActiveNote.store(-1, std::memory_order_release);
+                BassSynthVoice::setPreviewPositionOverride(-1.0f);
+            }
+        }
+    }
+
     for (const auto metadata : midiMessages) {
         auto msg = metadata.getMessage();
         if (msg.isNoteOn()) {

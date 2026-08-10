@@ -108,6 +108,16 @@ public:
     void loadEmbeddedWavetable(const juce::String& name);
     void loadFactoryWavetable(int index);
 
+    // ★ 追加: Formulaジェネレーターの「Play Preview」用。
+    //   ロックフリーにメッセージスレッドから要求 → 次の processBlock で
+    //   noteOn し、一定時間後に自動で noteOff する。
+    void triggerPreviewNote(int midiNote = 57, float velocity = 0.85f, int durationMs = 2200)
+    {
+        previewVelocity.store(velocity, std::memory_order_relaxed);
+        previewDurationMs.store(durationMs, std::memory_order_relaxed);
+        previewNoteRequest.store(midiNote, std::memory_order_release);
+    }
+
     void setUserFolders(const juce::StringArray& folders);
     juce::StringArray getUserFolders() const { return userWavetableFolders; }
 
@@ -132,6 +142,14 @@ private:
 
     ColorIREngine colorEngine;
     PolyVoiceManager voiceManager;
+
+    // ★ 追加: プレビュー再生の状態 (ロックフリー、processBlock 内で消費)
+    std::atomic<int>   previewNoteRequest{ -1 };
+    std::atomic<int>   previewActiveNote{ -1 };
+    std::atomic<int>   previewSamplesRemaining{ 0 };
+    std::atomic<int>   previewTotalSamples{ 0 };
+    std::atomic<float> previewVelocity{ 0.85f };
+    std::atomic<int>   previewDurationMs{ 900 };
     ZeroLatencyLimiter masterLimiter;
     SpectralMorphProcessor displaySpectralMorph;
 

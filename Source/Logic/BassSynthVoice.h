@@ -126,6 +126,13 @@ public:
         false, false, false  // 9-11 Vel / Vel>n / Trig.Ran (0..1)
     };
 
+    // ★ 追加: Formulaジェネレーターの Play Preview 用の WT Position 上書き。
+    //   pos01 < 0 で解除（通常のノブ/モッドマトリクス制御へ戻る）。
+    static void setPreviewPositionOverride(float pos01) noexcept
+    {
+        previewPosOverride.store(pos01, std::memory_order_relaxed);
+    }
+
     BassSynthVoice() = default;
 
     void init(const VoiceParams& params) {
@@ -808,7 +815,10 @@ public:
                 destMods[matDest_[lane]] += v * matAmt_[lane];
             }
 
-            float modPos = juce::jlimit(0.0f, 1.0f, smoothedWtPos.getNextValue() + destMods[1]);
+            const float previewPos = previewPosOverride.load(std::memory_order_relaxed);
+            float modPos = (previewPos >= 0.0f)
+                               ? previewPos
+                               : juce::jlimit(0.0f, 1.0f, smoothedWtPos.getNextValue() + destMods[1]);
             float modFm = juce::jlimit(0.0f, 3.0f, smoothedFm.getNextValue() + destMods[2] * 3.0f);
             float aA = juce::jlimit(-1.0f, 1.0f, smoothedMorphAAmt.getNextValue() + destMods[3]);
             float sA = juce::jlimit(-1.0f, 1.0f, smoothedMorphAShift.getNextValue() + destMods[4]);
@@ -1068,6 +1078,15 @@ private:
     uint32_t onTime = 0;
 
     static inline std::atomic<uint32_t> globalTimeCounter{ 0 };
+
+    // ==========================================================================
+    // ★ 追加: Formulaジェネレーターの「Play Preview」用。
+    //   -1 のときは通常どおり smoothedWtPos(+モッドマトリクス) を使う。
+    //   0..1 が入っているときは、全ボイス共通でこの値を WT Position として使う
+    //   （プレビュー中は Y 軸を自動で揺らして音を確認したいので、ノブや
+    //   モッドマトリクスより優先する。プレビュー終了で -1 に戻す）。
+    // ==========================================================================
+    static inline std::atomic<float> previewPosOverride{ -1.0f };
 
     float targetFrequency = 440.0f;
     float currentFrequency = 440.0f;

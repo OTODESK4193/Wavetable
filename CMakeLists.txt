@@ -68,6 +68,7 @@ target_sources(Wavetable PRIVATE
     Source/Logic/MonoVoiceManager.h
     Source/Logic/AdsrEnvelope.h
     Source/Logic/FormulaParser.h
+    Source/Logic/FormulaGenerator.h
     Source/Logic/FactoryPresets.h
     Source/Logic/Lfo.h
     Source/Logic/Mseg.h
