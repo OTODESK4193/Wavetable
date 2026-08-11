@@ -807,79 +807,104 @@ public:
     {
         auto area = getLocalBounds().reduced(8);
 
-        auto bottom = area.removeFromBottom(16 + 2 + 10 + 4 + 30 + 6 + 26);
-        statusLabel.setBounds(bottom.removeFromTop(16));
-        bottom.removeFromTop(2);
-        progressBar.setBounds(bottom.removeFromTop(10));
-        bottom.removeFromTop(4);
-
-        auto btnRow = bottom.removeFromTop(30);
-        int btnW = (btnRow.getWidth() - 8) / 2;
-        generateBtn.setBounds(btnRow.removeFromLeft(btnW));
-        btnRow.removeFromLeft(8);
-        saveBtn.setBounds(btnRow);
-
-        bottom.removeFromTop(6);
-        previewSoundBtn.setBounds(bottom);
-
+        // --- 下部アクション領域 (右寄せ 1/2 幅ボタン群 + 左側ステータス) ---
+        auto bottomArea = area.removeFromBottom(62);
         area.removeFromBottom(6);
-        auto formulaArea = area.removeFromBottom(juce::jmax(46, area.getHeight() / 4));
+
+        int halfWidth = (bottomArea.getWidth() - 8) / 2;
+        auto statusArea = bottomArea.removeFromLeft(halfWidth);
+        bottomArea.removeFromLeft(8);
+        auto btnArea = bottomArea; // 右半分（横幅1/2）
+
+        // 左側: ステータス＆プログレス
+        statusLabel.setBounds(statusArea.removeFromTop(18));
+        statusArea.removeFromTop(4);
+        progressBar.setBounds(statusArea.removeFromTop(10));
+
+        // 右側: 2行構成のボタン群 (1/2幅の領域内に配置)
+        // 1行目: [Update Wavetable] [Save as WAV...] (50%:50%)
+        // 2行目: [Preview Mode (Off)] (全幅, i.e., 1/2 width of GUI)
+        auto btnRow1 = btnArea.removeFromTop(26);
+        btnArea.removeFromTop(4);
+        auto btnRow2 = btnArea.removeFromTop(26);
+
+        int btnW = (btnRow1.getWidth() - 6) / 2;
+        generateBtn.setBounds(btnRow1.removeFromLeft(btnW));
+        btnRow1.removeFromLeft(6);
+        saveBtn.setBounds(btnRow1);
+
+        previewSoundBtn.setBounds(btnRow2);
+
+        // --- 上部コントロール & 波形領域 と 数式エリア の分割 ---
+        // 上部コントロール群に必要な高さ（コンボボックス1行化、MODスロット3基1行化、STOCK/MORPH）
+        int topHeight = 205;
+        auto topArea = area.removeFromTop(topHeight);
+        area.removeFromTop(6);
+
+        // 残りエリア全てを数式エリアに充てる（縦方向に大きく拡張！）
+        auto formulaArea = area;
         auto formulaHeader = formulaArea.removeFromTop(20);
         recalcBtn.setBounds(formulaHeader.removeFromLeft(90).reduced(1));
         formulaArea.removeFromTop(2);
         formulaEditor.setBounds(formulaArea);
 
-        area.removeFromBottom(6);
+        // --- topArea 内の Split (LeftCol vs RightCol) ---
+        int colW = (topArea.getWidth() - 10) / 2;
+        auto leftCol = topArea.removeFromLeft(colW);
+        topArea.removeFromLeft(10);
+        auto rightCol = topArea;
 
-        int halfW = (area.getWidth() - 10) / 2;
-        auto leftCol = area.removeFromLeft(halfW);
-        area.removeFromLeft(10);
-        auto rightCol = area;
-
-        // ★ 修正: STOCK/MORPH セクションの高さを「先に」leftCol の下端から確保しておく。
-        //   後から積み上げる方式だと、上のカテゴリ/波形/Modスロットが場所を使い切ってしまい
-        //   Morphタイプ・Applyボタンが 0 サイズになって消えてしまう問題があったため。
-        constexpr int kStockSectionH = 6 + 16 + 2 + 24 + 6 + 22 + 4 + 24; // = 104
-        auto stockSection = leftCol.removeFromBottom(kStockSectionH);
-
-        categoryBox.setBounds(leftCol.removeFromTop(22));
+        // --- LeftCol 内の配置 (各種コンボボックス横幅1/2化) ---
+        // 1. CategoryBox & WaveBox (横幅1/2で1行に横並び)
+        auto catWaveRow = leftCol.removeFromTop(22);
+        int catW = (catWaveRow.getWidth() - 4) / 2;
+        categoryBox.setBounds(catWaveRow.removeFromLeft(catW));
+        catWaveRow.removeFromLeft(4);
+        waveBox.setBounds(catWaveRow);
         leftCol.removeFromTop(3);
-        waveBox.setBounds(leftCol.removeFromTop(22));
-        leftCol.removeFromTop(3);
-        waveDescLabel.setBounds(leftCol.removeFromTop(18));
-        leftCol.removeFromTop(6);
 
+        // 2. Wave Description
+        waveDescLabel.setBounds(leftCol.removeFromTop(16));
+        leftCol.removeFromTop(4);
+
+        // 3. MOD スロット 3基 (各スロット 1行構成: [modBox (1/2幅)] [Y (Link)] [amtSlider])
         for (auto& s : slots)
         {
-            auto slotArea = leftCol.removeFromTop(38);
-            auto header = slotArea.removeFromTop(20);
-            s.linkToggle.setBounds(header.removeFromRight(46));
-            header.removeFromRight(4);
-            s.modBox.setBounds(header);
-            slotArea.removeFromTop(2);
-            s.amtSlider.setBounds(slotArea.removeFromTop(14));
-            leftCol.removeFromTop(2);
+            auto slotRow = leftCol.removeFromTop(22);
+            int mBoxW = (slotRow.getWidth() - 4) / 2; // 横幅1/2
+            s.modBox.setBounds(slotRow.removeFromLeft(mBoxW));
+            slotRow.removeFromLeft(4);
+            s.linkToggle.setBounds(slotRow.removeFromLeft(36)); // "Y" トグル
+            slotRow.removeFromLeft(4);
+            s.amtSlider.setBounds(slotRow); // 残りスライダー
+            leftCol.removeFromTop(3);
         }
 
-        // ★ 修正: STOCK / MORPH セクションは上で確保しておいた stockSection に描画する
-        //   (leftCol の残り高さに依存させると、他の要素に食われて消えてしまうため)
-        stockSection.removeFromTop(6);
-        stockSectionLabel.setBounds(stockSection.removeFromTop(16));
-        stockSection.removeFromTop(2);
+        leftCol.removeFromTop(2);
+
+        // 4. STOCK / MORPH セクション
+        stockSectionLabel.setBounds(leftCol.removeFromTop(14));
+        leftCol.removeFromTop(2);
+
         {
-            auto stockRow = stockSection.removeFromTop(24);
-            int stockBtnW = (stockRow.getWidth() - 8) / kStockCount;
+            auto stockRow = leftCol.removeFromTop(22);
+            int stockBtnW = (stockRow.getWidth() - 6) / kStockCount;
             for (int i = 0; i < kStockCount; ++i)
             {
                 stockBtns[(size_t)i].setBounds(stockRow.removeFromLeft(stockBtnW));
-                if (i < kStockCount - 1) stockRow.removeFromLeft(4);
+                if (i < kStockCount - 1) stockRow.removeFromLeft(3);
             }
         }
-        stockSection.removeFromTop(6);
-        morphTypeBox.setBounds(stockSection.removeFromTop(22));
-        stockSection.removeFromTop(4);
-        applyMorphBtn.setBounds(stockSection.removeFromTop(24));
+        leftCol.removeFromTop(3);
 
+        // Morph Type Box & Apply Button (横幅 1/2 横並び)
+        auto morphRow = leftCol.removeFromTop(22);
+        int mTypeW = (morphRow.getWidth() - 4) / 2;
+        morphTypeBox.setBounds(morphRow.removeFromLeft(mTypeW));
+        morphRow.removeFromLeft(4);
+        applyMorphBtn.setBounds(morphRow);
+
+        // --- RightCol 内の配置 (MiniScope + POS / LFO) ---
         auto posRow = rightCol.removeFromBottom(20);
         rightCol.removeFromBottom(4);
         miniScope.setBounds(rightCol);
