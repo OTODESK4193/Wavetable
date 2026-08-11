@@ -39,9 +39,20 @@ DotScopeComponent::~DotScopeComponent() { stopTimer(); }
 
 void DotScopeComponent::updateStaticWave(const float* data, int size)
 {
+    // ★ 追加: Preview Mode 中（sourceActive == false）は最後の波形のまま固定表示にする。
+    //   実際に鳴っている音（プレビュー波形）はここには反映されないため、
+    //   更新を止めて「この表示は今の音と無関係」であることを分かりやすくする。
+    if (!sourceActive) return;
     if (data == nullptr || size <= 0) return;
     for (int i = 0; i < kNumPoints; ++i)
         sourceWave[(size_t)i] = data[juce::jlimit(0, size - 1, (i * size) / kNumPoints)];
+}
+
+void DotScopeComponent::setSourceActive(bool active)
+{
+    if (sourceActive == active) return;
+    sourceActive = active;
+    repaint();
 }
 
 void DotScopeComponent::timerCallback() { repaint(); }
@@ -86,8 +97,8 @@ void DotScopeComponent::paint(juce::Graphics& g)
     drawSourceLine(g, left.reduced(14.0f, 14.0f));
 
     g.setFont(juce::Font(juce::FontOptions(10.0f, juce::Font::bold)));
-    g.setColour(WTColors::textDim);
-    g.drawText("SOURCE   /   WAVETABLE SHAPE",
+    g.setColour(sourceActive ? WTColors::textDim : WTColors::textDim.withAlpha(0.5f));
+    g.drawText(sourceActive ? "SOURCE   /   WAVETABLE SHAPE" : "SOURCE   /   PREVIEW MODE (FROZEN)",
                (int)left.getX() + 14, (int)left.getY() + 8, (int)left.getWidth() - 28, 14,
                juce::Justification::topLeft);
 
@@ -129,16 +140,23 @@ void DotScopeComponent::drawSourceLine(juce::Graphics& g, juce::Rectangle<float>
         else        p.lineTo(x, y);
     }
 
-    juce::ColourGradient grad(WTColors::mint, r.getX(), cy,
-                              WTColors::pink, r.getRight(), cy, false);
-    grad.addColour(0.5, WTColors::lavender);
+    // ★ 追加: Preview Mode 中は彩度を落としたグレーでフリーズ表示する
+    juce::Colour colA = sourceActive ? WTColors::mint     : juce::Colours::grey;
+    juce::Colour colB = sourceActive ? WTColors::pink     : juce::Colours::grey.darker(0.2f);
+    juce::Colour colC = sourceActive ? WTColors::lavender : juce::Colours::grey.brighter(0.1f);
+    const float lineAlpha = sourceActive ? 1.0f : 0.45f;
+    const float glowAlpha = sourceActive ? 0.18f : 0.08f;
+
+    juce::ColourGradient grad(colA, r.getX(), cy,
+                              colB, r.getRight(), cy, false);
+    grad.addColour(0.5, colC);
 
     // グロー → 本線の2段描き
     g.setGradientFill(grad);
-    g.setOpacity(0.18f);
+    g.setOpacity(glowAlpha);
     g.strokePath(p, juce::PathStrokeType(5.0f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
     g.setGradientFill(grad);
-    g.setOpacity(1.0f);
+    g.setOpacity(lineAlpha);
     g.strokePath(p, juce::PathStrokeType(1.8f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
 }
 

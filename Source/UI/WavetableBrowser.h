@@ -1,5 +1,7 @@
 #pragma once
 #include <JuceHeader.h>
+#include <array>
+#include <vector>
 #include "../GUI/ColorPalette.h"
 #include "../Logic/FormulaParser.h"
 #include "../Logic/FormulaGenerator.h"
@@ -227,6 +229,38 @@ public:
             }
         };
 
+        // ★ 追加: Mod スロット下の余白に STOCK / MORPH セクションを配置。
+        //   STOCK 1/2/3 ボタンで「現在の数式 × 現在の Pos」の1サイクル波形を保存し、
+        //   Morph タイプを選んで Apply すると Stock1 -> 2 -> 3 と滑らかに変化する
+        //   256フレームの新しいウェーブテーブルを生成してメイン波形に反映する。
+        addAndMakeVisible(stockSectionLabel);
+        stockSectionLabel.setColour(juce::Label::textColourId, WTColors::textDim);
+        stockSectionLabel.setFont(11.0f);
+        stockSectionLabel.setText("STOCK / MORPH", juce::dontSendNotification);
+
+        for (int i = 0; i < kStockCount; ++i)
+        {
+            auto& b = stockBtns[(size_t)i];
+            addAndMakeVisible(b);
+            b.setButtonText("STOCK " + juce::String(i + 1));
+            b.setColour(juce::TextButton::buttonColourId, WTColors::knobTrack);
+            b.setTooltip("Click to store the current formula's waveform (at the current Pos) into Stock " + juce::String(i + 1));
+            b.onClick = [this, i] { captureStock(i); };
+        }
+
+        addAndMakeVisible(morphTypeBox);
+        morphTypeBox.addItem("Linear Crossfade", 1);
+        morphTypeBox.addItem("Equal-Power Crossfade", 2);
+        morphTypeBox.addItem("Spectral Morph (FFT)", 3);
+        morphTypeBox.setSelectedId(1, juce::dontSendNotification);
+        morphTypeBox.setTooltip("How Stock 1 -> 2 -> 3 blend into each other across the generated wavetable.");
+
+        addAndMakeVisible(applyMorphBtn);
+        applyMorphBtn.setButtonText("Apply Stock Morph");
+        applyMorphBtn.setColour(juce::TextButton::buttonColourId, WTColors::lavender.withMultipliedBrightness(0.5f));
+        applyMorphBtn.setTooltip("Build a 256-frame wavetable that morphs Stock 1 -> 2 -> 3 and load it into the synth.");
+        applyMorphBtn.onClick = [this] { generateStockMorphWavetable(); };
+
         rebuildWaveList();
     }
 
@@ -344,6 +378,248 @@ public:
             generateWavetable(false);
     }
 
+    // ★ 追加: STOCK ボタン用。現在の数式テキスト × 現在の Pos で1サイクル波形(2048点)を
+    //   評価して Stock スロットに保存する。
+    void captureStock(int idx)
+    {
+        if (idx < 0 || idx >= kStockCount) return;
+
+        juce::String formulaText = formulaEditor.getText().trim();
+        if (formulaText.isEmpty()) formulaText = currentFormulaText;
+        if (formulaText.isEmpty())
+        {
+            statusLabel.setColour(juce::Label::textColourId, juce::Colours::red);
+            statusLabel.setText("Formula is empty - nothing to stock!", juce::dontSendNotification);
+            return;
+        }
+
+        FormulaParser parser;
+        if (!parser.setFormula(formulaText.toStdString()))
+        {
+            statusLabel.setColour(juce::Label::textColourId, juce::Colours::red);
+            statusLabel.setText("Invalid formula string!", juce::dontSendNotification);
+            return;
+        }
+        std::string err;
+        if (!parser.validate(err))
+        {
+            statusLabel.setColour(juce::Label::textColourId, juce::Colours::red);
+            statusLabel.setText("Parser Error: " + juce::String(err), juce::dontSendNotification);
+            return;
+        }
+
+        double yVal = positionSlider.getValue();
+        std::vector<float> wave((size_t)kFrameSize);
+        float maxAbs = 0.0f;
+        for (int i = 0; i < kFrameSize; ++i)
+        {
+            double xVal = (double)i / (double)kFrameSize;
+            double v = parser.evaluate(xVal, yVal);
+            if (std::isnan(v) || !std::isfinite(v)) v = 0.0;
+            wave[(size_t)i] = (float)v;
+            maxAbs = juce::jmax(maxAbs, std::abs((float)v));
+        }
+        if (maxAbs > 0.00001f)
+            for (auto& v : wave) v = juce::jlimit(-1.0f, 1.0f, (v / maxAbs) * 0.95f);
+        else
+            std::fill(wave.begin(), wave.end(), 0.0f);
+
+        stockWaves[(size_t)idx] = std::move(wave);
+        stockFilled[(size_t)idx] = true;
+
+        auto& b = stockBtns[(size_t)idx];
+        b.setColour(juce::TextButton::buttonColourId, WTColors::mint.withMultipliedBrightness(0.55f));
+        b.setTooltip("Stored @ Pos=" + juce::String(yVal, 2) + "   " + formulaText.substring(0, 40));
+
+        statusLabel.setColour(juce::Label::textColourId, WTColors::mint);
+        statusLabel.setText("Stock " + juce::String(idx + 1) + " captured @ Pos=" + juce::String(yVal, 2), juce::dontSendNotification);
+    }
+
+    // ★ 追加: 2つの1サイクル波形 A/B を選択した Morph タイプで t (0..1) 分だけ混ぜる
+    void morphFrame(const float* A, const float* B, float t, int morphType, float* out, int N)
+    {
+        t = juce::jlimit(0.0f, 1.0f, t);
+        if (morphType == 2) // Equal-Power Crossfade
+        {
+            float gA = std::cos(t * juce::MathConstants<float>::halfPi);
+            float gB = std::sin(t * juce::MathConstants<float>::halfPi);
+            for (int i = 0; i < N; ++i) out[i] = A[i] * gA + B[i] * gB;
+        }
+        else if (morphType == 3) // Spectral Morph (FFT)
+        {
+            spectralMorphFrame(A, B, t, out, N);
+        }
+        else // Linear Crossfade
+        {
+            for (int i = 0; i < N; ++i) out[i] = A[i] * (1.0f - t) + B[i] * t;
+        }
+    }
+
+    // ★ 追加: FFT で倍音（振幅）を滑らかに補間する Spectral Morph。
+    //   位相は A/B を線形合成した複素ベクトルの向きを使い、その大きさだけを
+    //   補間後の振幅に合わせて正規化する（振幅カーブは正しく守りつつ位相破綻を避ける）。
+    //   FFT の実数専用パッキング規約は WavetableOscillator.h の帯域制限処理と同じもの。
+    void spectralMorphFrame(const float* A, const float* B, float t, float* out, int N)
+    {
+        jassert(N == kFrameSize);
+        std::array<float, kFrameSize * 2> wsA{}, wsB{}, wsOut{};
+        for (int i = 0; i < N; ++i) { wsA[(size_t)i] = A[i]; wsB[(size_t)i] = B[i]; }
+
+        morphFFT.performRealOnlyForwardTransform(wsA.data());
+        morphFFT.performRealOnlyForwardTransform(wsB.data());
+
+        wsOut[0] = wsA[0] * (1.0f - t) + wsB[0] * t; // DC
+        constexpr int nBins = kFrameSize / 2; // 1024
+
+        for (int k = 1; k < nBins; ++k)
+        {
+            float reA = wsA[(size_t)(2 * k)], imA = wsA[(size_t)(2 * k + 1)];
+            float reB = wsB[(size_t)(2 * k)], imB = wsB[(size_t)(2 * k + 1)];
+            float magA = std::sqrt(reA * reA + imA * imA);
+            float magB = std::sqrt(reB * reB + imB * imB);
+            float newMag = magA * (1.0f - t) + magB * t;
+
+            float dirRe = reA * (1.0f - t) + reB * t;
+            float dirIm = imA * (1.0f - t) + imB * t;
+            float dirMag = std::sqrt(dirRe * dirRe + dirIm * dirIm);
+
+            float outRe = 0.0f, outIm = 0.0f;
+            if (dirMag > 1.0e-9f)
+            {
+                float scale = newMag / dirMag;
+                outRe = dirRe * scale;
+                outIm = dirIm * scale;
+            }
+            wsOut[(size_t)(2 * k)] = outRe;
+            wsOut[(size_t)(2 * k + 1)] = outIm;
+        }
+        wsOut[1] = wsA[1] * (1.0f - t) + wsB[1] * t; // Nyquist (JUCE の real-only FFT 規約)
+
+        morphFFT.performRealOnlyInverseTransform(wsOut.data());
+        for (int i = 0; i < N; ++i) out[i] = wsOut[(size_t)i];
+    }
+
+    // ★ 追加: Apply Stock Morph ボタン用。Stock1/2/3 のうち埋まっているものを使って
+    //   256フレームのウェーブテーブルを作り、そのままメイン波形として反映する。
+    //   3つとも埋まっていれば 前半:1->2 / 後半:2->3、2つだけならその2つで全体を morph する。
+    void generateStockMorphWavetable()
+    {
+        if (isGenerating)
+        {
+            statusLabel.setColour(juce::Label::textColourId, juce::Colours::red);
+            statusLabel.setText("Please wait - a wavetable is already being generated.", juce::dontSendNotification);
+            return;
+        }
+
+        int filledCount = 0;
+        int firstFilled = -1, lastFilled = -1;
+        for (int i = 0; i < kStockCount; ++i)
+        {
+            if (stockFilled[(size_t)i])
+            {
+                ++filledCount;
+                if (firstFilled < 0) firstFilled = i;
+                lastFilled = i;
+            }
+        }
+        if (filledCount < 2)
+        {
+            statusLabel.setColour(juce::Label::textColourId, juce::Colours::red);
+            statusLabel.setText("Need at least 2 STOCK slots filled to morph!", juce::dontSendNotification);
+            return;
+        }
+
+        const bool allThree = stockFilled[0] && stockFilled[1] && stockFilled[2];
+        const int morphType = morphTypeBox.getSelectedId();
+
+        const int numFrames = 256;
+        const int frameSize = kFrameSize;
+        generatedBuffer.setSize(1, frameSize * numFrames);
+        generatedBuffer.clear();
+        auto* writePtr = generatedBuffer.getWritePointer(0);
+
+        std::vector<float> frameMaxesLocal((size_t)numFrames, 0.0f);
+        float globalMax = 0.0f;
+        std::vector<float> tmpFrame((size_t)frameSize);
+
+        for (int f = 0; f < numFrames; ++f)
+        {
+            const float* A;
+            const float* B;
+            float t;
+
+            if (allThree)
+            {
+                int mid = numFrames / 2;
+                if (f <= mid) { A = stockWaves[0].data(); B = stockWaves[1].data(); t = (mid > 0) ? (float)f / (float)mid : 0.0f; }
+                else          { A = stockWaves[1].data(); B = stockWaves[2].data(); t = (float)(f - mid) / (float)(numFrames - 1 - mid); }
+            }
+            else
+            {
+                A = stockWaves[(size_t)firstFilled].data();
+                B = stockWaves[(size_t)lastFilled].data();
+                t = (numFrames > 1) ? (float)f / (float)(numFrames - 1) : 0.0f;
+            }
+
+            morphFrame(A, B, t, morphType, tmpFrame.data(), frameSize);
+
+            float fMax = 0.0f;
+            for (int i = 0; i < frameSize; ++i)
+            {
+                float v = tmpFrame[(size_t)i];
+                writePtr[f * frameSize + i] = v;
+                fMax = std::max(fMax, std::abs(v));
+            }
+            frameMaxesLocal[(size_t)f] = fMax;
+            globalMax = std::max(globalMax, fMax);
+        }
+
+        if (globalMax < 0.00001f)
+        {
+            generatedBuffer.clear();
+        }
+        else
+        {
+            float globalGain = 0.95f / globalMax;
+            for (int f = 0; f < numFrames; ++f)
+            {
+                float fMax = frameMaxesLocal[(size_t)f];
+                auto* fPtr = writePtr + f * frameSize;
+                if (fMax < 0.00001f) { std::fill(fPtr, fPtr + frameSize, 0.0f); continue; }
+                float localGain = 0.95f / fMax;
+                float blendedGain = std::min(localGain, globalGain * 0.5f + localGain * 0.5f);
+                for (int i = 0; i < frameSize; ++i) fPtr[i] *= blendedGain;
+            }
+        }
+
+        juce::File tempDir = juce::File::getSpecialLocation(juce::File::tempDirectory);
+        tempFile = tempDir.getChildFile("bs_stockmorph_temp_" + juce::String(juce::Random::getSystemRandom().nextInt()) + ".wav");
+        if (tempFile.existsAsFile()) tempFile.deleteFile();
+
+        std::unique_ptr<juce::FileOutputStream> outStream(tempFile.createOutputStream());
+        if (outStream != nullptr)
+        {
+            juce::WavAudioFormat wavFormat;
+            std::unique_ptr<juce::AudioFormatWriter> writer(wavFormat.createWriterFor(outStream.get(), 44100.0, 1, 24, {}, 0));
+            if (writer != nullptr)
+            {
+                outStream.release();
+                writer->writeFromAudioSampleBuffer(generatedBuffer, 0, frameSize * numFrames);
+                writer.reset();
+
+                saveBtn.setEnabled(true);
+                statusLabel.setColour(juce::Label::textColourId, WTColors::mint);
+                statusLabel.setText("Stock Morph applied to Synth!", juce::dontSendNotification);
+                if (onFileGenerated)
+                    onFileGenerated(tempFile);
+                return;
+            }
+        }
+
+        statusLabel.setColour(juce::Label::textColourId, juce::Colours::red);
+        statusLabel.setText("Failed to write Stock Morph WAV file.", juce::dontSendNotification);
+    }
+
     // ★ Positionスライダーの現在値でミニスコープを更新する
     void refreshMiniScopeFromPosition()
     {
@@ -447,6 +723,24 @@ public:
             s.amtSlider.setBounds(slotArea.removeFromTop(14));
             leftCol.removeFromTop(2);
         }
+
+        // ★ 追加: Mod スロット下の余白に STOCK / MORPH セクション
+        leftCol.removeFromTop(6);
+        stockSectionLabel.setBounds(leftCol.removeFromTop(16));
+        leftCol.removeFromTop(2);
+        {
+            auto stockRow = leftCol.removeFromTop(24);
+            int stockBtnW = (stockRow.getWidth() - 8) / kStockCount;
+            for (int i = 0; i < kStockCount; ++i)
+            {
+                stockBtns[(size_t)i].setBounds(stockRow.removeFromLeft(stockBtnW));
+                if (i < kStockCount - 1) stockRow.removeFromLeft(4);
+            }
+        }
+        leftCol.removeFromTop(6);
+        morphTypeBox.setBounds(leftCol.removeFromTop(22));
+        leftCol.removeFromTop(4);
+        applyMorphBtn.setBounds(leftCol.removeFromTop(24));
 
         auto posRow = rightCol.removeFromBottom(20);
         rightCol.removeFromBottom(4);
@@ -701,6 +995,17 @@ private:
         juce::Slider amtSlider;
     };
     std::array<ModSlot, FormulaGen::SLOT_COUNT> slots;
+
+    // ★ 追加: STOCK / MORPH セクション
+    static constexpr int kStockCount = 3;
+    static constexpr int kFrameSize = 2048;
+    std::array<std::vector<float>, kStockCount> stockWaves;
+    std::array<bool, kStockCount> stockFilled{ false, false, false };
+    std::array<juce::TextButton, kStockCount> stockBtns;
+    juce::Label stockSectionLabel;
+    juce::ComboBox morphTypeBox;
+    juce::TextButton applyMorphBtn;
+    juce::dsp::FFT morphFFT{ 11 }; // 2048点 (= kFrameSize) の real-only FFT
 
 public:
     std::function<void(double)> onPositionScrubbed;

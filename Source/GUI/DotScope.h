@@ -26,6 +26,11 @@ public:
     // ★ Ver2.0: OUTPUT を隠してフィルターカーブに譲る
     void setOutputVisible(bool shouldBeVisible);
 
+    // ★ 追加: Formula Preview Mode 中は SOURCE 波形が「実際に鳴っている音」と
+    //   一致しなくなる（プレビュー波形はここに反映されない）ため、
+    //   誤解を防ぐためにグレーアウト＋表示更新を止める（フリーズ）。
+    void setSourceActive(bool active);
+
 private:
     void timerCallback() override;
     void paint(juce::Graphics& g) override;
@@ -41,6 +46,7 @@ private:
 
     float* outputData = nullptr;
     bool   outputVisible = true; // ★Ver2.0
+    bool   sourceActive = true;  // ★追加: false の間は SOURCE 表示をグレーアウト＋フリーズ
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(DotScopeComponent)
 };

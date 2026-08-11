@@ -113,7 +113,13 @@ WavetableAudioProcessorEditor::WavetableAudioProcessorEditor(WavetableAudioProce
     browser.onFavoritesChanged     = [this](const juce::StringArray& f) { audioProcessor.setFavorites(f); };
     browser.onCustomFileSelected   = [this](const juce::File& f) { audioProcessor.loadCustomWavetable(f); };
     browser.onFactoryIndexSelected = [this](int idx)             { audioProcessor.loadFactoryWavetable(idx); };
-    browser.onPreviewModeToggled   = [this](bool active, const juce::File& f) { audioProcessor.setFormulaPreview(active, f); };
+    browser.onPreviewModeToggled   = [this](bool active, const juce::File& f)
+    {
+        audioProcessor.setFormulaPreview(active, f);
+        // ★ 追加: Preview Mode 中はメインの SOURCE 波形表示をグレーアウト＋フリーズし、
+        //   「今鳴っている音（プレビュー）」と「表示（メイン波形）」の食い違いを分かりやすくする。
+        scope.setSourceActive(!active);
+    };
 
     // --- プリセット・ブラウザ ---
     addChildComponent(presetBrowser);
