@@ -64,6 +64,24 @@ private:
     std::vector<float> samples;
 };
 
+// ★ 追加: STOCK ボタン用。左クリックは通常の TextButton と同じ（保存）、
+//   右クリックだけ別のコールバック（削除）に振り分ける。
+class StockButton : public juce::TextButton
+{
+public:
+    std::function<void()> onRightClick;
+
+    void mouseDown(const juce::MouseEvent& e) override
+    {
+        if (e.mods.isPopupMenu()) // 右クリック（Mac の Ctrl+クリックも含む）
+        {
+            if (onRightClick) onRightClick();
+            return;
+        }
+        juce::TextButton::mouseDown(e);
+    }
+};
+
 class FormulaPanel : public juce::Component, private juce::Timer
 {
 public:
@@ -99,7 +117,7 @@ public:
         categoryBox.setSelectedItemIndex(0, juce::dontSendNotification);
         categoryBox.onChange = [this] { rebuildWaveList(); };
 
-        waveBox.onChange = [this] { updateWaveDesc(); regenerateFormula(); };
+        waveBox.onChange = [this] { stockMorphActive = false; updateWaveDesc(); regenerateFormula(); };
 
         for (int i = 0; i < FormulaGen::SLOT_COUNT; ++i)
         {
@@ -116,7 +134,7 @@ public:
             s.linkToggle.setToggleState(true, juce::dontSendNotification);
             s.linkToggle.setColour(juce::ToggleButton::textColourId, WTColors::textDim);
             s.linkToggle.setTooltip("LINK Y: amount follows the frame position (Y)");
-            s.linkToggle.onClick = [this] { regenerateFormula(); };
+            s.linkToggle.onClick = [this] { refreshModPreview(); };
 
             addAndMakeVisible(s.amtSlider);
             s.amtSlider.setSliderStyle(juce::Slider::LinearHorizontal);
@@ -124,7 +142,7 @@ public:
             s.amtSlider.setRange(0.0, 100.0, 1.0);
             s.amtSlider.setValue(0.0, juce::dontSendNotification);
             s.amtSlider.setColour(juce::Slider::trackColourId, WTColors::mint);
-            s.amtSlider.onValueChange = [this] { regenerateFormula(); };
+            s.amtSlider.onValueChange = [this] { refreshModPreview(); };
         }
 
         addAndMakeVisible(formulaEditor);
@@ -244,8 +262,10 @@ public:
             addAndMakeVisible(b);
             b.setButtonText("STOCK " + juce::String(i + 1));
             b.setColour(juce::TextButton::buttonColourId, WTColors::knobTrack);
-            b.setTooltip("Click to store the current formula's waveform (at the current Pos) into Stock " + juce::String(i + 1));
+            b.setTooltip("Left-click: store the current waveform (at the current Pos) into Stock " + juce::String(i + 1)
+                         + ".  Right-click: clear this slot.");
             b.onClick = [this, i] { captureStock(i); };
+            b.onRightClick = [this, i] { clearStock(i); };
         }
 
         addAndMakeVisible(morphTypeBox);
@@ -278,6 +298,7 @@ public:
         for (auto& w : cats[(size_t)catIdx].waves)
             waveBox.addItem(w.name, waveBox.getNumItems() + 1);
         waveBox.setSelectedItemIndex(0, juce::dontSendNotification);
+        stockMorphActive = false; // ★ カテゴリ/波形を選び直したら Stock Morph プレビューは解除
         updateWaveDesc();
         regenerateFormula();
     }
@@ -304,7 +325,32 @@ public:
         if (isNone)
             s.amtSlider.setValue(0.0, juce::dontSendNotification);
 
-        regenerateFormula();
+        refreshModPreview();
+    }
+
+    // ★ 追加: 現在の3つの Mod スロットの状態をまとめて取り出す
+    void collectModSlotState(std::array<int, FormulaGen::SLOT_COUNT>& modType,
+                              std::array<double, FormulaGen::SLOT_COUNT>& amt01,
+                              std::array<bool, FormulaGen::SLOT_COUNT>& linkY)
+    {
+        for (int i = 0; i < FormulaGen::SLOT_COUNT; ++i)
+        {
+            auto& s = slots[(size_t)i];
+            modType[(size_t)i] = juce::jmax(0, s.modBox.getSelectedItemIndex());
+            amt01[(size_t)i] = s.amtSlider.getValue() / 100.0;
+            linkY[(size_t)i] = s.linkToggle.getToggleState();
+        }
+    }
+
+    // ★ 追加: Mod スロットが変更されたときの分岐口。
+    //   Stock Morph プレビュー中はミニスコープだけを Stock Morph 用の経路で更新し、
+    //   通常時は今まで通り数式ベースの regenerateFormula() を呼ぶ。
+    void refreshModPreview()
+    {
+        if (stockMorphActive)
+            refreshMiniScopeFromPosition();
+        else
+            regenerateFormula();
     }
 
     // ★ 数式ジェネレーターの再計算 (index.html の generate() 相当)。
@@ -321,13 +367,7 @@ public:
         std::array<int, FormulaGen::SLOT_COUNT> modType{};
         std::array<double, FormulaGen::SLOT_COUNT> amt01{};
         std::array<bool, FormulaGen::SLOT_COUNT> linkY{};
-        for (int i = 0; i < FormulaGen::SLOT_COUNT; ++i)
-        {
-            auto& s = slots[(size_t)i];
-            modType[(size_t)i] = juce::jmax(0, s.modBox.getSelectedItemIndex());
-            amt01[(size_t)i] = s.amtSlider.getValue() / 100.0;
-            linkY[(size_t)i] = s.linkToggle.getToggleState();
-        }
+        collectModSlotState(modType, amt01, linkY);
 
         juce::String result = FormulaGen::generate(baseFormula, modType, amt01, linkY);
         currentFormulaText = result;
@@ -384,6 +424,13 @@ public:
     {
         if (idx < 0 || idx >= kStockCount) return;
 
+        if (stockMorphActive)
+        {
+            statusLabel.setColour(juce::Label::textColourId, juce::Colours::red);
+            statusLabel.setText("Pick a wave from the category list first (the formula box currently shows a Stock Morph summary, not a real formula).", juce::dontSendNotification);
+            return;
+        }
+
         juce::String formulaText = formulaEditor.getText().trim();
         if (formulaText.isEmpty()) formulaText = currentFormulaText;
         if (formulaText.isEmpty())
@@ -426,13 +473,41 @@ public:
 
         stockWaves[(size_t)idx] = std::move(wave);
         stockFilled[(size_t)idx] = true;
+        stockFormulaText[(size_t)idx] = formulaText;
+        stockPosVal[(size_t)idx] = yVal;
 
         auto& b = stockBtns[(size_t)idx];
         b.setColour(juce::TextButton::buttonColourId, WTColors::mint.withMultipliedBrightness(0.55f));
-        b.setTooltip("Stored @ Pos=" + juce::String(yVal, 2) + "   " + formulaText.substring(0, 40));
+        b.setTooltip("Stored @ Pos=" + juce::String(yVal, 2) + "   " + formulaText.substring(0, 40)
+                     + "   (right-click to clear)");
 
         statusLabel.setColour(juce::Label::textColourId, WTColors::mint);
         statusLabel.setText("Stock " + juce::String(idx + 1) + " captured @ Pos=" + juce::String(yVal, 2), juce::dontSendNotification);
+    }
+
+    // ★ 追加: STOCK ボタンの右クリック用。保存済みの波形を消して空スロットに戻す。
+    void clearStock(int idx)
+    {
+        if (idx < 0 || idx >= kStockCount) return;
+        if (!stockFilled[(size_t)idx])
+        {
+            statusLabel.setColour(juce::Label::textColourId, WTColors::textDim);
+            statusLabel.setText("Stock " + juce::String(idx + 1) + " is already empty.", juce::dontSendNotification);
+            return;
+        }
+
+        stockWaves[(size_t)idx].clear();
+        stockFilled[(size_t)idx] = false;
+        stockFormulaText[(size_t)idx].clear();
+        stockPosVal[(size_t)idx] = 0.0;
+
+        auto& b = stockBtns[(size_t)idx];
+        b.setColour(juce::TextButton::buttonColourId, WTColors::knobTrack);
+        b.setTooltip("Left-click: store the current waveform (at the current Pos) into Stock " + juce::String(idx + 1)
+                     + ".  Right-click: clear this slot.");
+
+        statusLabel.setColour(juce::Label::textColourId, WTColors::textDim);
+        statusLabel.setText("Stock " + juce::String(idx + 1) + " cleared.", juce::dontSendNotification);
     }
 
     // ★ 追加: 2つの1サイクル波形 A/B を選択した Morph タイプで t (0..1) 分だけ混ぜる
@@ -499,9 +574,12 @@ public:
         for (int i = 0; i < N; ++i) out[i] = wsOut[(size_t)i];
     }
 
-    // ★ 追加: Apply Stock Morph ボタン用。Stock1/2/3 のうち埋まっているものを使って
-    //   256フレームのウェーブテーブルを作り、そのままメイン波形として反映する。
+    // ★ 修正: Apply Stock Morph ボタン用。Stock1/2/3 のうち埋まっているものを使って
+    //   256フレームぶんの「Mod適用前」の純粋な Morph 結果を stockMorphBaseBuffer に作る。
     //   3つとも埋まっていれば 前半:1->2 / 後半:2->3、2つだけならその2つで全体を morph する。
+    //   ★ シンセ本体へは反映しない。数式波形描画エリア（数式テキスト欄 + ミニスコープ）に
+    //   結果を表示するだけにして、その後 Mod スライダーで自由に変形できるようにする。
+    //   実際にシンセへ載せるのは、これまで通り「Update Wavetable」ボタンを押したとき。
     void generateStockMorphWavetable()
     {
         if (isGenerating)
@@ -534,9 +612,9 @@ public:
 
         const int numFrames = 256;
         const int frameSize = kFrameSize;
-        generatedBuffer.setSize(1, frameSize * numFrames);
-        generatedBuffer.clear();
-        auto* writePtr = generatedBuffer.getWritePointer(0);
+        stockMorphBaseBuffer.setSize(1, frameSize * numFrames);
+        stockMorphBaseBuffer.clear();
+        auto* writePtr = stockMorphBaseBuffer.getWritePointer(0);
 
         std::vector<float> frameMaxesLocal((size_t)numFrames, 0.0f);
         float globalMax = 0.0f;
@@ -576,7 +654,7 @@ public:
 
         if (globalMax < 0.00001f)
         {
-            generatedBuffer.clear();
+            stockMorphBaseBuffer.clear();
         }
         else
         {
@@ -592,39 +670,92 @@ public:
             }
         }
 
-        juce::File tempDir = juce::File::getSpecialLocation(juce::File::tempDirectory);
-        tempFile = tempDir.getChildFile("bs_stockmorph_temp_" + juce::String(juce::Random::getSystemRandom().nextInt()) + ".wav");
-        if (tempFile.existsAsFile()) tempFile.deleteFile();
+        // ★ シンセへは載せず、プレビュー（数式テキスト欄 + ミニスコープ）だけを更新する
+        stockMorphActive = true;
 
-        std::unique_ptr<juce::FileOutputStream> outStream(tempFile.createOutputStream());
-        if (outStream != nullptr)
+        juce::String desc = "// Stock Morph (" + morphTypeBox.getText() + ")\n";
+        for (int i = 0; i < kStockCount; ++i)
         {
-            juce::WavAudioFormat wavFormat;
-            std::unique_ptr<juce::AudioFormatWriter> writer(wavFormat.createWriterFor(outStream.get(), 44100.0, 1, 24, {}, 0));
-            if (writer != nullptr)
-            {
-                outStream.release();
-                writer->writeFromAudioSampleBuffer(generatedBuffer, 0, frameSize * numFrames);
-                writer.reset();
-
-                saveBtn.setEnabled(true);
-                statusLabel.setColour(juce::Label::textColourId, WTColors::mint);
-                statusLabel.setText("Stock Morph applied to Synth!", juce::dontSendNotification);
-                if (onFileGenerated)
-                    onFileGenerated(tempFile);
-                return;
-            }
+            if (stockFilled[(size_t)i])
+                desc += "// Stock " + juce::String(i + 1) + ": " + stockFormulaText[(size_t)i]
+                      + "  @Pos=" + juce::String(stockPosVal[(size_t)i], 2) + "\n";
         }
+        desc += "// Adjust the MOD sliders below to shape it further, then click \"Update Wavetable\" to load it into the synth.";
+        formulaEditor.setText(desc, juce::dontSendNotification);
+        currentFormulaText = desc;
 
-        statusLabel.setColour(juce::Label::textColourId, juce::Colours::red);
-        statusLabel.setText("Failed to write Stock Morph WAV file.", juce::dontSendNotification);
+        refreshMiniScopeFromPosition();
+
+        statusLabel.setColour(juce::Label::textColourId, WTColors::mint);
+        statusLabel.setText("Stock Morph ready in preview. Adjust MOD, then click \"Update Wavetable\" to apply it to the synth.", juce::dontSendNotification);
     }
 
-    // ★ Positionスライダーの現在値でミニスコープを更新する
+    // ★ 修正: Positionスライダーの現在値でミニスコープを更新する。
+    //   Stock Morph プレビュー中は数式パーサーではなく Stock Morph 用の経路を使う。
     void refreshMiniScopeFromPosition()
     {
         double yVal = positionSlider.getValue();
-        updateMiniScope(currentFormulaText, yVal);
+        if (stockMorphActive)
+            updateMiniScopeFromStockMorph(yVal);
+        else
+            updateMiniScope(currentFormulaText, yVal);
+    }
+
+    // ★ 追加: Stock Morph プレビュー用。stockMorphBaseBuffer から該当フレームを読み出し、
+    //   現在の Mod スロット設定（buildModPipeline）を通してミニスコープに表示する。
+    void updateMiniScopeFromStockMorph(double yVal)
+    {
+        if (stockMorphBaseBuffer.getNumSamples() < kFrameSize)
+        {
+            miniScope.setSamples({});
+            return;
+        }
+
+        std::array<int, FormulaGen::SLOT_COUNT> modType{};
+        std::array<double, FormulaGen::SLOT_COUNT> amt01{};
+        std::array<bool, FormulaGen::SLOT_COUNT> linkY{};
+        collectModSlotState(modType, amt01, linkY);
+        auto pipe = FormulaGen::buildModPipeline(modType, amt01, linkY);
+
+        FormulaParser xReadParser;
+        xReadParser.setFormula(pipe.xReadExpr.toStdString());
+        std::vector<FormulaParser> postParsers(pipe.postOpExprs.size());
+        for (size_t k = 0; k < pipe.postOpExprs.size(); ++k)
+            postParsers[k].setFormula(pipe.postOpExprs[k].toStdString());
+
+        const int numFrames = 256;
+        int frameIdx = juce::jlimit(0, numFrames - 1, (int)std::round(yVal * (numFrames - 1)));
+        const float* framePtr = stockMorphBaseBuffer.getReadPointer(0) + (size_t)frameIdx * (size_t)kFrameSize;
+
+        constexpr int N = 128;
+        std::vector<float> preview((size_t)N);
+        float maxAbs = 0.0f;
+        for (int i = 0; i < N; ++i)
+        {
+            double xVal = (double)i / (double)N;
+
+            double xRead = xReadParser.evaluate(xVal, yVal);
+            xRead -= std::floor(xRead); // 0..1 にラップ
+            double posF = xRead * (double)kFrameSize;
+            int p0 = juce::jlimit(0, kFrameSize - 1, (int)posF);
+            double frac = posF - (double)p0;
+            int p1 = (p0 + 1) % kFrameSize;
+            double v = (double)framePtr[p0] * (1.0 - frac) + (double)framePtr[p1] * frac;
+
+            for (auto& pp : postParsers)
+                v = pp.evaluate(xVal, yVal, v);
+
+            if (std::isnan(v) || !std::isfinite(v)) v = 0.0;
+            preview[(size_t)i] = (float)v;
+            maxAbs = juce::jmax(maxAbs, std::abs((float)v));
+        }
+
+        if (maxAbs < 0.00001f)
+            std::fill(preview.begin(), preview.end(), 0.0f);
+        else
+            for (auto& v : preview) v /= maxAbs;
+
+        miniScope.setSamples(std::move(preview));
     }
 
     // ★ 追加: フル生成 (64x2048) はせず、1フレーム分だけ軽量に評価してミニスコープへ表示する
@@ -705,6 +836,12 @@ public:
         area.removeFromLeft(10);
         auto rightCol = area;
 
+        // ★ 修正: STOCK/MORPH セクションの高さを「先に」leftCol の下端から確保しておく。
+        //   後から積み上げる方式だと、上のカテゴリ/波形/Modスロットが場所を使い切ってしまい
+        //   Morphタイプ・Applyボタンが 0 サイズになって消えてしまう問題があったため。
+        constexpr int kStockSectionH = 6 + 16 + 2 + 24 + 6 + 22 + 4 + 24; // = 104
+        auto stockSection = leftCol.removeFromBottom(kStockSectionH);
+
         categoryBox.setBounds(leftCol.removeFromTop(22));
         leftCol.removeFromTop(3);
         waveBox.setBounds(leftCol.removeFromTop(22));
@@ -724,12 +861,13 @@ public:
             leftCol.removeFromTop(2);
         }
 
-        // ★ 追加: Mod スロット下の余白に STOCK / MORPH セクション
-        leftCol.removeFromTop(6);
-        stockSectionLabel.setBounds(leftCol.removeFromTop(16));
-        leftCol.removeFromTop(2);
+        // ★ 修正: STOCK / MORPH セクションは上で確保しておいた stockSection に描画する
+        //   (leftCol の残り高さに依存させると、他の要素に食われて消えてしまうため)
+        stockSection.removeFromTop(6);
+        stockSectionLabel.setBounds(stockSection.removeFromTop(16));
+        stockSection.removeFromTop(2);
         {
-            auto stockRow = leftCol.removeFromTop(24);
+            auto stockRow = stockSection.removeFromTop(24);
             int stockBtnW = (stockRow.getWidth() - 8) / kStockCount;
             for (int i = 0; i < kStockCount; ++i)
             {
@@ -737,10 +875,10 @@ public:
                 if (i < kStockCount - 1) stockRow.removeFromLeft(4);
             }
         }
-        leftCol.removeFromTop(6);
-        morphTypeBox.setBounds(leftCol.removeFromTop(22));
-        leftCol.removeFromTop(4);
-        applyMorphBtn.setBounds(leftCol.removeFromTop(24));
+        stockSection.removeFromTop(6);
+        morphTypeBox.setBounds(stockSection.removeFromTop(22));
+        stockSection.removeFromTop(4);
+        applyMorphBtn.setBounds(stockSection.removeFromTop(24));
 
         auto posRow = rightCol.removeFromBottom(20);
         rightCol.removeFromBottom(4);
@@ -778,10 +916,36 @@ public:
             {
                 double yVal = (numFrames == 1) ? 0.0 : (double)f / (double)(numFrames - 1);
                 float fMax = 0.0f;
+
+                // ★ Stock Morph モード中は数式パーサーではなく、stockMorphBaseBuffer から
+                //   Mod パイプライン (xReadExpr + postOpExprs) を通してサンプルする
+                const float* stockFramePtr = nullptr;
+                if (stockMorphActive && stockMorphBaseBuffer.getNumSamples() >= (f + 1) * frameSize)
+                    stockFramePtr = stockMorphBaseBuffer.getReadPointer(0) + (size_t)f * (size_t)frameSize;
+
                 for (int i = 0; i < frameSize; ++i)
                 {
                     double xVal = (double)i / (double)frameSize;
-                    double val = stepParser.evaluate(xVal, yVal);
+                    double val;
+
+                    if (stockFramePtr != nullptr)
+                    {
+                        double xRead = morphXReadParser.evaluate(xVal, yVal);
+                        xRead -= std::floor(xRead);
+                        double posF = xRead * (double)frameSize;
+                        int p0 = juce::jlimit(0, frameSize - 1, (int)posF);
+                        double frac = posF - (double)p0;
+                        int p1 = (p0 + 1) % frameSize;
+                        double v = (double)stockFramePtr[p0] * (1.0 - frac) + (double)stockFramePtr[p1] * frac;
+                        for (auto& pp : morphPostOpParsers)
+                            v = pp.evaluate(xVal, yVal, v);
+                        val = v;
+                    }
+                    else
+                    {
+                        val = stepParser.evaluate(xVal, yVal);
+                    }
+
                     if (std::isnan(val) || !std::isfinite(val)) val = 0.0;
                     float fVal = (float)val;
                     writePtr[f * frameSize + i] = fVal;
@@ -808,6 +972,14 @@ public:
 
     void generateWavetable(bool updateSynth = true)
     {
+        // ★ Stock Morph プレビュー中は、formulaEditor の中身は説明用コメントであって
+        //   数式ではないので、専用の経路（Mod パイプライン + stockMorphBaseBuffer）で生成する。
+        if (stockMorphActive)
+        {
+            generateStockMorphFinal(updateSynth);
+            return;
+        }
+
         juce::String formulaText = formulaEditor.getText().trim();
         if (formulaText.isEmpty())
         {
@@ -849,6 +1021,55 @@ public:
 
         isGenerating = true;
         startTimerHz(60); // 60Hz タイマーでステップ生成開始！
+    }
+
+    // ★ 追加: Stock Morph + Mod の「本生成」。Update Wavetable / Play Preview から呼ばれる。
+    //   Mod パイプラインを一度だけ構築し、あとは既存の timerCallback の isGenerating 経路
+    //   （プログレスバー・finishGenerationTask による正規化 + WAV書き出し + onFileGenerated）
+    //   をそのまま再利用する。
+    void generateStockMorphFinal(bool updateSynth)
+    {
+        if (stockMorphBaseBuffer.getNumSamples() < kFrameSize)
+        {
+            statusLabel.setColour(juce::Label::textColourId, juce::Colours::red);
+            statusLabel.setText("No Stock Morph data - click \"Apply Stock Morph\" first!", juce::dontSendNotification);
+            return;
+        }
+
+        std::array<int, FormulaGen::SLOT_COUNT> modType{};
+        std::array<double, FormulaGen::SLOT_COUNT> amt01{};
+        std::array<bool, FormulaGen::SLOT_COUNT> linkY{};
+        collectModSlotState(modType, amt01, linkY);
+        auto pipe = FormulaGen::buildModPipeline(modType, amt01, linkY);
+
+        morphXReadParser.setFormula(pipe.xReadExpr.toStdString());
+        morphPostOpParsers.clear();
+        morphPostOpParsers.reserve(pipe.postOpExprs.size());
+        for (auto& expr : pipe.postOpExprs)
+        {
+            FormulaParser p;
+            p.setFormula(expr.toStdString());
+            morphPostOpParsers.push_back(std::move(p));
+        }
+
+        shouldUpdateSynthOnComplete = updateSynth;
+        currentGenerationFrame = 0;
+        globalGenerationMax = 0.0f;
+        frameMaxes.assign(256, 0.0f);
+        generatedBuffer.setSize(1, 2048 * 256);
+        generatedBuffer.clear();
+
+        generationProgress = 0.0;
+        progressBar.setVisible(true);
+
+        statusLabel.setColour(juce::Label::textColourId, WTColors::babyBlue);
+        statusLabel.setText("Applying MOD to Stock Morph (2048x256)...", juce::dontSendNotification);
+        generateBtn.setEnabled(false);
+        saveBtn.setEnabled(false);
+        statusLabel.repaint();
+
+        isGenerating = true;
+        startTimerHz(60);
     }
 
     void finishGenerationTask()
@@ -1001,11 +1222,21 @@ private:
     static constexpr int kFrameSize = 2048;
     std::array<std::vector<float>, kStockCount> stockWaves;
     std::array<bool, kStockCount> stockFilled{ false, false, false };
-    std::array<juce::TextButton, kStockCount> stockBtns;
+    std::array<juce::String, kStockCount> stockFormulaText;
+    std::array<double, kStockCount> stockPosVal{ 0.0, 0.0, 0.0 };
+    std::array<StockButton, kStockCount> stockBtns;
     juce::Label stockSectionLabel;
     juce::ComboBox morphTypeBox;
     juce::TextButton applyMorphBtn;
     juce::dsp::FFT morphFFT{ 11 }; // 2048点 (= kFrameSize) の real-only FFT
+
+    // ★ 追加: Apply Stock Morph 後は、この「Mod (MOD) を適用できる状態」で
+    //   ミニスコープ側だけを軽量に更新する。本体シンセへ反映するのは
+    //   引き続き「Update Wavetable」ボタンを押したときだけ。
+    bool stockMorphActive = false;
+    juce::AudioBuffer<float> stockMorphBaseBuffer; // 256 x kFrameSize、Mod適用前の純粋なMorph結果
+    FormulaParser morphXReadParser;
+    std::vector<FormulaParser> morphPostOpParsers;
 
 public:
     std::function<void(double)> onPositionScrubbed;

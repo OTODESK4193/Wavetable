@@ -283,4 +283,101 @@ namespace FormulaGen
         result = result.removeCharacters(" \t\r\n");
         return result;
     }
+
+    // ==========================================================================
+    // ★ 追加: Stock Morph 用。generate() は「ベース数式の文字列」に対して {t}/{x} を
+    //   置換するが、Stock Morph にはベース数式が無く、代わりに保存済みサンプル配列を
+    //   読む。そこで pre-op（座標のワープ）を xReadExpr として、post-op（amp/shape/
+    //   mix/bitcrush）を "v"（前段の値）を変数として使う式の列として返す。
+    //   "v" は FormulaParser::evaluate(x,y,v) で束縛できる。
+    // ==========================================================================
+    struct ModPipeline
+    {
+        juce::String xReadExpr;                  // サンプル読み出し位置 (0..1, x,y の式)
+        std::vector<juce::String> postOpExprs;    // 順番に適用する v の変換式 (x,y,v の式)
+    };
+
+    inline ModPipeline buildModPipeline(const std::array<int, SLOT_COUNT>& modType,
+                                         const std::array<double, SLOT_COUNT>& amt01,
+                                         const std::array<bool, SLOT_COUNT>& linkY)
+    {
+        const auto& mods = modDb();
+        const juce::String PI2 = "6.28318530717958647692";
+
+        juce::String t_scale, t_add, x_shift;
+        juce::String x_warp_code = "{x}";
+
+        struct PostOp { bool isBitcrush; juce::String code; juce::String amt; juce::String step; };
+        std::vector<PostOp> postOps;
+
+        for (int i = 0; i < SLOT_COUNT; ++i)
+        {
+            int idx = modType[(size_t)i];
+            if (idx < 0 || idx >= (int)mods.size()) continue;
+            const ModDef& mod = mods[(size_t)idx];
+            juce::String type(mod.type);
+            if (type == "none") continue;
+
+            double rawVal = amt01[(size_t)i];
+            bool isLink = linkY[(size_t)i];
+            double maxVal = mod.maxVal != 0.0 ? mod.maxVal : 1.0;
+            double val = rawVal * maxVal;
+            if (val == 0.0) continue;
+
+            juce::String valStr = formatNum(val);
+            juce::String amtStr = isLink ? ("(" + valStr + "*y)") : valStr;
+
+            if (type == "time_scale")
+                t_scale += "*(1+" + amtStr + ")";
+            else if (type == "x_shift")
+                x_shift += "+" + amtStr;
+            else if (type == "x_warp")
+                x_warp_code = juce::String(mod.code).replace("{x}", x_warp_code).replace("{amt}", amtStr);
+            else if (type == "phase_add")
+            {
+                juce::String internal_t = "(x*" + PI2 + ")";
+                juce::String code = juce::String(mod.code).replace("{t}", internal_t).replace("{x}", "x").replace("{amt}", amtStr);
+                t_add += "+" + code;
+            }
+            else if (type == "bitcrush")
+            {
+                double q_static = 30.0 - (val * 28.0);
+                juce::String q_link = "(30-" + formatNum(val * 28.0) + "*y)";
+                juce::String step = isLink ? ("1/" + q_link) : formatNum(1.0 / q_static);
+                postOps.push_back({ true, {}, {}, step });
+            }
+            else if (type == "amp" || type == "shape" || type == "mix")
+            {
+                postOps.push_back({ false, mod.code, amtStr, {} });
+            }
+        }
+
+        juce::String x_fin_raw = (x_warp_code == "{x}") ? juce::String("x") : x_warp_code.replace("{x}", "x");
+        if (x_shift.isNotEmpty()) x_fin_raw = "(" + x_fin_raw + x_shift + ")";
+
+        juce::String t_fin = x_fin_raw + "*" + PI2 + t_scale;
+        if (t_add.isNotEmpty()) t_fin = "(" + t_fin + t_add + ")";
+
+        // Stock Morph は必ず配列参照なので、読み出し位置は常に 0..1 にラップしておく
+        juce::String x_fin_str = "mod(" + t_fin + "/" + PI2 + ",1)";
+
+        ModPipeline pipe;
+        pipe.xReadExpr = x_fin_str.removeCharacters(" \t\r\n");
+
+        for (auto& op : postOps)
+        {
+            juce::String expr;
+            if (op.isBitcrush)
+                expr = "(v)-mod((v)," + op.step + ")";
+            else
+                expr = juce::String(op.code)
+                           .replace("{v}", "(v)")
+                           .replace("{t}", t_fin)
+                           .replace("{x}", x_fin_str)
+                           .replace("{amt}", op.amt);
+            pipe.postOpExprs.push_back(expr.removeCharacters(" \t\r\n"));
+        }
+
+        return pipe;
+    }
 }

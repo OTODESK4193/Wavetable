@@ -34,6 +34,13 @@ public:
         }
     }
 
+    // ★ 追加: "v" 変数（前段の値）付きの評価。Stock Morph の MOD 後処理など、
+    //   数式ではなく既存のサンプル値を x/y と一緒に式へ渡したい場合に使う。
+    double evaluate(double xVal, double yVal, double vVal) {
+        v = vVal;
+        return evaluate(xVal, yVal);
+    }
+
     bool validate(std::string& outErrorMessage) {
         pos = 0;
         x = 0.0;
@@ -61,6 +68,7 @@ private:
     size_t pos = 0;
     double x = 0.0;
     double y = 0.0;
+    double v = 0.0; // ★ 追加: Stock Morph の MOD 後処理用（"v" = 前段の値）
 
     static inline double safeVal(double v) {
         return (std::isnan(v) || !std::isfinite(v)) ? 0.0 : v;
@@ -178,6 +186,7 @@ private:
 
             if (name == "x") return x;
             if (name == "y") return y;
+            if (name == "v") return v;
             if (name == "pi") return 3.14159265358979323846;
             if (name == "e") return 2.71828182845904523536;
             if (name == "tau") return 6.28318530717958647692;
