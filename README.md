@@ -21,9 +21,10 @@ At the core sits a single wavetable oscillator with three independent **Morph** 
 ### Wavetable Oscillator & Morph
 
 * **13 factory wavetables** (bass, growls, vocals, saws, digital/metallic shapes) loaded via drag-and-drop or the **WT BROWSE** panel; **◀ ▶** steps through the list, **RND** jumps to a random one.
+* **Formula Generator (Real-time Mathematical Wavetable Synthesizer)**: Built into the **WT BROWSE** panel, allowing custom wavetables to be built from math expressions. Supports advanced logic including **ternary operators (`? :`)**, **comparison operators (`<`, `>`, `<=`, `>=`, `==`, `!=`)**, and **logical operators (`&&`, `||`)**. Features **3 MOD slots** with 4-state link modes (**`x`** for phase slope, **`X`** for phase window × Pos link, **`y`** for static offset, **`Y`** for frame y-gradient) that dynamically inject modulation math into the formula with live mini-scope visualization and 1-click wavetable update / WAV export.
 * **3 independent Morph slots (A/B/C)**, each with **19 modes**: Bend, PWM, Sync, Mirror, Fold, Quantize, Saturate, Random Amp, Vocode, Harm Stretch, Spec Cut, Form Scale, Spec Blur, Odd/Even, Ring Lock, Harm Shift, Spec Gate, Spec Mirror. Every slot has its own AMOUNT and SHIFT.
 * **FM** with selectable modulator wave and continuous **FM RATIO** (phase-locked).
-* **5 detune-distribution modes** (Classic / Linear / Exp / Drift / Chorus) driving up to 12-voice unison, plus WIDTH and DRIFT (analog-style slow wander).
+* **High-power 5-mode unison/detune** (Classic / Linear / Exp / Drift / Chorus) up to 12 voices with **Hybrid Gain Compensation** (+3.5 dB boost at 12 voices), voice-scaled spread boost, and phase-cancellation prevention for massive super-saw and chorus soundscapes. Plus stereo WIDTH and slow analog DRIFT.
 * **Pitch envelope** (P.DECAY / P.TIME) for percussive pitch drop, independent of the amp envelope.
 * **Sub oscillator** (4 waves) with its own level/pitch, routable to its own bus.
 * **Distortion & Sine Shaper** (Drive, Shaper amount, bitcrush Rate/Bits) ahead of the filters.
@@ -297,7 +298,8 @@ cmake --build build --config Release
 
 ## Tips
 
-* **Fatten a bass patch:** turn on the Sub Oscillator, set Detune Mode to Exp with 4–6 voices, and route a slow MSEG to `FLT A: Cutoff`.
+* **Formula Wavetable Creation:** Open **WT BROWSE → Formula** mode. Try ternary conditional expressions like `x < 0.5 ? sin(t) : 0` (PWM Pulse Morph) or `abs(sin(t)) > 0.5 ? sgn(sin(t)) : sin(t)` (Threshold Clip). Toggle MOD slots to `X` mode for dynamic frame-scanning modulation!
+* **Fatten a bass patch:** turn on the Sub Oscillator, set Detune Mode to Exp with 4–6 voices (or 12 voices for max wall of sound), and route a slow MSEG to `FLT A: Cutoff`.
 * **Glassy pads:** Morph **Spec Gate** or **Odd/Even** with a slow LFO on Amount, paired with the **Glass Shimmer** Color IR.
 * **Metallic/bell tones:** Morph **Ring Lock** or **Harm Shift**, paired with the **Metallic Bar** or **Ring Sparkle** Color IR.
 * **Smoother modulation without changing the shape:** raise LFO **SMOOTH** instead of switching waveform — Random/Pulse turn into soft, rounded movement.

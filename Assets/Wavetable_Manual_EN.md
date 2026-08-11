@@ -70,7 +70,14 @@ Below that are **10 tabs**:
 
 ## 3. MAIN tab
 
-- **WAVETABLE**: LEVEL / POS / PITCH / P.DECAY / P.TIME (pitch envelope) / DRIFT / UNISON / DETUNE / WIDTH / FM AMT / FM RATIO / FM MOD wave / DET MODE (distribution algorithm)
+- **WT BROWSE / FORMULA Mode**:
+  - **Stock Wavetables**: Browse & load 13 factory wavetables via list or drag-and-drop.
+  - **Formula Mode (Mathematical Wavetable Synthesizer)**: Build 256-frame × 2048-sample custom wavetables from math expressions in real time.
+    - **Advanced Operator Support**: Fully supports arithmetic, trig functions, **ternary operators (`? :`)**, **comparison operators (`<`, `>`, `<=`, `>=`, `==`, `!=`)**, and **logical operators (`&&`, `||`)** for conditional waveform shaping (e.g., `x < 0.5 ? sin(t) : 0` for PWM pulse morph, clipping, and zone modulation).
+    - **3 MOD Slots (4-State Link)**: Toggle between **`x`** (phase slope), **`X`** (phase window × Pos link), **`y`** (static offset), and **`Y`** (frame y-gradient) modes to dynamically inject modulation into formulas.
+    - **Live Mini Scope & Wavetable Export**: Inspect waveform live, click "Update Wavetable" to send to synth engine, or click "Save as WAV..." to export.
+- **WAVETABLE**: LEVEL / POS / PITCH / P.DECAY / P.TIME (pitch envelope) / DRIFT / UNISON (up to 12 voices) / DETUNE / WIDTH / FM AMT / FM RATIO / FM MOD wave / DET MODE (5 distribution modes)
+  - **Hybrid Gain Compensation & Spread Boost**: Prevents volume loss at 12 voices (+3.5 dB output boost compared to legacy standard), with evenly spaced phase initialization to eliminate phase cancellation for massive super-saws.
 - **MORPH A / B / C**: mode combo (19 types) + AMOUNT + SHIFT, independent per slot
 - **DISTORTION & SHAPER**: Drive, Sine Shaper, bitcrush Rate/Bits
 - **AMP ENVELOPE**: A / D / S / R for the main amplitude

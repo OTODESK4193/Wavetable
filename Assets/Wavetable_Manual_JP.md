@@ -75,7 +75,14 @@ Color（IRベースの音色加工）・OTT + Soothe ダイナミクス・並べ
 
 ## 3. MAIN タブ
 
-- **WAVETABLE**：LEVEL / POS / PITCH / P.DECAY・P.TIME（ピッチエンベロープ）/ DRIFT / UNISON / DETUNE / WIDTH / FM AMT / FM RATIO / FM MOD 波形 / DET MODE（デチューンの分散方式）
+- **WT BROWSE / FORMULA モード**：
+  - **Stock Wavetable**：13種類のファクトリーウェーブテーブルのブラウズ・ドラッグ＆ドロップ読込。
+  - **Formula モード (数式波形生成器)**：数式を入力してオリジナルウェーブテーブル（256フレーム×2048サンプル）をリアルタイム生成。
+    - **高度な演算子に対応**：四則演算・三角関数に加えて、**三項演算子 (`? :`)**、**比較演算子 (`<`, `>`, `<=`, `>=`, `==`, `!=`)**、**論理演算子 (`&&`, `||`)** をフルサポート。`x < 0.5 ? sin(t) : 0` のような条件分岐波形やスライス・クリップ・PWM変調が記述可能。
+    - **MODスロット 3基 (4状態切替)**：変調スロットごとに `x`（位相傾き）, `X`（位相ウインドウ×Pos連動）, `y`（固定値）, `Y`（Y軸フレーム傾き）の4モードを装備。数式に動的にモジュレーション項を合成。
+    - **リアルタイムスコープ & WAV出力**：ミニスコープで波形を確認し、「Update Wavetable」で本体オシレーターへ即時反映、「Save as WAV...」でWAV保存が可能。
+- **WAVETABLE**：LEVEL / POS / PITCH / P.DECAY・P.TIME（ピッチエンベロープ）/ DRIFT / UNISON（最大12ボイス）/ DETUNE / WIDTH / FM AMT / FM RATIO / FM MOD 波形 / DET MODE（デチューンの分散方式 5種）
+  - **ハイブリッド音量補償 & デチューンブースト**：12ボイス使用時でも音量が痩せず（従来比+3.5dB）、位相打ち消しを防ぐ等間隔スプレッド初期化とボイス数スケーリングにより、重厚で迫力のあるスーパーソウ/コーラスサウンドを出力。
 - **MORPH A・B・C**：モードコンボ（19種）+ AMOUNT + SHIFT。各スロット独立
 - **DISTORTION & SHAPER**：Drive / Sine Shaper / ビットクラッシュ（Rate・Bits）
 - **AMP ENVELOPE**：音量の A / D / S / R
