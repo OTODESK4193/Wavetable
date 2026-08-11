@@ -560,7 +560,7 @@ void WavetableAudioProcessorEditor::paint(juce::Graphics& g)
 
     g.setColour(WTColors::textDim);
     g.setFont(juce::Font(juce::FontOptions(11.0f)));
-    g.drawText("OTODESK  |  Polyphonic Wavetable Synthesizer", 22, 40, 420, 14,
+    g.drawText("OTODESK  |  Polyphonic Wavetable Synthesizer  |  Wavetable v1.0.0", 22, 40, 520, 14,
                juce::Justification::centredLeft);
 
     // 現在のウェーブテーブル名
