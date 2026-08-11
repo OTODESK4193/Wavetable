@@ -135,6 +135,15 @@ public:
         formulaEditor.setColour(juce::TextEditor::focusedOutlineColourId, WTColors::mint);
         formulaEditor.setTextToShowWhenEmpty("Formula will appear here...", WTColors::textDim);
 
+        // ★ 追加: 数式エリア左上の再計算ボタン。数式テキストを手動編集した後に押すと
+        //   ミニスコープ（プレビュー波形）だけをその場で軽量に再計算する。
+        //   実際にシンセへ反映するのは引き続き「Update Wavetable」ボタンの役目。
+        addAndMakeVisible(recalcBtn);
+        recalcBtn.setButtonText(juce::String::fromUTF8("\xE2\x9F\xB3 Recalc"));
+        recalcBtn.setColour(juce::TextButton::buttonColourId, WTColors::knobTrack);
+        recalcBtn.setTooltip("Manually edited the formula text? Click to re-evaluate the preview.");
+        recalcBtn.onClick = [this] { recalculateFromEditorText(); };
+
         addAndMakeVisible(generateBtn);
         generateBtn.setColour(juce::TextButton::buttonColourId, WTColors::mint.withMultipliedBrightness(0.45f));
         generateBtn.onClick = [this] { generateWavetable(); };
@@ -297,6 +306,44 @@ public:
         }
     }
 
+    // ★ 追加: 数式エリアの再計算ボタン用。エディタ内のテキストをマニュアルで
+    //   数字などを書き換えた後に押すと、その内容をそのまま検証してミニスコープに反映する。
+    void recalculateFromEditorText()
+    {
+        juce::String formulaText = formulaEditor.getText().trim();
+        if (formulaText.isEmpty())
+        {
+            statusLabel.setColour(juce::Label::textColourId, juce::Colours::red);
+            statusLabel.setText("Formula is empty!", juce::dontSendNotification);
+            return;
+        }
+
+        FormulaParser testParser;
+        if (!testParser.setFormula(formulaText.toStdString()))
+        {
+            statusLabel.setColour(juce::Label::textColourId, juce::Colours::red);
+            statusLabel.setText("Invalid formula string!", juce::dontSendNotification);
+            return;
+        }
+
+        std::string err;
+        if (!testParser.validate(err))
+        {
+            statusLabel.setColour(juce::Label::textColourId, juce::Colours::red);
+            statusLabel.setText("Parser Error: " + juce::String(err), juce::dontSendNotification);
+            return;
+        }
+
+        currentFormulaText = formulaText;
+        refreshMiniScopeFromPosition();
+
+        statusLabel.setColour(juce::Label::textColourId, WTColors::mint);
+        statusLabel.setText("Recalculated preview from edited formula.", juce::dontSendNotification);
+
+        if (previewSoundBtn.getToggleState() && !isGenerating)
+            generateWavetable(false);
+    }
+
     // ★ Positionスライダーの現在値でミニスコープを更新する
     void refreshMiniScopeFromPosition()
     {
@@ -370,6 +417,9 @@ public:
 
         area.removeFromBottom(6);
         auto formulaArea = area.removeFromBottom(juce::jmax(46, area.getHeight() / 4));
+        auto formulaHeader = formulaArea.removeFromTop(20);
+        recalcBtn.setBounds(formulaHeader.removeFromLeft(90).reduced(1));
+        formulaArea.removeFromTop(2);
         formulaEditor.setBounds(formulaArea);
 
         area.removeFromBottom(6);
@@ -622,6 +672,7 @@ public:
 
 private:
     juce::TextEditor formulaEditor;
+    juce::TextButton recalcBtn;
     juce::TextButton generateBtn{ "Update Wavetable" };
     juce::TextButton saveBtn{ "Save as WAV..." };
     juce::TextButton previewSoundBtn{ juce::String::fromUTF8("\xE2\x96\xB6 Play Preview") };
