@@ -449,8 +449,10 @@ public:
                     phases[b][i] = 0.0f;
                 }
                 else {
-                    // ステレオ広がり用のデチューンボイスのみ初期位相をランダム化し、コーラス感と広がりを確保
-                    phases[b][i] = random.nextFloat();
+                    // ★ 等間隔位相スプレッド + ランダム揺らぎ: 位相打ち消しを防ぎつつ自然なコーラス感を維持
+                    float basePhase = (float)vIdx / (float)unisonCount;
+                    phases[b][i] = basePhase + random.nextFloat() * 0.15f;
+                    phases[b][i] -= std::floor(phases[b][i]);
                 }
             }
         }
@@ -1292,7 +1294,9 @@ private:
     float detunePosition(int vIdx) const noexcept
     {
         const float sign = (vIdx % 2 == 0) ? -1.0f : 1.0f;
-        const float classicScale = 0.15f + 0.1f * static_cast<float>(vIdx / 2);
+        // ★ ボイス数が多いときに外側のペアをさらに広げるブースト係数
+        const float spreadBoost = 1.0f + 0.15f * juce::jmax(0, unisonCount - 4);
+        const float classicScale = (0.15f + 0.1f * static_cast<float>(vIdx / 2)) * spreadBoost;
         const int   spread = juce::jmax(1, unisonCount - 1);
 
         switch (detuneMode)
@@ -1339,7 +1343,11 @@ private:
 
     // ---- Detune 比率 + 音量正規化（unisonCount / detuneAmount / detuneMode に依存）----
     void recalcRatios() {
-        const float norm = 1.0f / std::sqrt((float)unisonCount);
+        // ★ ハイブリッド音量補償: 相関信号と非相関信号の中間で正規化し迫力を確保
+        constexpr float blend = 0.4f;
+        const float normCorr   = 1.0f / (float)unisonCount;
+        const float normUncorr = 1.0f / std::sqrt((float)unisonCount);
+        const float norm = normCorr + blend * (normUncorr - normCorr);
         const float cents = juce::jlimit(0.0f, 1.0f, detuneAmount) * kDetuneMaxCents;
 
         for (int b = 0; b < MaxBlocks; ++b) {
@@ -1424,7 +1432,8 @@ private:
         if (cents <= 0.0001f) return 0.0f;
 
         const float sign = (vIdx % 2 == 0) ? -1.0f : 1.0f;
-        const float classicScale = 0.15f + 0.1f * static_cast<float>(vIdx / 2);
+        const float spreadBoost = 1.0f + 0.15f * juce::jmax(0, unisonCount - 4);
+        const float classicScale = (0.15f + 0.1f * static_cast<float>(vIdx / 2)) * spreadBoost;
         float deltaP = 0.0f;
 
         if (detuneMode == 3) // Drift: ランダムウォークで比率が揺らぐ (アナログVCO風)
