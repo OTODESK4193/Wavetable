@@ -90,7 +90,98 @@ private:
         }
     }
 
+    char peekAhead(size_t offset = 0) const {
+        if (pos + offset < formula.length()) return formula[pos + offset];
+        return '\0';
+    }
+
     double parseExpression() {
+        return parseTernary();
+    }
+
+    double parseTernary() {
+        double cond = parseLogicalOr();
+        if (peek() == '?') {
+            consume('?');
+            double trueVal = parseTernary();
+            consume(':');
+            double falseVal = parseTernary();
+            return (std::abs(cond) > 1e-9) ? trueVal : falseVal;
+        }
+        return cond;
+    }
+
+    double parseLogicalOr() {
+        double result = parseLogicalAnd();
+        while (peek() == '|' && peekAhead(1) == '|') {
+            consume('|'); consume('|');
+            double right = parseLogicalAnd();
+            result = (std::abs(result) > 1e-9 || std::abs(right) > 1e-9) ? 1.0 : 0.0;
+        }
+        return result;
+    }
+
+    double parseLogicalAnd() {
+        double result = parseEquality();
+        while (peek() == '&' && peekAhead(1) == '&') {
+            consume('&'); consume('&');
+            double right = parseEquality();
+            result = (std::abs(result) > 1e-9 && std::abs(right) > 1e-9) ? 1.0 : 0.0;
+        }
+        return result;
+    }
+
+    double parseEquality() {
+        double result = parseRelational();
+        while (true) {
+            if (peek() == '=' && peekAhead(1) == '=') {
+                consume('='); consume('=');
+                double right = parseRelational();
+                result = (std::abs(result - right) < 1e-9) ? 1.0 : 0.0;
+            }
+            else if (peek() == '!' && peekAhead(1) == '=') {
+                consume('!'); consume('=');
+                double right = parseRelational();
+                result = (std::abs(result - right) >= 1e-9) ? 1.0 : 0.0;
+            }
+            else {
+                break;
+            }
+        }
+        return result;
+    }
+
+    double parseRelational() {
+        double result = parseAdditive();
+        while (true) {
+            if (peek() == '<' && peekAhead(1) == '=') {
+                consume('<'); consume('=');
+                double right = parseAdditive();
+                result = (result <= right + 1e-9) ? 1.0 : 0.0;
+            }
+            else if (peek() == '>' && peekAhead(1) == '=') {
+                consume('>'); consume('=');
+                double right = parseAdditive();
+                result = (result >= right - 1e-9) ? 1.0 : 0.0;
+            }
+            else if (peek() == '<') {
+                consume('<');
+                double right = parseAdditive();
+                result = (result < right) ? 1.0 : 0.0;
+            }
+            else if (peek() == '>') {
+                consume('>');
+                double right = parseAdditive();
+                result = (result > right) ? 1.0 : 0.0;
+            }
+            else {
+                break;
+            }
+        }
+        return result;
+    }
+
+    double parseAdditive() {
         double result = parseTerm();
         while (true) {
             char c = peek();

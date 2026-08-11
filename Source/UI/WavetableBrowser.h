@@ -129,12 +129,16 @@ public:
             s.modBox.setTooltip(FormulaGen::modDb()[0].desc);
             s.modBox.onChange = [this, i] { onModSlotChanged(i); };
 
-            addAndMakeVisible(s.linkToggle);
-            s.linkToggle.setButtonText("Y");
-            s.linkToggle.setToggleState(true, juce::dontSendNotification);
-            s.linkToggle.setColour(juce::ToggleButton::textColourId, WTColors::textDim);
-            s.linkToggle.setTooltip("LINK Y: amount follows the frame position (Y)");
-            s.linkToggle.onClick = [this] { refreshModPreview(); };
+            addAndMakeVisible(s.linkBtn);
+            s.linkMode = FormulaGen::LinkMode::LinkY_On;
+            updateLinkButtonUI(s);
+            s.linkBtn.onClick = [this, &s]
+            {
+                int current = static_cast<int>(s.linkMode);
+                s.linkMode = static_cast<FormulaGen::LinkMode>((current + 1) % 4);
+                updateLinkButtonUI(s);
+                refreshModPreview();
+            };
 
             addAndMakeVisible(s.amtSlider);
             s.amtSlider.setSliderStyle(juce::Slider::LinearHorizontal);
@@ -331,14 +335,14 @@ public:
     // ★ 追加: 現在の3つの Mod スロットの状態をまとめて取り出す
     void collectModSlotState(std::array<int, FormulaGen::SLOT_COUNT>& modType,
                               std::array<double, FormulaGen::SLOT_COUNT>& amt01,
-                              std::array<bool, FormulaGen::SLOT_COUNT>& linkY)
+                              std::array<FormulaGen::LinkMode, FormulaGen::SLOT_COUNT>& linkMode)
     {
         for (int i = 0; i < FormulaGen::SLOT_COUNT; ++i)
         {
             auto& s = slots[(size_t)i];
             modType[(size_t)i] = juce::jmax(0, s.modBox.getSelectedItemIndex());
             amt01[(size_t)i] = s.amtSlider.getValue() / 100.0;
-            linkY[(size_t)i] = s.linkToggle.getToggleState();
+            linkMode[(size_t)i] = s.linkMode;
         }
     }
 
@@ -366,10 +370,10 @@ public:
 
         std::array<int, FormulaGen::SLOT_COUNT> modType{};
         std::array<double, FormulaGen::SLOT_COUNT> amt01{};
-        std::array<bool, FormulaGen::SLOT_COUNT> linkY{};
-        collectModSlotState(modType, amt01, linkY);
+        std::array<FormulaGen::LinkMode, FormulaGen::SLOT_COUNT> linkMode{};
+        collectModSlotState(modType, amt01, linkMode);
 
-        juce::String result = FormulaGen::generate(baseFormula, modType, amt01, linkY);
+        juce::String result = FormulaGen::generate(baseFormula, modType, amt01, linkMode);
         currentFormulaText = result;
         formulaEditor.setText(result, juce::dontSendNotification);
         refreshMiniScopeFromPosition();
@@ -713,9 +717,9 @@ public:
 
         std::array<int, FormulaGen::SLOT_COUNT> modType{};
         std::array<double, FormulaGen::SLOT_COUNT> amt01{};
-        std::array<bool, FormulaGen::SLOT_COUNT> linkY{};
-        collectModSlotState(modType, amt01, linkY);
-        auto pipe = FormulaGen::buildModPipeline(modType, amt01, linkY);
+        std::array<FormulaGen::LinkMode, FormulaGen::SLOT_COUNT> linkMode{};
+        collectModSlotState(modType, amt01, linkMode);
+        auto pipe = FormulaGen::buildModPipeline(modType, amt01, linkMode);
 
         FormulaParser xReadParser;
         xReadParser.setFormula(pipe.xReadExpr.toStdString());
@@ -874,7 +878,7 @@ public:
             int mBoxW = (slotRow.getWidth() - 4) / 2; // 横幅1/2
             s.modBox.setBounds(slotRow.removeFromLeft(mBoxW));
             slotRow.removeFromLeft(4);
-            s.linkToggle.setBounds(slotRow.removeFromLeft(36)); // "Y" トグル
+            s.linkBtn.setBounds(slotRow.removeFromLeft(36)); // 4状態リンクボタン (x, X, y, Y)
             slotRow.removeFromLeft(4);
             s.amtSlider.setBounds(slotRow); // 残りスライダー
             leftCol.removeFromTop(3);
@@ -1063,9 +1067,9 @@ public:
 
         std::array<int, FormulaGen::SLOT_COUNT> modType{};
         std::array<double, FormulaGen::SLOT_COUNT> amt01{};
-        std::array<bool, FormulaGen::SLOT_COUNT> linkY{};
-        collectModSlotState(modType, amt01, linkY);
-        auto pipe = FormulaGen::buildModPipeline(modType, amt01, linkY);
+        std::array<FormulaGen::LinkMode, FormulaGen::SLOT_COUNT> linkMode{};
+        collectModSlotState(modType, amt01, linkMode);
+        auto pipe = FormulaGen::buildModPipeline(modType, amt01, linkMode);
 
         morphXReadParser.setFormula(pipe.xReadExpr.toStdString());
         morphPostOpParsers.clear();
@@ -1237,10 +1241,38 @@ private:
     struct ModSlot
     {
         juce::ComboBox modBox;
-        juce::ToggleButton linkToggle;
+        juce::TextButton linkBtn;
+        FormulaGen::LinkMode linkMode = FormulaGen::LinkMode::LinkY_On;
         juce::Slider amtSlider;
     };
     std::array<ModSlot, FormulaGen::SLOT_COUNT> slots;
+
+    void updateLinkButtonUI(ModSlot& s)
+    {
+        switch (s.linkMode)
+        {
+            case FormulaGen::LinkMode::LinkX_Off:
+                s.linkBtn.setButtonText("x");
+                s.linkBtn.setColour(juce::TextButton::buttonColourId, WTColors::knobTrack);
+                s.linkBtn.setTooltip("LINK x (Off / Dark): Linear modulation across phase (x). Click to cycle (x -> X -> y -> Y)");
+                break;
+            case FormulaGen::LinkMode::LinkX_On:
+                s.linkBtn.setButtonText("X");
+                s.linkBtn.setColour(juce::TextButton::buttonColourId, WTColors::mint.withMultipliedBrightness(0.65f));
+                s.linkBtn.setTooltip("LINK X (ON / Lit): Windowed modulation in phase center (sin(x*pi)). Click to cycle (x -> X -> y -> Y)");
+                break;
+            case FormulaGen::LinkMode::LinkY_Off:
+                s.linkBtn.setButtonText("y");
+                s.linkBtn.setColour(juce::TextButton::buttonColourId, WTColors::knobTrack);
+                s.linkBtn.setTooltip("LINK y (Off / Dark): Static modulation value. Click to cycle (x -> X -> y -> Y)");
+                break;
+            case FormulaGen::LinkMode::LinkY_On:
+                s.linkBtn.setButtonText("Y");
+                s.linkBtn.setColour(juce::TextButton::buttonColourId, WTColors::mint.withMultipliedBrightness(0.65f));
+                s.linkBtn.setTooltip("LINK Y (ON / Lit): Modulation scales with wavetable frame position (y). Click to cycle (x -> X -> y -> Y)");
+                break;
+        }
+    }
 
     // ★ 追加: STOCK / MORPH セクション
     static constexpr int kStockCount = 3;

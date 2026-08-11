@@ -36,6 +36,14 @@ namespace FormulaGen
         const char* desc;
     };
 
+    enum class LinkMode
+    {
+        LinkX_Off, // "x" (小文字, 消灯): X軸リニアグラデーション (amt * x)
+        LinkX_On,  // "X" (大文字, 点灯): X軸ウインドウモジュレーション (amt * sin(x * pi))
+        LinkY_Off, // "y" (小文字, 消灯): 固定モジュレーション (amt)
+        LinkY_On   // "Y" (大文字, 点灯): Y軸フレームグラデーション (amt * y)
+    };
+
     static constexpr int SLOT_COUNT = 3;
 
     inline const std::vector<WaveCategory>& waveDb()
@@ -46,6 +54,10 @@ namespace FormulaGen
                 { "Sine -> Saw -> Fold", "lerp(sin({t}),1-2*{x},min(1,y*2))*(1-step(.5,y))+sin((1-2*{x})*(1+(y-.5)*8))*step(.5,y)", "Morphs from Sine to Moog Saw to Wavefolder distortion." },
                 { "Pulse -> PWM -> Sync", "sgn(sin({t}+y*3.14))*(1-step(.7,y))+(sin(10*{t}*(1+y*3))*(1-cos({t}))/2)*step(.7,y)", "Pulse width modulation morphing into windowed sync." },
                 { "Additive Sub Sweep", "sin({t})+y*.5*sin(2*{t})+pow(y,2)*.3*sin(3*{t})+pow(y,3)*.2*sin(4*{t})", "Harmonics 1 to 4 build up smoothly across WT position." },
+                { "PWM Pulse Morph", "x<(0.05+0.9*y)?1:-1", "PWM pulse wave morphing duty cycle continuously across Pos." },
+                { "Sliced Wave", "x<y?sin({t}):0", "Waveform sliced off as Pos increases." },
+                { "Threshold Clip", "abs(sin({t}))>(1-y*.9)?sgn(sin({t})):sin({t})", "Dynamic peak clipping across Pos using conditional logic." },
+                { "Split Dual Tone", "x<.5?sin({t}):sin({t}*(1+4*y))", "Dual-tone split wave; second half harmonics grow with Pos." },
             }},
             { "Analog / Basic", {
                 { "Pure Sine",     "sin({t})",                              "Pure sine wave. Sub bass / FM base." },
@@ -174,6 +186,10 @@ namespace FormulaGen
             { "Asym Push",   "shape",      "{v}+{amt}*.5*pow({v},2)",                1,  false, "Asymmetric distortion" },
             { "Gate Dist",   "shape",      "{v}*max(sgn(abs({v})-{amt}*.5),0)",      1,  false, "Low-level cut" },
             { "Invert",      "shape",      "{v}*(1-2*{amt})",                        1,  false, "Phase invert" },
+            { "Gate Cut",    "shape",      "abs({v})>{amt}*.8?{v}:0",                1,  false, "Noise gate / amplitude cut via conditional logic" },
+            { "Hard Limiter","shape",      "{v}>(1-{amt}*.8)?(1-{amt}*.8):({v}<-(1-{amt}*.8)?-(1-{amt}*.8):{v})", 1, false, "Hard ceiling limiter" },
+            { "Zone Mod",    "shape",      "(x>.25&&x<.75)?{v}*(1+{amt}*2):{v}",     1,  false, "Mid-cycle 50% zone focus mod" },
+            { "Wavefolder",  "shape",      "sin({v}*(1+{amt}*8))",                   3,  false, "Serge/West-coast wavefolder" },
         };
         return db;
     }
@@ -194,11 +210,11 @@ namespace FormulaGen
 
     // modType[i]  : index into modDb() (0 = None)
     // amt01[i]    : slider value 0.0-1.0 (rawVal)
-    // linkY[i]    : whether LINK Y (follow frame position) is enabled
+    // linkMode[i] : LinkMode enum (LinkX_Off, LinkX_On, LinkY_Off, LinkY_On)
     inline juce::String generate(const juce::String& baseFormulaIn,
                                   const std::array<int, SLOT_COUNT>& modType,
                                   const std::array<double, SLOT_COUNT>& amt01,
-                                  const std::array<bool, SLOT_COUNT>& linkY)
+                                  const std::array<LinkMode, SLOT_COUNT>& linkMode)
     {
         const auto& mods = modDb();
         const juce::String PI2 = "6.28318530717958647692";
@@ -218,13 +234,19 @@ namespace FormulaGen
             if (type == "none") continue;
 
             double rawVal = amt01[(size_t)i];
-            bool isLink = linkY[(size_t)i];
             double maxVal = mod.maxVal != 0.0 ? mod.maxVal : 1.0;
             double val = rawVal * maxVal;
             if (val == 0.0) continue;
 
             juce::String valStr = formatNum(val);
-            juce::String amtStr = isLink ? ("(" + valStr + "*y)") : valStr;
+            juce::String amtStr;
+            switch (linkMode[(size_t)i])
+            {
+                case LinkMode::LinkX_Off: amtStr = "(" + valStr + "*x*y)"; break;
+                case LinkMode::LinkX_On:  amtStr = "(" + valStr + "*sin(x*3.14159265358979323846)*y)"; break;
+                case LinkMode::LinkY_Off: amtStr = valStr; break;
+                case LinkMode::LinkY_On:  amtStr = "(" + valStr + "*y)"; break;
+            }
 
             if (type == "time_scale")
                 t_scale += "*(1+" + amtStr + ")";
@@ -240,9 +262,10 @@ namespace FormulaGen
             }
             else if (type == "bitcrush")
             {
+                bool isLinkY = (linkMode[(size_t)i] == LinkMode::LinkY_On);
                 double q_static = 30.0 - (val * 28.0);
                 juce::String q_link = "(30-" + formatNum(val * 28.0) + "*y)";
-                juce::String step = isLink ? ("1/" + q_link) : formatNum(1.0 / q_static);
+                juce::String step = isLinkY ? ("1/" + q_link) : formatNum(1.0 / q_static);
                 postOps.push_back({ true, {}, {}, step });
             }
             else if (type == "amp" || type == "shape" || type == "mix")
@@ -284,13 +307,18 @@ namespace FormulaGen
         return result;
     }
 
-    // ==========================================================================
-    // ★ 追加: Stock Morph 用。generate() は「ベース数式の文字列」に対して {t}/{x} を
-    //   置換するが、Stock Morph にはベース数式が無く、代わりに保存済みサンプル配列を
-    //   読む。そこで pre-op（座標のワープ）を xReadExpr として、post-op（amp/shape/
-    //   mix/bitcrush）を "v"（前段の値）を変数として使う式の列として返す。
-    //   "v" は FormulaParser::evaluate(x,y,v) で束縛できる。
-    // ==========================================================================
+    // Overload for backward compatibility
+    inline juce::String generate(const juce::String& baseFormulaIn,
+                                  const std::array<int, SLOT_COUNT>& modType,
+                                  const std::array<double, SLOT_COUNT>& amt01,
+                                  const std::array<bool, SLOT_COUNT>& linkY)
+    {
+        std::array<LinkMode, SLOT_COUNT> modes;
+        for (size_t i = 0; i < SLOT_COUNT; ++i)
+            modes[i] = linkY[i] ? LinkMode::LinkY_On : LinkMode::LinkY_Off;
+        return generate(baseFormulaIn, modType, amt01, modes);
+    }
+
     struct ModPipeline
     {
         juce::String xReadExpr;                  // サンプル読み出し位置 (0..1, x,y の式)
@@ -299,7 +327,7 @@ namespace FormulaGen
 
     inline ModPipeline buildModPipeline(const std::array<int, SLOT_COUNT>& modType,
                                          const std::array<double, SLOT_COUNT>& amt01,
-                                         const std::array<bool, SLOT_COUNT>& linkY)
+                                         const std::array<LinkMode, SLOT_COUNT>& linkMode)
     {
         const auto& mods = modDb();
         const juce::String PI2 = "6.28318530717958647692";
@@ -319,13 +347,19 @@ namespace FormulaGen
             if (type == "none") continue;
 
             double rawVal = amt01[(size_t)i];
-            bool isLink = linkY[(size_t)i];
             double maxVal = mod.maxVal != 0.0 ? mod.maxVal : 1.0;
             double val = rawVal * maxVal;
             if (val == 0.0) continue;
 
             juce::String valStr = formatNum(val);
-            juce::String amtStr = isLink ? ("(" + valStr + "*y)") : valStr;
+            juce::String amtStr;
+            switch (linkMode[(size_t)i])
+            {
+                case LinkMode::LinkX_Off: amtStr = "(" + valStr + "*x*y)"; break;
+                case LinkMode::LinkX_On:  amtStr = "(" + valStr + "*sin(x*3.14159265358979323846)*y)"; break;
+                case LinkMode::LinkY_Off: amtStr = valStr; break;
+                case LinkMode::LinkY_On:  amtStr = "(" + valStr + "*y)"; break;
+            }
 
             if (type == "time_scale")
                 t_scale += "*(1+" + amtStr + ")";
@@ -341,9 +375,10 @@ namespace FormulaGen
             }
             else if (type == "bitcrush")
             {
+                bool isLinkY = (linkMode[(size_t)i] == LinkMode::LinkY_On);
                 double q_static = 30.0 - (val * 28.0);
                 juce::String q_link = "(30-" + formatNum(val * 28.0) + "*y)";
-                juce::String step = isLink ? ("1/" + q_link) : formatNum(1.0 / q_static);
+                juce::String step = isLinkY ? ("1/" + q_link) : formatNum(1.0 / q_static);
                 postOps.push_back({ true, {}, {}, step });
             }
             else if (type == "amp" || type == "shape" || type == "mix")
@@ -368,10 +403,10 @@ namespace FormulaGen
         {
             juce::String expr;
             if (op.isBitcrush)
-                expr = "(v)-mod((v)," + op.step + ")";
+                expr = "v-mod(v," + op.step + ")";
             else
                 expr = juce::String(op.code)
-                           .replace("{v}", "(v)")
+                           .replace("{v}", "v")
                            .replace("{t}", t_fin)
                            .replace("{x}", x_fin_str)
                            .replace("{amt}", op.amt);
