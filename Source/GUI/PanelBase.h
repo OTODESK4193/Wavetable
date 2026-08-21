@@ -119,7 +119,7 @@ namespace WTUI
 
         // --- 半音 ---
         if (id == "osc_pitch" || id == "osc_pdecay_amt"
-            || id == "sub_pitch" || id == "m_pitch")
+            || id == "sub_pitch" || id == "m_pitch" || id == "m_pb")
             return Unit::Semitone;
 
         // --- セント（0..1 を 0..100 cent としてマッピングしている） ---

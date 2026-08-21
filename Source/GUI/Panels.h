@@ -64,8 +64,8 @@ private:
     juce::Label ampAL, ampDL, ampSL, ampRL;
 
     // PERFORMANCE
-    ValueKnob gainK, mPitchK, polyK, velSensK, glideK, ceilK;
-    juce::Label gainL, mPitchL, polyL, velSensL, glideL, ceilL;
+    ValueKnob gainK, mPitchK, pbRangeK, polyK, velSensK, glideK, ceilK;
+    juce::Label gainL, mPitchL, pbRangeL, polyL, velSensL, glideL, ceilL;
     GlowToggle legatoOn { "LEGATO" }, limitOn { "LIMITER" };
 
     // ==========================================================================

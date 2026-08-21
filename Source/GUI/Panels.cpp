@@ -121,6 +121,7 @@ MainPanel::MainPanel(juce::AudioProcessorValueTreeState& vts) : WTPanel(vts)
 
     addKnob(gainK,    gainL,    "GAIN",     "m_gain",     master);
     addKnob(mPitchK,  mPitchL,  "M.PITCH",  "m_pitch",    master);
+    addKnob(pbRangeK, pbRangeL, "BEND",     "m_pb",       master);
     addKnob(polyK,    polyL,    "POLY",     "max_voices", master);
     addKnob(velSensK, velSensL, "VEL.SENS", "m_velsens",  master);
     addKnob(glideK,   glideL,   "GLIDE",    "m_glide",    master);
@@ -245,6 +246,7 @@ void MainPanel::resized()
     int px = 390;
     placeKnob(gainK,    gainL,    px, r4); px += kKnobW;
     placeKnob(mPitchK,  mPitchL,  px, r4); px += kKnobW;
+    placeKnob(pbRangeK, pbRangeL, px, r4); px += kKnobW;
     placeKnob(polyK,    polyL,    px, r4); px += kKnobW;
     placeKnob(velSensK, velSensL, px, r4); px += kKnobW;
     placeKnob(glideK,   glideL,   px, r4); px += kKnobW;

@@ -45,6 +45,7 @@ WavetableAudioProcessor::WavetableAudioProcessor()
     pDrive = apvts.getRawParameterValue("dist_drive"); pShpAmt = apvts.getRawParameterValue("shp_amt"); pShpRate = apvts.getRawParameterValue("shp_rate"); pShpBit = apvts.getRawParameterValue("shp_bit");
     pGain = apvts.getRawParameterValue("m_gain"); pGlide = apvts.getRawParameterValue("m_glide"); pLegato = apvts.getRawParameterValue("m_legato");
     pMasterPitch = apvts.getRawParameterValue("m_pitch"); // ★①マスターピッチ
+    pPb = apvts.getRawParameterValue("m_pb"); // ★ピッチベンドレンジ
     pScaleOn = apvts.getRawParameterValue("scale_on");
     pScaleKey = apvts.getRawParameterValue("scale_key");
     pScaleType = apvts.getRawParameterValue("scale_type");
@@ -149,6 +150,7 @@ WavetableAudioProcessor::WavetableAudioProcessor()
     vp.pDstOsc = pRouteOsc[0]; vp.pDstSub = pRouteSub[0];
     vp.pFltOsc = pRouteOsc[1]; vp.pFltSub = pRouteSub[1];
     vp.pMasterPitch = pMasterPitch; // ★①マスターピッチ
+    vp.pPitchBendSt = &pitchBendSemitones; // ★ピッチベンドセミトーン値
     vp.pScaleOn = pScaleOn; vp.pScaleKey = pScaleKey; vp.pScaleType = pScaleType;
     vp.pVelSens = pVelSens;         // ★Velocity感度
     vp.pFmRatio = pFmRatio; vp.pVelSmooth = pVelSmooth; vp.pVelGateN = pVelGateN; vp.pVelGateSmooth = pVelGateSmooth; vp.pTrigRanSmooth = pTrigRanSmooth;
@@ -328,7 +330,7 @@ juce::AudioProcessorValueTreeState::ParameterLayout WavetableAudioProcessor::cre
     auto glideRange = juce::NormalisableRange<float>(0.0f, 1000.0f, 1.0f, 0.3f);
     params.push_back(std::make_unique<juce::AudioParameterFloat>("m_glide", "Glide", glideRange, 0.0f));
     params.push_back(std::make_unique<juce::AudioParameterBool>("m_legato", "Legato", false));
-    params.push_back(std::make_unique<juce::AudioParameterInt>("m_pb", "PB Range", 0, 24, 12));
+    params.push_back(std::make_unique<juce::AudioParameterInt>("m_pb", "PB Range", 0, 36, 12));
     // ★ Ver2.0: レンジを ±24 半音へ拡張
     params.push_back(std::make_unique<juce::AudioParameterFloat>("m_pitch", "Master Pitch", -24.0f, 24.0f, 0.0f));
 
@@ -1150,6 +1152,15 @@ void WavetableAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, juc
                 activeMidiNotes.erase(std::remove(activeMidiNotes.begin(), activeMidiNotes.end(), msg.getNoteNumber()), activeMidiNotes.end());
             }
             voiceManager.noteOff(msg.getNoteNumber(), pLegato->load(std::memory_order_relaxed) > 0.5f);
+        }
+        else if (msg.isPitchWheel()) {
+            // ★ ピッチベンド: 14-bit値 (0..16383, center=8192) をセミトーン値に変換
+            const int wheelVal = msg.getPitchWheelValue();
+            const float pbNorm = (wheelVal >= 8192)
+                               ? (wheelVal - 8192) / 8191.0f
+                               : (wheelVal - 8192) / 8192.0f;
+            const float pbRange = (pPb != nullptr) ? pPb->load(std::memory_order_relaxed) : 12.0f;
+            pitchBendSemitones.store(pbNorm * pbRange, std::memory_order_relaxed);
         }
     }
 

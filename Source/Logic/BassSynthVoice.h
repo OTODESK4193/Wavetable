@@ -41,6 +41,7 @@ struct VoiceParams {
     std::atomic<float>* pDstOsc = nullptr; std::atomic<float>* pDstSub = nullptr; // DIST / SHAPER
     std::atomic<float>* pFltOsc = nullptr; std::atomic<float>* pFltSub = nullptr; // FILTER A/B
     std::atomic<float>* pMasterPitch = nullptr; // ★①マスターピッチ(半音)
+    std::atomic<float>* pPitchBendSt = nullptr; // ★ピッチベンドセミトーン値(リアルタイム)
     std::atomic<float>* pScaleOn = nullptr;     // ★Ver2.0 スケール量子化
     std::atomic<float>* pScaleKey = nullptr;
     std::atomic<float>* pScaleType = nullptr;
@@ -869,8 +870,9 @@ public:
             else {
                 currentFrequency = targetFrequency;
             }
-            // ★①マスターピッチ(スムージング付き) + ★MasterPitch宛先(destMods[23], ±12半音=±1oct相当)
-            const float semiOffset = smoothedMasterPitch.getNextValue() + destMods[23] * 12.0f;
+            // ★①マスターピッチ(スムージング付き) + ★MasterPitch宛先(destMods[23], ±12半音=±1oct相当) + ★ピッチベンド
+            const float pbSt = (p.pPitchBendSt != nullptr) ? p.pPitchBendSt->load(std::memory_order_relaxed) : 0.0f;
+            const float semiOffset = smoothedMasterPitch.getNextValue() + destMods[23] * 12.0f + pbSt;
             float cf;
 
             if (scaleOn_)

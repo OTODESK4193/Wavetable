@@ -302,6 +302,8 @@ private:
     std::atomic<float>* pDrive = nullptr; std::atomic<float>* pShpAmt = nullptr; std::atomic<float>* pShpRate = nullptr; std::atomic<float>* pShpBit = nullptr;
     std::atomic<float>* pGain = nullptr; std::atomic<float>* pGlide = nullptr; std::atomic<float>* pLegato = nullptr;
     std::atomic<float>* pMasterPitch = nullptr; // ★①マスターピッチ
+    std::atomic<float>* pPb = nullptr;           // ★ピッチベンドレンジ(半音)
+    std::atomic<float>  pitchBendSemitones { 0.0f }; // ★リアルタイムPBセミトーン値
     std::atomic<float>* pScaleOn = nullptr; std::atomic<float>* pScaleKey = nullptr; std::atomic<float>* pScaleType = nullptr; // ★Ver2.0
     std::atomic<float>* pVelSens = nullptr;      // ★Velocity感度
     std::atomic<float>* pFmRatio = nullptr; std::atomic<float>* pVelSmooth = nullptr; std::atomic<float>* pVelGateN = nullptr; std::atomic<float>* pVelGateSmooth = nullptr; std::atomic<float>* pTrigRanSmooth = nullptr; // ★Config系
