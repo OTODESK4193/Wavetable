@@ -121,7 +121,6 @@ MainPanel::MainPanel(juce::AudioProcessorValueTreeState& vts) : WTPanel(vts)
 
     addKnob(gainK,    gainL,    "GAIN",     "m_gain",     master);
     addKnob(mPitchK,  mPitchL,  "M.PITCH",  "m_pitch",    master);
-    addKnob(pbRangeK, pbRangeL, "BEND",     "m_pb",       master);
     addKnob(vibK,     vibL,     "VIB",      "m_vib",      master);
     addKnob(polyK,    polyL,    "POLY",     "max_voices", master);
     addKnob(velSensK, velSensL, "VEL.SENS", "m_velsens",  master);
@@ -247,7 +246,6 @@ void MainPanel::resized()
     int px = 390;
     placeKnob(gainK,    gainL,    px, r4); px += kKnobW;
     placeKnob(mPitchK,  mPitchL,  px, r4); px += kKnobW;
-    placeKnob(pbRangeK, pbRangeL, px, r4); px += kKnobW;
     placeKnob(vibK,     vibL,     px, r4); px += kKnobW;
     placeKnob(polyK,    polyL,    px, r4); px += kKnobW;
     placeKnob(velSensK, velSensL, px, r4); px += kKnobW;
@@ -2166,10 +2164,14 @@ ConfigPanel::ConfigPanel(juce::AudioProcessorValueTreeState& vts) : WTPanel(vts)
     addKnob(velGateSmoothK, velGateSmoothL, "SMOOTH", "cfg_velgate_smooth",  mod);
     addKnob(trigRanSmoothK, trigRanSmoothL, "SMOOTH", "cfg_trigran_smooth",  mod);
 
+    // ★ PITCH BEND (UP / DOWN 独立設定)
+    auto master = [] { return WTColors::accentMaster; };
+    addKnob(pbUpK,   pbUpL,   "UP",   "m_pb_up",   master);
+    addKnob(pbDownK, pbDownL, "DOWN", "m_pb_down", master);
+
     // ★ Ver2.0: Uni/Bip は MATRIX のレーン毎設定へ移設したため CONFIG からは削除
 
     // ★ Ver2.0: Master Pitch のスケール量子化 (LIFT-X の ScaleQuantizer を完全移植)
-    auto master = [] { return WTColors::accentMaster; };
     scaleOn = std::make_unique<GlowToggle>("SCALE QUANTIZE");
     addToggle(*scaleOn, "scale_on", master);
 
@@ -2222,9 +2224,10 @@ void ConfigPanel::panelTimerTick()
 
 void ConfigPanel::paint(juce::Graphics& g)
 {
-    drawSection(g, "VELOCITY",  20,   6, 230, WTColors::accentMod);
-    drawSection(g, "VEL > N",  290,   6, 300, WTColors::accentMod);
-    drawSection(g, "TRIG.RAN", 630,   6, 230, WTColors::accentMod);
+    drawSection(g, "VELOCITY",   20, 6, 110, WTColors::accentMod);
+    drawSection(g, "VEL > N",   150, 6, 190, WTColors::accentMod);
+    drawSection(g, "TRIG.RAN",  360, 6, 110, WTColors::accentMod);
+    drawSection(g, "PITCH BEND", 490, 6, 190, WTColors::accentMaster);
     drawSection(g, "MASTER PITCH  /  SCALE QUANTIZE", 20, 132, 620, WTColors::accentMaster);
     drawSection(g, "APPEARANCE", 700, 132, 400, WTColors::accentMaster);
 
@@ -2365,12 +2368,15 @@ void ConfigPanel::drawSignalFlow(juce::Graphics& g, juce::Rectangle<int> area) c
 
 void ConfigPanel::resized()
 {
-    placeKnob(velSmoothK, velSmoothL, 20, 30);
+    placeKnob(velSmoothK, velSmoothL, 36, 30);
 
-    placeKnob(velGateNK,      velGateNL,      290, 30);
-    placeKnob(velGateSmoothK, velGateSmoothL, 290 + kKnobW, 30);
+    placeKnob(velGateNK,      velGateNL,      160, 30);
+    placeKnob(velGateSmoothK, velGateSmoothL, 238, 30);
 
-    placeKnob(trigRanSmoothK, trigRanSmoothL, 630, 30);
+    placeKnob(trigRanSmoothK, trigRanSmoothL, 376, 30);
+
+    placeKnob(pbUpK,   pbUpL,   500, 30);
+    placeKnob(pbDownK, pbDownL, 578, 30);
 
 
     // ★ Ver2.0: スケール量子化

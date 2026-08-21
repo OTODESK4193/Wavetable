@@ -65,8 +65,8 @@ private:
     juce::Label ampAL, ampDL, ampSL, ampRL;
 
     // PERFORMANCE
-    ValueKnob gainK, mPitchK, pbRangeK, vibK, polyK, velSensK, glideK, ceilK;
-    juce::Label gainL, mPitchL, pbRangeL, vibL, polyL, velSensL, glideL, ceilL;
+    ValueKnob gainK, mPitchK, vibK, polyK, velSensK, glideK, ceilK;
+    juce::Label gainL, mPitchL, vibL, polyL, velSensL, glideL, ceilL;
     GlowToggle legatoOn { "LEGATO" }, limitOn { "LIMITER" };
 
     // ==========================================================================
@@ -471,6 +471,7 @@ class ConfigPanel : public WTPanel
 {
 public:
     explicit ConfigPanel(juce::AudioProcessorValueTreeState& vts);
+    ~ConfigPanel() override { clearAttachments(); }
 
     void paint(juce::Graphics& g) override;
     void resized() override;
@@ -482,6 +483,8 @@ private:
     // ★ Ver2.2f: FM RATIO は MAIN タブ（FM AMT の右隣）へ移設
     ValueKnob velSmoothK, velGateNK, velGateSmoothK, trigRanSmoothK;
     juce::Label velSmoothL, velGateNL, velGateSmoothL, trigRanSmoothL;
+    ValueKnob pbUpK, pbDownK; // ★ PITCH BEND UP/DOWN
+    juce::Label pbUpL, pbDownL;
 
     // ★ Ver2.0: Master Pitch のスケール量子化 (LIFT-X 移植)
     void panelTimerTick() override; // 構成音表示の更新
