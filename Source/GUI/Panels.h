@@ -28,6 +28,7 @@ class MainPanel : public WTPanel
 {
 public:
     explicit MainPanel(juce::AudioProcessorValueTreeState& vts);
+    ~MainPanel() override { clearAttachments(); }
 
     void paint(juce::Graphics& g) override;
     void resized() override;
@@ -64,8 +65,8 @@ private:
     juce::Label ampAL, ampDL, ampSL, ampRL;
 
     // PERFORMANCE
-    ValueKnob gainK, mPitchK, pbRangeK, polyK, velSensK, glideK, ceilK;
-    juce::Label gainL, mPitchL, pbRangeL, polyL, velSensL, glideL, ceilL;
+    ValueKnob gainK, mPitchK, pbRangeK, vibK, polyK, velSensK, glideK, ceilK;
+    juce::Label gainL, mPitchL, pbRangeL, vibL, polyL, velSensL, glideL, ceilL;
     GlowToggle legatoOn { "LEGATO" }, limitOn { "LIMITER" };
 
     // ==========================================================================

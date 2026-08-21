@@ -46,6 +46,7 @@ WavetableAudioProcessor::WavetableAudioProcessor()
     pGain = apvts.getRawParameterValue("m_gain"); pGlide = apvts.getRawParameterValue("m_glide"); pLegato = apvts.getRawParameterValue("m_legato");
     pMasterPitch = apvts.getRawParameterValue("m_pitch"); // ★①マスターピッチ
     pPb = apvts.getRawParameterValue("m_pb"); // ★ピッチベンドレンジ
+    pVib = apvts.getRawParameterValue("m_vib"); // ★ビブラート深さ
     pScaleOn = apvts.getRawParameterValue("scale_on");
     pScaleKey = apvts.getRawParameterValue("scale_key");
     pScaleType = apvts.getRawParameterValue("scale_type");
@@ -151,6 +152,8 @@ WavetableAudioProcessor::WavetableAudioProcessor()
     vp.pFltOsc = pRouteOsc[1]; vp.pFltSub = pRouteSub[1];
     vp.pMasterPitch = pMasterPitch; // ★①マスターピッチ
     vp.pPitchBendSt = &pitchBendSemitones; // ★ピッチベンドセミトーン値
+    vp.pVibDepth = pVib;            // ★ビブラート深さ
+    vp.pModWheel = &modWheelNorm;   // ★Modulationホイール値
     vp.pScaleOn = pScaleOn; vp.pScaleKey = pScaleKey; vp.pScaleType = pScaleType;
     vp.pVelSens = pVelSens;         // ★Velocity感度
     vp.pFmRatio = pFmRatio; vp.pVelSmooth = pVelSmooth; vp.pVelGateN = pVelGateN; vp.pVelGateSmooth = pVelGateSmooth; vp.pTrigRanSmooth = pTrigRanSmooth;
@@ -331,6 +334,7 @@ juce::AudioProcessorValueTreeState::ParameterLayout WavetableAudioProcessor::cre
     params.push_back(std::make_unique<juce::AudioParameterFloat>("m_glide", "Glide", glideRange, 0.0f));
     params.push_back(std::make_unique<juce::AudioParameterBool>("m_legato", "Legato", false));
     params.push_back(std::make_unique<juce::AudioParameterInt>("m_pb", "PB Range", 0, 36, 12));
+    params.push_back(std::make_unique<juce::AudioParameterFloat>("m_vib", "Vibrato Depth", 0.0f, 2.0f, 0.5f));
     // ★ Ver2.0: レンジを ±24 半音へ拡張
     params.push_back(std::make_unique<juce::AudioParameterFloat>("m_pitch", "Master Pitch", -24.0f, 24.0f, 0.0f));
 
@@ -1161,6 +1165,12 @@ void WavetableAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, juc
                                : (wheelVal - 8192) / 8192.0f;
             const float pbRange = (pPb != nullptr) ? pPb->load(std::memory_order_relaxed) : 12.0f;
             pitchBendSemitones.store(pbNorm * pbRange, std::memory_order_relaxed);
+        }
+        else if (msg.isController()) {
+            // ★ Modulation ホイール (CC 1): 0..127 -> 0.0..1.0
+            if (msg.getControllerNumber() == 1) {
+                modWheelNorm.store(msg.getControllerValue() / 127.0f, std::memory_order_relaxed);
+            }
         }
     }
 

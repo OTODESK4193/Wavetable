@@ -304,6 +304,8 @@ private:
     std::atomic<float>* pMasterPitch = nullptr; // ★①マスターピッチ
     std::atomic<float>* pPb = nullptr;           // ★ピッチベンドレンジ(半音)
     std::atomic<float>  pitchBendSemitones { 0.0f }; // ★リアルタイムPBセミトーン値
+    std::atomic<float>* pVib = nullptr;          // ★ビブラート深さ(半音)
+    std::atomic<float>  modWheelNorm { 0.0f };   // ★リアルタイムModulationホイール値 (0.0..1.0)
     std::atomic<float>* pScaleOn = nullptr; std::atomic<float>* pScaleKey = nullptr; std::atomic<float>* pScaleType = nullptr; // ★Ver2.0
     std::atomic<float>* pVelSens = nullptr;      // ★Velocity感度
     std::atomic<float>* pFmRatio = nullptr; std::atomic<float>* pVelSmooth = nullptr; std::atomic<float>* pVelGateN = nullptr; std::atomic<float>* pVelGateSmooth = nullptr; std::atomic<float>* pTrigRanSmooth = nullptr; // ★Config系

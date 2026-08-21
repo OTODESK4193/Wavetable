@@ -42,6 +42,8 @@ struct VoiceParams {
     std::atomic<float>* pFltOsc = nullptr; std::atomic<float>* pFltSub = nullptr; // FILTER A/B
     std::atomic<float>* pMasterPitch = nullptr; // ★①マスターピッチ(半音)
     std::atomic<float>* pPitchBendSt = nullptr; // ★ピッチベンドセミトーン値(リアルタイム)
+    std::atomic<float>* pVibDepth = nullptr;    // ★ビブラート深さ(半音)
+    std::atomic<float>* pModWheel = nullptr;    // ★Modulationホイール値(リアルタイム)
     std::atomic<float>* pScaleOn = nullptr;     // ★Ver2.0 スケール量子化
     std::atomic<float>* pScaleKey = nullptr;
     std::atomic<float>* pScaleType = nullptr;
@@ -238,6 +240,7 @@ public:
             if (!wasActive) {
                 currentFrequency = targetFrequency;
                 oscillator.resetPhase();
+                vibPhase = 0.0f;
             }
 
             // 新規ノートオン時はパラメータのスムージングを現在のターゲット値に瞬時ジャンプさせ、アタックの遅れを防ぐ
@@ -870,9 +873,17 @@ public:
             else {
                 currentFrequency = targetFrequency;
             }
-            // ★①マスターピッチ(スムージング付き) + ★MasterPitch宛先(destMods[23], ±12半音=±1oct相当) + ★ピッチベンド
+            // ★①マスターピッチ(スムージング付き) + ★MasterPitch宛先(destMods[23], ±12半音=±1oct相当) + ★ピッチベンド + ★ビブラート(Mod Wheel)
             const float pbSt = (p.pPitchBendSt != nullptr) ? p.pPitchBendSt->load(std::memory_order_relaxed) : 0.0f;
-            const float semiOffset = smoothedMasterPitch.getNextValue() + destMods[23] * 12.0f + pbSt;
+            const float mw = (p.pModWheel != nullptr) ? p.pModWheel->load(std::memory_order_relaxed) : 0.0f;
+            const float vibDepth = (p.pVibDepth != nullptr) ? p.pVibDepth->load(std::memory_order_relaxed) : 0.0f;
+            float vibSt = 0.0f;
+            if (mw > 0.0001f && vibDepth > 0.0001f) {
+                vibPhase += 5.5f / (float)sampleRate;
+                if (vibPhase >= 1.0f) vibPhase -= 1.0f;
+                vibSt = std::sin(vibPhase * juce::MathConstants<float>::twoPi) * mw * vibDepth;
+            }
+            const float semiOffset = smoothedMasterPitch.getNextValue() + destMods[23] * 12.0f + pbSt + vibSt;
             float cf;
 
             if (scaleOn_)
@@ -1146,6 +1157,7 @@ private:
     // ★ Ver2.0: スケール量子化のキャッシュ（16 サンプルに 1 回だけ再計算）
     float quantizedFreq = 440.0f;
     int   scaleQuantCounter = 0;
+    float vibPhase = 0.0f; // ★ビブラート LFO 位相 (5.5Hz)
 
     // ★ Ver2.0: GUI 表示用の変調量スナップショット
     std::array<float, kNumDests> lastDestMods = { 0.0f };

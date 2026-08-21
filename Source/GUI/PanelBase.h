@@ -119,7 +119,7 @@ namespace WTUI
 
         // --- 半音 ---
         if (id == "osc_pitch" || id == "osc_pdecay_amt"
-            || id == "sub_pitch" || id == "m_pitch" || id == "m_pb")
+            || id == "sub_pitch" || id == "m_pitch" || id == "m_pb" || id == "m_vib")
             return Unit::Semitone;
 
         // --- セント（0..1 を 0..100 cent としてマッピングしている） ---
@@ -152,7 +152,19 @@ public:
         startTimerHz(20);
     }
 
-    ~WTPanel() override { stopTimer(); }
+    ~WTPanel() override
+    {
+        stopTimer();
+        clearAttachments();
+    }
+
+    void clearAttachments()
+    {
+        sliderAtts.clear();
+        comboAtts.clear();
+        btnAtts.clear();
+        paramAtts.clear();
+    }
 
 protected:
     juce::AudioProcessorValueTreeState& apvts;

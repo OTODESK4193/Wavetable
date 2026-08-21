@@ -234,6 +234,16 @@ WavetableAudioProcessorEditor::WavetableAudioProcessorEditor(WavetableAudioProce
 WavetableAudioProcessorEditor::~WavetableAudioProcessorEditor()
 {
     stopTimer();
+    mainPanel.clearAttachments();
+    filterPanel.clearAttachments();
+    lfoPanel.clearAttachments();
+    msegPanel.clearAttachments();
+    envPanel.clearAttachments();
+    matrixPanel.clearAttachments();
+    fxPanel.clearAttachments();
+    colorPanel.clearAttachments();
+    dynPanel.clearAttachments();
+    configPanel.clearAttachments();
     setLookAndFeel(nullptr);
 }
 
