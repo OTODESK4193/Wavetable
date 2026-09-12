@@ -20,39 +20,39 @@ ArpPanel::ArpPanel(juce::AudioProcessorValueTreeState& vts)
     auto master = [] { return WTColors::accentMaster; };
 
     // ==========================================================================
-    // 1. 左セクション: BASIC CONTROLS & PATTERN
+    // 1. 左セクション: BASIC CONTROLS & PATTERN (main_arp_ ユニークID)
     // ==========================================================================
-    addToggle(arpOn,    "arp_on",    osc);
-    addToggle(arpLatch, "arp_latch", mod);
-    addToggle(arpSync,  "arp_sync",  flt);
+    addToggle(arpOn,    "main_arp_on",    osc);
+    addToggle(arpLatch, "main_arp_latch", mod);
+    addToggle(arpSync,  "main_arp_sync",  flt);
 
-    addCombo(patternC, patternL, "MODE", Arpeggiator::getPatternNames(), "arp_pattern");
-    addCombo(beatC,    beatL,    "BEAT", Arpeggiator::getSyncRateNames(), "arp_beat");
+    addCombo(patternC, patternL, "MODE", Arpeggiator::getPatternNames(), "main_arp_pattern");
+    addCombo(beatC,    beatL,    "BEAT", Arpeggiator::getSyncRateNames(), "main_arp_beat");
 
-    addKnob(rateHzK,  rateHzL,  "RATE",   "arp_rate_free", osc);
-    addKnob(gateK,    gateL,    "GATE",   "arp_gate",      osc);
-    addKnob(swingK,   swingL,   "SWING",  "arp_swing",     mod);
-    addKnob(octavesK, octavesL, "OCTAVE", "arp_octaves",   osc);
-    addKnob(offsetK,  offsetL,  "OFFSET", "arp_offset",    mod);
-    addKnob(repeatK,  repeatL,  "REPEAT", "arp_repeat",    flt);
-    addKnob(accentK,  accentL,  "ACCENT", "arp_accent",    env);
+    addKnob(rateHzK,  rateHzL,  "RATE",   "main_arp_rate_free", osc);
+    addKnob(gateK,    gateL,    "GATE",   "main_arp_gate",      osc);
+    addKnob(swingK,   swingL,   "SWING",  "main_arp_swing",     mod);
+    addKnob(octavesK, octavesL, "OCTAVE", "main_arp_octaves",   osc);
+    addKnob(offsetK,  offsetL,  "OFFSET", "main_arp_offset",    mod);
+    addKnob(repeatK,  repeatL,  "REPEAT", "main_arp_repeat",    flt);
+    addKnob(accentK,  accentL,  "ACCENT", "main_arp_accent",    env);
 
     // ==========================================================================
     // 2. 中央セクション: EUCLIDEAN RHYTHM & HUMANIZE
     // ==========================================================================
-    addToggle(euclidOn, "arp_euclid_on", col);
+    addToggle(euclidOn, "main_arp_euclid_on", col);
 
-    addKnob(euclidStepsK,  euclidStepsL,  "STEPS",  "arp_euclid_steps",  col);
-    addKnob(euclidHitsK,   euclidHitsL,   "HITS",   "arp_euclid_hits",   col);
-    addKnob(euclidOffsetK, euclidOffsetL, "OFFSET", "arp_euclid_offset", col);
+    addKnob(euclidStepsK,  euclidStepsL,  "STEPS",  "main_arp_euclid_steps",  col);
+    addKnob(euclidHitsK,   euclidHitsL,   "HITS",   "main_arp_euclid_hits",   col);
+    addKnob(euclidOffsetK, euclidOffsetL, "OFFSET", "main_arp_euclid_offset", col);
 
-    addKnob(humanVelK,  humanVelL,  "RND VEL",  "arp_human_vel",  fx);
-    addKnob(humanTimeK, humanTimeL, "RND TIME", "arp_human_time", fx);
+    addKnob(humanVelK,  humanVelL,  "RND VEL",  "main_arp_human_vel",  fx);
+    addKnob(humanTimeK, humanTimeL, "RND TIME", "main_arp_human_time", fx);
 
     // ==========================================================================
     // 3. 右セクション: 16-STEP SEQUENCER
     // ==========================================================================
-    addToggle(stepSeqOn, "arp_step_on", fx);
+    addToggle(stepSeqOn, "main_arp_step_on", fx);
 
     for (int i = 0; i < 16; ++i)
     {
@@ -63,20 +63,19 @@ ArpPanel::ArpPanel(juce::AudioProcessorValueTreeState& vts)
         addChildComponent(dummyTieBtns[(size_t)i]);
 
         stepVelAtts[(size_t)i] = std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment>(
-            vts, "arp_step_vel_" + idxStr, dummyVelSliders[(size_t)i]);
+            vts, "main_arp_step_vel_" + idxStr, dummyVelSliders[(size_t)i]);
         stepGateAtts[(size_t)i] = std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment>(
-            vts, "arp_step_gate_" + idxStr, dummyGateSliders[(size_t)i]);
+            vts, "main_arp_step_gate_" + idxStr, dummyGateSliders[(size_t)i]);
         stepActiveAtts[(size_t)i] = std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment>(
-            vts, "arp_step_act_" + idxStr, dummyActiveBtns[(size_t)i]);
+            vts, "main_arp_step_act_" + idxStr, dummyActiveBtns[(size_t)i]);
         stepTieAtts[(size_t)i] = std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment>(
-            vts, "arp_step_tie_" + idxStr, dummyTieBtns[(size_t)i]);
+            vts, "main_arp_step_tie_" + idxStr, dummyTieBtns[(size_t)i]);
     }
 
     // ==========================================================================
-    // 4. 下部セクション: MASTER PITCH & SCALE QUANTIZE (Configと完全同期)
+    // 4. 下部セクション: SCALE QUANTIZE (Configと完全同期)
     // ==========================================================================
     addToggle(scaleOn, "scale_on", master);
-    addKnob(mPitchK, mPitchL, "M.PITCH", "m_pitch", master);
 
     static const juce::StringArray kKeyNames {
         "C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"
@@ -133,14 +132,12 @@ void ArpPanel::resized()
     stepSeqBounds = juce::Rectangle<int>(788, 42, 364, 226);
 
     // =========================================================================
-    // 4. 下部セクション: MASTER PITCH & SCALE QUANTIZE (X = 16..1164, Y = 288..442)
+    // 4. 下部セクション: SCALE QUANTIZE (X = 16..1164, Y = 288..442)
     // =========================================================================
-    scaleOn.setBounds(24, 324, 134, 24);
-    placeKnob(mPitchK, mPitchL, 168, 320);
-
-    placeCombo(scaleKeyL, scaleKeyC, 258, 320, 80);
-    scaleTypeL.setBounds(348, 320, 80, 14);
-    scaleSelector.setBounds(348, 336, 260, 24);
+    scaleOn.setBounds(24, 324, 140, 24);
+    placeCombo(scaleKeyL, scaleKeyC, 180, 320, 80);
+    scaleTypeL.setBounds(272, 320, 80, 14);
+    scaleSelector.setBounds(272, 336, 320, 24);
 }
 
 void ArpPanel::panelTimerTick()
@@ -165,6 +162,16 @@ void ArpPanel::panelTimerTick()
     repaint();
 }
 
+void ArpPanel::refreshTheme()
+{
+    WTPanel::refreshTheme();
+    scaleSelector.repaint();
+    patternC.repaint();
+    beatC.repaint();
+    scaleKeyC.repaint();
+    repaint();
+}
+
 void ArpPanel::paint(juce::Graphics& g)
 {
     WTPanel::paint(g);
@@ -186,26 +193,26 @@ void ArpPanel::paint(juce::Graphics& g)
     drawStepSequencer(g, stepSeqBounds.toFloat());
 
     // =========================================================================
-    // 下部カード: MASTER PITCH & SCALE QUANTIZE
+    // 下部カード: SCALE QUANTIZE (Configと完全連動)
     // =========================================================================
     drawCard(g, juce::Rectangle<int>(16, 288, 1148, 154));
-    drawSection(g, "MASTER PITCH  /  SCALE QUANTIZE", 24, 296, 600, WTColors::accentMaster);
+    drawSection(g, "SCALE QUANTIZE", 24, 296, 400, WTColors::accentMaster);
 
     // 選択中スケールの構成音ハイライト表示
-    g.setColour(WTColors::textDim.withAlpha(0.85f));
+    g.setColour(WTColors::textDim);
     g.setFont(juce::Font(juce::FontOptions(10.0f, juce::Font::bold)));
-    g.drawText("NOTES", 630, 318, 60, 14, juce::Justification::centredLeft);
+    g.drawText("NOTES", 620, 318, 60, 14, juce::Justification::centredLeft);
 
     g.setColour(WTColors::accentMaster);
     g.setFont(juce::Font(juce::FontOptions(16.0f, juce::Font::bold)));
-    g.drawText(scaleNotesText, 630, 334, 520, 22, juce::Justification::centredLeft);
+    g.drawText(scaleNotesText, 620, 334, 530, 22, juce::Justification::centredLeft);
 
-    g.setColour(WTColors::textDim.withAlpha(0.75f));
+    g.setColour(WTColors::textDim);
     g.setFont(juce::Font(juce::FontOptions(11.0f)));
     g.drawText("When enabled, incoming MIDI notes and arpeggiator notes snap to the selected scale.",
-               630, 366, 520, 16, juce::Justification::centredLeft);
-    g.drawText("Master Pitch applies a semitone transpose before quantizing, allowing stepped pitch modulation runs.",
-               630, 384, 520, 16, juce::Justification::centredLeft);
+               620, 366, 530, 16, juce::Justification::centredLeft);
+    g.drawText("Choose from 82 scales categorized into Basic, Church Modes, Jazz, Ethnic, Synthetic, and Chords.",
+               620, 384, 530, 16, juce::Justification::centredLeft);
 }
 
 void ArpPanel::drawEuclideanCircle(juce::Graphics& g, juce::Rectangle<float> area) const
@@ -256,6 +263,7 @@ void ArpPanel::drawStepSequencer(juce::Graphics& g, juce::Rectangle<float> area)
 
     const float stepW = area.getWidth() / 16.0f;
     const float barH  = area.getHeight() - 32.0f; // 下部 32px は Tie/Rest 表示領域
+    const int currentStep = (stepGetter && arpOn.getToggleState()) ? stepGetter() : -1;
 
     for (int i = 0; i < 16; ++i)
     {
@@ -265,6 +273,15 @@ void ArpPanel::drawStepSequencer(juce::Graphics& g, juce::Rectangle<float> area)
         const float vel = (float)dummyVelSliders[(size_t)i].getValue();
         const bool act  = dummyActiveBtns[(size_t)i].getToggleState();
         const bool tie  = dummyTieBtns[(size_t)i].getToggleState();
+
+        // カレントステップ（Playhead Cursor）のハイライト表示
+        if (i == currentStep)
+        {
+            g.setColour(WTColors::accentFx.withAlpha(0.20f));
+            g.fillRect(x, area.getY(), stepW, area.getHeight());
+            g.setColour(WTColors::accentFx);
+            g.fillRect(x + 1.0f, area.getY(), stepW - 2.0f, 3.0f);
+        }
 
         // 背景グリッド
         g.setColour(WTColors::grid.withAlpha(0.2f));

@@ -142,32 +142,32 @@ WavetableAudioProcessor::WavetableAudioProcessor()
     pMaxVoices = apvts.getRawParameterValue("max_voices");
     pColorTheme = apvts.getRawParameterValue("colorTheme");
 
-    // ★ 新設: 最強アルペジエイター (Advanced Arpeggiator)
-    pMainArpOn = apvts.getRawParameterValue("arp_on");
-    pMainArpLatch = apvts.getRawParameterValue("arp_latch");
-    pMainArpSync = apvts.getRawParameterValue("arp_sync");
-    pMainArpPattern = apvts.getRawParameterValue("arp_pattern");
-    pMainArpBeat = apvts.getRawParameterValue("arp_beat");
-    pMainArpRateFree = apvts.getRawParameterValue("arp_rate_free");
-    pMainArpGate = apvts.getRawParameterValue("arp_gate");
-    pMainArpSwing = apvts.getRawParameterValue("arp_swing");
-    pMainArpOctaves = apvts.getRawParameterValue("arp_octaves");
-    pMainArpOffset = apvts.getRawParameterValue("arp_offset");
-    pMainArpRepeat = apvts.getRawParameterValue("arp_repeat");
-    pMainArpAccent = apvts.getRawParameterValue("arp_accent");
-    pMainArpEuclidOn = apvts.getRawParameterValue("arp_euclid_on");
-    pMainArpEuclidSteps = apvts.getRawParameterValue("arp_euclid_steps");
-    pMainArpEuclidHits = apvts.getRawParameterValue("arp_euclid_hits");
-    pMainArpEuclidOffset = apvts.getRawParameterValue("arp_euclid_offset");
-    pMainArpHumanVel = apvts.getRawParameterValue("arp_human_vel");
-    pMainArpHumanTime = apvts.getRawParameterValue("arp_human_time");
-    pMainArpStepOn = apvts.getRawParameterValue("arp_step_on");
+    // ★ 新設: 最強アルペジエイター (Advanced Arpeggiator - ユニークID化で衝突根絶)
+    pMainArpOn = apvts.getRawParameterValue("main_arp_on");
+    pMainArpLatch = apvts.getRawParameterValue("main_arp_latch");
+    pMainArpSync = apvts.getRawParameterValue("main_arp_sync");
+    pMainArpPattern = apvts.getRawParameterValue("main_arp_pattern");
+    pMainArpBeat = apvts.getRawParameterValue("main_arp_beat");
+    pMainArpRateFree = apvts.getRawParameterValue("main_arp_rate_free");
+    pMainArpGate = apvts.getRawParameterValue("main_arp_gate");
+    pMainArpSwing = apvts.getRawParameterValue("main_arp_swing");
+    pMainArpOctaves = apvts.getRawParameterValue("main_arp_octaves");
+    pMainArpOffset = apvts.getRawParameterValue("main_arp_offset");
+    pMainArpRepeat = apvts.getRawParameterValue("main_arp_repeat");
+    pMainArpAccent = apvts.getRawParameterValue("main_arp_accent");
+    pMainArpEuclidOn = apvts.getRawParameterValue("main_arp_euclid_on");
+    pMainArpEuclidSteps = apvts.getRawParameterValue("main_arp_euclid_steps");
+    pMainArpEuclidHits = apvts.getRawParameterValue("main_arp_euclid_hits");
+    pMainArpEuclidOffset = apvts.getRawParameterValue("main_arp_euclid_offset");
+    pMainArpHumanVel = apvts.getRawParameterValue("main_arp_human_vel");
+    pMainArpHumanTime = apvts.getRawParameterValue("main_arp_human_time");
+    pMainArpStepOn = apvts.getRawParameterValue("main_arp_step_on");
     for (int i = 0; i < 16; ++i) {
         juce::String sIdx = juce::String(i);
-        pMainArpStepVel[(size_t)i] = apvts.getRawParameterValue("arp_step_vel_" + sIdx);
-        pMainArpStepGate[(size_t)i] = apvts.getRawParameterValue("arp_step_gate_" + sIdx);
-        pMainArpStepAct[(size_t)i] = apvts.getRawParameterValue("arp_step_act_" + sIdx);
-        pMainArpStepTie[(size_t)i] = apvts.getRawParameterValue("arp_step_tie_" + sIdx);
+        pMainArpStepVel[(size_t)i] = apvts.getRawParameterValue("main_arp_step_vel_" + sIdx);
+        pMainArpStepGate[(size_t)i] = apvts.getRawParameterValue("main_arp_step_gate_" + sIdx);
+        pMainArpStepAct[(size_t)i] = apvts.getRawParameterValue("main_arp_step_act_" + sIdx);
+        pMainArpStepTie[(size_t)i] = apvts.getRawParameterValue("main_arp_step_tie_" + sIdx);
     }
 
     for (int i = 0; i < kNumMatrixSlots; ++i) {
@@ -612,34 +612,34 @@ juce::AudioProcessorValueTreeState::ParameterLayout WavetableAudioProcessor::cre
     // ==========================================================================
     // ★ 新設: 最強アルペジエイター (Advanced Arpeggiator)
     // ==========================================================================
-    params.push_back(std::make_unique<juce::AudioParameterBool>("arp_on", "Arp On", false));
-    params.push_back(std::make_unique<juce::AudioParameterBool>("arp_latch", "Arp Latch", false));
-    params.push_back(std::make_unique<juce::AudioParameterBool>("arp_sync", "Arp Sync", true));
-    params.push_back(std::make_unique<juce::AudioParameterInt>("arp_pattern", "Arp Pattern", 0, 24, 0));
-    params.push_back(std::make_unique<juce::AudioParameterInt>("arp_beat", "Arp Beat", 0, 12, 9)); // 1/16
-    params.push_back(std::make_unique<juce::AudioParameterFloat>("arp_rate_free", "Arp Rate Free", 1.0f, 30.0f, 8.0f));
-    params.push_back(std::make_unique<juce::AudioParameterFloat>("arp_gate", "Arp Gate", 0.1f, 1.0f, 0.8f));
-    params.push_back(std::make_unique<juce::AudioParameterFloat>("arp_swing", "Arp Swing", 0.0f, 0.75f, 0.0f));
-    params.push_back(std::make_unique<juce::AudioParameterInt>("arp_octaves", "Arp Octaves", 1, 4, 1));
-    params.push_back(std::make_unique<juce::AudioParameterInt>("arp_offset", "Arp Offset", -12, 12, 0));
-    params.push_back(std::make_unique<juce::AudioParameterInt>("arp_repeat", "Arp Repeat", 1, 4, 1));
-    params.push_back(std::make_unique<juce::AudioParameterFloat>("arp_accent", "Arp Accent", -1.0f, 1.0f, 0.0f));
+    params.push_back(std::make_unique<juce::AudioParameterBool>("main_arp_on", "Main Arp On", false));
+    params.push_back(std::make_unique<juce::AudioParameterBool>("main_arp_latch", "Main Arp Latch", false));
+    params.push_back(std::make_unique<juce::AudioParameterBool>("main_arp_sync", "Main Arp Sync", true));
+    params.push_back(std::make_unique<juce::AudioParameterInt>("main_arp_pattern", "Main Arp Pattern", 0, 24, 0));
+    params.push_back(std::make_unique<juce::AudioParameterInt>("main_arp_beat", "Main Arp Beat", 0, 12, 9)); // 1/16 (確実なインデックス9)
+    params.push_back(std::make_unique<juce::AudioParameterFloat>("main_arp_rate_free", "Main Arp Rate Free", 1.0f, 30.0f, 8.0f));
+    params.push_back(std::make_unique<juce::AudioParameterFloat>("main_arp_gate", "Main Arp Gate", 0.1f, 1.0f, 0.8f));
+    params.push_back(std::make_unique<juce::AudioParameterFloat>("main_arp_swing", "Main Arp Swing", 0.0f, 0.75f, 0.0f));
+    params.push_back(std::make_unique<juce::AudioParameterInt>("main_arp_octaves", "Main Arp Octaves", 1, 4, 1));
+    params.push_back(std::make_unique<juce::AudioParameterInt>("main_arp_offset", "Main Arp Offset", -12, 12, 0));
+    params.push_back(std::make_unique<juce::AudioParameterInt>("main_arp_repeat", "Main Arp Repeat", 1, 4, 1));
+    params.push_back(std::make_unique<juce::AudioParameterFloat>("main_arp_accent", "Main Arp Accent", -1.0f, 1.0f, 0.0f));
 
-    params.push_back(std::make_unique<juce::AudioParameterBool>("arp_euclid_on", "Arp Euclid On", false));
-    params.push_back(std::make_unique<juce::AudioParameterInt>("arp_euclid_steps", "Arp Euclid Steps", 1, 16, 16));
-    params.push_back(std::make_unique<juce::AudioParameterInt>("arp_euclid_hits", "Arp Euclid Hits", 1, 16, 4));
-    params.push_back(std::make_unique<juce::AudioParameterInt>("arp_euclid_offset", "Arp Euclid Offset", 0, 15, 0));
+    params.push_back(std::make_unique<juce::AudioParameterBool>("main_arp_euclid_on", "Main Arp Euclid On", false));
+    params.push_back(std::make_unique<juce::AudioParameterInt>("main_arp_euclid_steps", "Main Arp Euclid Steps", 1, 16, 16));
+    params.push_back(std::make_unique<juce::AudioParameterInt>("main_arp_euclid_hits", "Main Arp Euclid Hits", 1, 16, 4));
+    params.push_back(std::make_unique<juce::AudioParameterInt>("main_arp_euclid_offset", "Main Arp Euclid Offset", 0, 15, 0));
 
-    params.push_back(std::make_unique<juce::AudioParameterFloat>("arp_human_vel", "Arp Human Vel", 0.0f, 1.0f, 0.0f));
-    params.push_back(std::make_unique<juce::AudioParameterFloat>("arp_human_time", "Arp Human Time", 0.0f, 1.0f, 0.0f));
+    params.push_back(std::make_unique<juce::AudioParameterFloat>("main_arp_human_vel", "Main Arp Human Vel", 0.0f, 1.0f, 0.0f));
+    params.push_back(std::make_unique<juce::AudioParameterFloat>("main_arp_human_time", "Main Arp Human Time", 0.0f, 1.0f, 0.0f));
 
-    params.push_back(std::make_unique<juce::AudioParameterBool>("arp_step_on", "Arp Step On", false));
+    params.push_back(std::make_unique<juce::AudioParameterBool>("main_arp_step_on", "Main Arp Step On", false));
     for (int i = 0; i < 16; ++i) {
         juce::String sIdx = juce::String(i);
-        params.push_back(std::make_unique<juce::AudioParameterFloat>("arp_step_vel_" + sIdx, "Arp Step " + sIdx + " Vel", 0.0f, 1.0f, 1.0f));
-        params.push_back(std::make_unique<juce::AudioParameterFloat>("arp_step_gate_" + sIdx, "Arp Step " + sIdx + " Gate", 0.1f, 1.0f, 1.0f));
-        params.push_back(std::make_unique<juce::AudioParameterBool>("arp_step_act_" + sIdx, "Arp Step " + sIdx + " Act", true));
-        params.push_back(std::make_unique<juce::AudioParameterBool>("arp_step_tie_" + sIdx, "Arp Step " + sIdx + " Tie", false));
+        params.push_back(std::make_unique<juce::AudioParameterFloat>("main_arp_step_vel_" + sIdx, "Main Arp Step " + sIdx + " Vel", 0.0f, 1.0f, 1.0f));
+        params.push_back(std::make_unique<juce::AudioParameterFloat>("main_arp_step_gate_" + sIdx, "Main Arp Step " + sIdx + " Gate", 0.1f, 1.0f, 1.0f));
+        params.push_back(std::make_unique<juce::AudioParameterBool>("main_arp_step_act_" + sIdx, "Main Arp Step " + sIdx + " Act", true));
+        params.push_back(std::make_unique<juce::AudioParameterBool>("main_arp_step_tie_" + sIdx, "Main Arp Step " + sIdx + " Tie", false));
     }
 
     return { params.begin(), params.end() };
@@ -1184,9 +1184,13 @@ void WavetableAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, juc
     juce::ScopedNoDenormals noDenormals; buffer.clear(); if (buffer.getNumChannels() < 2) return;
 
     double currentBpm = 120.0;
+    double currentPpq = 0.0;
+    bool isHostPlaying = false;
     if (auto* playHead = getPlayHead()) {
         if (auto posInfo = playHead->getPosition()) {
             if (posInfo->getBpm().hasValue()) currentBpm = *posInfo->getBpm();
+            if (posInfo->getPpqPosition().hasValue()) currentPpq = *posInfo->getPpqPosition();
+            isHostPlaying = posInfo->getIsPlaying();
         }
     }
 
@@ -1297,6 +1301,8 @@ void WavetableAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, juc
         arpParams.key = pScaleKey ? juce::jlimit(0, 11, (int)pScaleKey->load(std::memory_order_relaxed)) : 0;
         arpParams.scale = pScaleType ? juce::jlimit(0, 81, (int)pScaleType->load(std::memory_order_relaxed)) : 0;
         arpParams.bpm = currentBpm;
+        arpParams.ppqPosition = currentPpq;
+        arpParams.isPlaying = isHostPlaying;
 
         arpParams.euclidEnable = pMainArpEuclidOn ? (pMainArpEuclidOn->load(std::memory_order_relaxed) > 0.5f) : false;
         arpParams.euclidSteps = pMainArpEuclidSteps ? juce::jlimit(1, 16, (int)pMainArpEuclidSteps->load(std::memory_order_relaxed)) : 16;

@@ -29,6 +29,9 @@ public:
     void paint(juce::Graphics& g) override;
     void resized() override;
     void panelTimerTick() override;
+    void refreshTheme() override;
+
+    void setStepGetter(std::function<int()> getter) { stepGetter = std::move(getter); }
 
 private:
     void drawEuclideanCircle(juce::Graphics& g, juce::Rectangle<float> area) const;
@@ -38,6 +41,7 @@ private:
     void mouseDrag(const juce::MouseEvent& e) override;
 
     juce::AudioProcessorValueTreeState& vtsRef;
+    std::function<int()> stepGetter;
 
     // --- 左セクション: BASIC CONTROLS ---
     GlowToggle arpOn { "ARP ON" }, arpLatch { "LATCH" }, arpSync { "SYNC" };
@@ -55,10 +59,8 @@ private:
     ValueKnob humanVelK, humanTimeK;
     juce::Label humanVelL, humanTimeL;
 
-    // --- 下部セクション: MASTER PITCH & SCALE QUANTIZE (Configと完全同期) ---
+    // --- 下部セクション: SCALE QUANTIZE (Configと完全同期) ---
     GlowToggle scaleOn { "SCALE QUANTIZE" };
-    ValueKnob mPitchK;
-    juce::Label mPitchL;
     juce::ComboBox scaleKeyC;
     juce::Label scaleKeyL, scaleTypeL;
     ScaleSelector scaleSelector;

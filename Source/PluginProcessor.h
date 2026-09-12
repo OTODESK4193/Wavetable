@@ -147,6 +147,7 @@ public:
     bool isCustomWavetableLoaded() const { return customWavetableLoaded.load(); }
     juce::String getCustomWavetablePath() const { return currentCustomWavetablePath; }
     int getFactoryIndex() const { return (int)pWave->load(); }
+    int getArpCurrentStep() const noexcept { return arpeggiator.getCurrentStep(); }
 
     // ★ 変更：ID（番号）ではなく、プリセットの「名前」を記憶する
     juce::String lastSelectedPresetName = "Init";

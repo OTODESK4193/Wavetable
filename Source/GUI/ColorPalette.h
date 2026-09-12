@@ -16,32 +16,32 @@ namespace WTColors
     // 背景・基本色（テーマで書き換わる）
     inline juce::Colour bg        { 0xff17141f };
     inline juce::Colour panel     { 0xff201c2b };
-    inline juce::Colour panelLine { 0x22ffffff };
-    inline juce::Colour grid      { 0x14ffffff };
-    inline juce::Colour text      { 0xffe9e3f2 };
-    inline juce::Colour textDim   { 0xff8d86a0 };
+    inline juce::Colour panelLine { 0x33ffffff }; // ★ 輪郭をクッキリ (0.20相当)
+    inline juce::Colour grid      { 0x20ffffff }; // ★ グリッドをハッキリ (0.12相当)
+    inline juce::Colour text      { 0xfff0eaf7 };
+    inline juce::Colour textDim   { 0xffaba5c0 }; // ★ パラメータ名・文字を鮮明化
     inline juce::Colour knobTrack { 0xff2a2536 };
 
-    // パステルパレット（テーマで書き換わる）
-    inline juce::Colour mint      { 0xffb5ead7 };
-    inline juce::Colour pink      { 0xffffb7c5 };
-    inline juce::Colour lavender  { 0xffc7ceea };
-    inline juce::Colour peach     { 0xffffdac1 };
-    inline juce::Colour babyBlue  { 0xffaed9f7 };
-    inline juce::Colour sage      { 0xffe2f0cb };
-    inline juce::Colour rose      { 0xffffb7b2 };
-    inline juce::Colour lilac     { 0xffe0c3fc };
+    // パステルパレット（テーマで書き換わる - 鮮明・高コントラスト化）
+    inline juce::Colour mint      { 0xff52ebb5 };
+    inline juce::Colour pink      { 0xffff6699 };
+    inline juce::Colour lavender  { 0xff9eb2ff };
+    inline juce::Colour peach     { 0xffffaa5e };
+    inline juce::Colour babyBlue  { 0xff57c1ff };
+    inline juce::Colour sage      { 0xff9cf562 };
+    inline juce::Colour rose      { 0xffff6675 };
+    inline juce::Colour lilac     { 0xffcb75ff };
 
     // セクションアクセント（テーマ適用時に再計算）
-    inline juce::Colour accentOsc    { 0xffb5ead7 }; // WAVETABLE / OSC
-    inline juce::Colour accentFilter { 0xffc7ceea }; // FILTER
-    inline juce::Colour accentEnv    { 0xffffdac1 }; // ENVELOPE
-    inline juce::Colour accentMaster { 0xffffb7c5 }; // MASTER / PERFORMANCE
-    inline juce::Colour accentMod    { 0xffe0c3fc }; // LFO / MSEG / MATRIX
-    inline juce::Colour accentFx     { 0xffaed9f7 }; // FX
-    inline juce::Colour accentColor  { 0xffe2f0cb }; // COLOR IR
+    inline juce::Colour accentOsc    { 0xff52ebb5 }; // WAVETABLE / OSC
+    inline juce::Colour accentFilter { 0xff9eb2ff }; // FILTER
+    inline juce::Colour accentEnv    { 0xffffaa5e }; // ENVELOPE
+    inline juce::Colour accentMaster { 0xffff6699 }; // MASTER / PERFORMANCE
+    inline juce::Colour accentMod    { 0xffcb75ff }; // LFO / MSEG / MATRIX
+    inline juce::Colour accentFx     { 0xff57c1ff }; // FX
+    inline juce::Colour accentColor  { 0xff9cf562 }; // COLOR IR
 
-    // --- テーマ定義 ---
+    // --- テーマ定義 (高コントラスト・ハイビジビリティ仕様) ---
     struct Theme
     {
         juce::uint32 bg, panel, text, textDim, knobTrack;
@@ -51,36 +51,36 @@ namespace WTColors
     inline const std::array<Theme, 10>& themes()
     {
         static const std::array<Theme, 10> t = { {
-            // 0 Midnight (default)
-            { 0xff17141f,0xff201c2b,0xffe9e3f2,0xff8d86a0,0xff2a2536,
-              0xffb5ead7,0xffffb7c5,0xffc7ceea,0xffffdac1,0xffaed9f7,0xffe2f0cb,0xffffb7b2,0xffe0c3fc },
-            // 1 Sakura (warm pink)
-            { 0xff1e1418,0xff2b1c22,0xfff3e6ec,0xffa2888f,0xff36272e,
-              0xfff7c9d8,0xffff9db4,0xffe6c8ee,0xffffcdb8,0xfff5b8cf,0xfff0dccb,0xffffb0ad,0xfff0c3e6 },
-            // 2 Ocean (teal / blue)
-            { 0xff0f1720,0xff17222f,0xffdce9f2,0xff7f93a2,0xff203039,
-              0xff9fe8da,0xff88cfe0,0xffa8c7ea,0xffbfe0d2,0xff8fc9f7,0xffbfe8e0,0xff9fd2d8,0xffaed0f0 },
-            // 3 Forest (green)
-            { 0xff121a14,0xff1b2620,0xffe4f0e6,0xff85988c,0xff26332c,
-              0xffb7ead0,0xffd6e8a8,0xffc2e0c7,0xffe0f0bd,0xffaee0c9,0xffd2f0b8,0xffb8e0a0,0xffcde0c3 },
-            // 4 Sunset (orange / pink)
-            { 0xff1f1512,0xff2b1e18,0xfff3e9e0,0xffa08f82,0xff362a24,
-              0xffffd6a8,0xffff9db0,0xffeac7bd,0xffffc4a0,0xfff7c98f,0xfff0d9b8,0xffffb0a0,0xfff0c3c8 },
-            // 5 Mono (grayscale)
-            { 0xff161616,0xff202020,0xffe6e6e6,0xff8c8c8c,0xff2b2b2b,
-              0xffcccccc,0xffdddddd,0xffbdbdbd,0xffd6d6d6,0xffc4c4c4,0xffe0e0e0,0xffb8b8b8,0xffcfcfcf },
-            // 6 Neon (dark + vivid)
-            { 0xff0d0d14,0xff16161f,0xffe9eeff,0xff7d84a0,0xff20202e,
-              0xff4dffd0,0xffff4d9d,0xff8f8fff,0xffffb14d,0xff4dd0ff,0xffb0ff4d,0xffff6b6b,0xffc44dff },
-            // 7 Vaporwave (purple / cyan / pink)
-            { 0xff15111f,0xff1f1830,0xffefe6f6,0xff938aa8,0xff2b2240,
-              0xff7df0e0,0xffff8fd0,0xffb79fff,0xffffb0e0,0xff8fd0ff,0xffd0b0ff,0xffff9fd8,0xffc79fff },
-            // 8 Amber (warm dark)
-            { 0xff1a1610,0xff261f16,0xfff2ebdd,0xff9c9078,0xff332a1e,
-              0xffe8d6a0,0xffe0b088,0xffd6c8a8,0xffe8c890,0xffd0c090,0xffe0d8a0,0xffe0b090,0xffd8c0a0 },
-            // 9 Arctic (cool light-pastel)
-            { 0xff14181c,0xff1e242a,0xffe8f0f5,0xff8496a0,0xff28313a,
-              0xffc0f0e8,0xffbcd8ea,0xffcdd8ea,0xffd8ece8,0xffb8dcf0,0xffd8ecdc,0xffc8dce0,0xffcdd8ec }
+            // 0 Midnight (default: 鮮烈ネオン・ミッドナイト)
+            { 0xff17141f, 0xff201c2b, 0xfff0eaf7, 0xffaba5c0, 0xff2c263a,
+              0xff52ebb5, 0xffff6699, 0xff9eb2ff, 0xffffaa5e, 0xff57c1ff, 0xff9cf562, 0xffff6675, 0xffcb75ff },
+            // 1 Sakura (艶やかな和風サクラ・ピンク)
+            { 0xff1e1418, 0xff2b1c22, 0xfffaeef4, 0xffc4a2ab, 0xff382730,
+              0xffff6ba0, 0xffff4780, 0xffe88ff5, 0xffff9e78, 0xffff6e9e, 0xfff58cb8, 0xffff4d70, 0xffe06ef0 },
+            // 2 Ocean (鮮明なディープオーシャン・ティール/ブルー)
+            { 0xff0f1720, 0xff17222f, 0xffe2f0fa, 0xff9ec0d4, 0xff203440,
+              0xff38f5c8, 0xff3ecaf5, 0xff66a8ff, 0xff4fe0b5, 0xff42b8ff, 0xff52f5d0, 0xff38d9e6, 0xff6eb2ff },
+            // 3 Forest (鮮やかなエメラルド・フォレストグリーン)
+            { 0xff121a14, 0xff1b2620, 0xffe8f6ea, 0xffa4c4a8, 0xff26382e,
+              0xff42f588, 0xffc4f53d, 0xff66e896, 0xffd2f54d, 0xff4ee69e, 0xff8ef53d, 0xffa8f54d, 0xff70e678 },
+            // 4 Sunset (情熱的なトワイライト・サンセットオレンジ)
+            { 0xff1f1512, 0xff2b1e18, 0xfffaf0e6, 0xffc8b4a2, 0xff382a22,
+              0xffff9e3b, 0xffff4d6e, 0xffff7a54, 0xffff8f2e, 0xffffaa3d, 0xffffbe4d, 0xffff4259, 0xffff6b7d },
+            // 5 Mono (ソリッド・ハイコントラストモノクローム)
+            { 0xff161616, 0xff222222, 0xfff5f5f5, 0xffb0b0b0, 0xff303030,
+              0xffe8e8e8, 0xffffffff, 0xffcccccc, 0xfff0f0f0, 0xffdedede, 0xfff5f5f5, 0xffc4c4c4, 0xffdcdcdc },
+            // 6 Neon (漆黒 × 超発光エレクトリックサイバー)
+            { 0xff0a0a12, 0xff14141e, 0xfff2f5ff, 0xff9eaac8, 0xff222234,
+              0xff00ffc4, 0xffff268a, 0xff7575ff, 0xffff9e10, 0xff17d0ff, 0xff99ff00, 0xffff3355, 0xffb524ff },
+            // 7 Vaporwave (鮮麗なヴェイパーウェイヴ・バイオレット)
+            { 0xff15111f, 0xff1f1830, 0xfff4ecfb, 0xffbaaed2, 0xff2e2346,
+              0xff38fae4, 0xffff59bc, 0xff9e6eff, 0xffff7de0, 0xff4db8ff, 0xffbe6eff, 0xffff5cb2, 0xffb566ff },
+            // 8 Amber (リッチで温かいヴィンテージ・ゴールドアンバー)
+            { 0xff1a1610, 0xff261f16, 0xfff7f0e2, 0xffc4b496, 0xff362b1e,
+              0xffffd64d, 0xffff943d, 0xfff5c660, 0xffffa834, 0xfff5ca54, 0xfff0d058, 0xffff8034, 0xffe8b448 },
+            // 9 Arctic (クリスタル・エレクトリックアークティック)
+            { 0xff14181c, 0xff1e242a, 0xffedf5fa, 0xffa6c2cc, 0xff28343e,
+              0xff47f7e2, 0xff66cbf7, 0xff7cb0f7, 0xff5feee0, 0xff4db8ff, 0xff63f2c5, 0xff57d6f5, 0xff72b8fa }
         } };
         return t;
     }
@@ -107,9 +107,9 @@ namespace WTColors
         sage      = juce::Colour(t.sage);
         rose      = juce::Colour(t.rose);
         lilac     = juce::Colour(t.lilac);
-        // panelLine/grid は text に連動（薄いオーバーレイ）
-        panelLine = text.withAlpha(0.13f);
-        grid      = text.withAlpha(0.08f);
+        // panelLine/grid は text に連動（シャープでくっきりしたライン）
+        panelLine = text.withAlpha(0.20f);
+        grid      = text.withAlpha(0.12f);
         // アクセント再計算
         accentOsc    = mint;
         accentFilter = lavender;

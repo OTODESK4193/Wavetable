@@ -56,6 +56,7 @@ void Arpeggiator::reset() noexcept
     prevSyncState = true;
     prevRateFree = 4.0f;
     prevRateSync = 6;
+    isFirstStepAfterTrigger = false;
 }
 
 bool Arpeggiator::isEuclidHit(int step, int totalSteps, int hits, int offset) const noexcept
@@ -94,10 +95,9 @@ void Arpeggiator::process(juce::MidiBuffer& midi, int numSamples, const Params& 
     // 2. アクティブ出力ノートのゲート長を減衰カウントダウン
     for (auto it = activeOutputs.begin(); it != activeOutputs.end();)
     {
-        const int offset = juce::jlimit(0, std::max(0, numSamples - 1), it->samplesRemaining);
-        it->samplesRemaining -= numSamples;
-        if (it->samplesRemaining <= 0)
+        if (it->samplesRemaining <= numSamples)
         {
+            const int offset = juce::jlimit(0, std::max(0, numSamples - 1), it->samplesRemaining);
             if (!it->isTied)
             {
                 midi.addEvent(juce::MidiMessage::noteOff(1, it->noteNumber, 0.0f), offset);
@@ -106,6 +106,7 @@ void Arpeggiator::process(juce::MidiBuffer& midi, int numSamples, const Params& 
         }
         else
         {
+            it->samplesRemaining -= numSamples;
             ++it;
         }
     }
@@ -137,6 +138,35 @@ void Arpeggiator::process(juce::MidiBuffer& midi, int numSamples, const Params& 
         stepSampleCounter = juce::jmin(stepSampleCounter, stepSamples);
     }
 
+    // ★ Transport Phase Lock: DAWホスト再生中はPPQ位置にグリッド吸着させる
+    static const double beatsTable[13] = {
+        4.0, 2.0, 4.0 / 3.0, 1.0, 1.5, 2.0 / 3.0,
+        0.5, 0.75, 1.0 / 3.0, 0.25, 0.375, 1.0 / 6.0, 0.125
+    };
+    int samplesToNextGrid = 0;
+    if (p.sync && p.isPlaying)
+    {
+        const double bpm = (p.bpm > 1.0) ? p.bpm : 120.0;
+        const double beats = beatsTable[juce::jlimit(0, 12, p.rateSync)];
+        const double samplesPerBeat = sr * (60.0 / bpm);
+        const double ppq = std::max(0.0, p.ppqPosition);
+        const double gridPhaseBeats = std::fmod(ppq, beats);
+        const double beatsToNextGrid = (gridPhaseBeats < 0.0001) ? 0.0 : (beats - gridPhaseBeats);
+        samplesToNextGrid = (int)(beatsToNextGrid * samplesPerBeat);
+
+        // 小節頭からのステップ番号をDAWの拍位置にロック
+        const int barStep = (int)std::floor(std::fmod(ppq, 4.0) / beats) % kMaxSteps;
+        if (isFirstStepAfterTrigger)
+        {
+            currentStepIndex = juce::jlimit(0, kMaxSteps - 1, barStep);
+        }
+        else if (std::abs(barStep - currentStepIndex) > 3 && samplesToNextGrid <= numSamples)
+        {
+            currentStepIndex = juce::jlimit(0, kMaxSteps - 1, barStep);
+            stepSampleCounter = juce::jlimit(1, stepSamples, samplesToNextGrid);
+        }
+    }
+
     int samplesProcessed = 0;
     while (samplesProcessed < numSamples)
     {
@@ -148,6 +178,14 @@ void Arpeggiator::process(juce::MidiBuffer& midi, int numSamples, const Params& 
             {
                 currentStepSamples = (int)((float)stepSamples * (1.0f + juce::jlimit(0.0f, 0.75f, p.swing)));
             }
+
+            // 初回ノート発音後は次のグリッド境界へスナップ吸着
+            if (p.sync && p.isPlaying && isFirstStepAfterTrigger && samplesToNextGrid > 0)
+            {
+                currentStepSamples = juce::jlimit(1, stepSamples, samplesToNextGrid);
+                isFirstStepAfterTrigger = false;
+            }
+
             stepSampleCounter = currentStepSamples;
 
             // 16ステップシーケンサー設定の取得
@@ -315,6 +353,7 @@ void Arpeggiator::handleIncomingMidi(const juce::MidiBuffer& midi, bool latch) n
         sequenceIndex = 0;
         currentStepIndex = 0;
         walkIndex = 0;
+        isFirstStepAfterTrigger = true;
     }
 }
 

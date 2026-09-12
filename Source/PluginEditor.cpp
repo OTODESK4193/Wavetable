@@ -99,6 +99,8 @@ WavetableAudioProcessorEditor::WavetableAudioProcessorEditor(WavetableAudioProce
              &matrixPanel, &fxPanel, &arpPanel, &colorPanel, &dynPanel, &configPanel })
         addChildComponent(*c);
 
+    arpPanel.setStepGetter([this] { return audioProcessor.getArpCurrentStep(); });
+
     setActiveTab(Tab::Main);
 
     // --- ウェーブテーブル・ブラウザ ---
@@ -388,6 +390,7 @@ void WavetableAudioProcessorEditor::applyTheme(int themeIndex, bool showBanner)
     fxPanel.refreshTheme();
     colorPanel.refreshTheme();
     dynPanel.refreshTheme();
+    arpPanel.refreshTheme();
     configPanel.refreshTheme();
 
     for (auto* b : { &presetBrowseBtn, &wtBrowseBtn, &prevWaveBtn, &nextWaveBtn, &rndWaveBtn })
@@ -573,7 +576,7 @@ void WavetableAudioProcessorEditor::paint(juce::Graphics& g)
 
     g.setColour(WTColors::textDim);
     g.setFont(juce::Font(juce::FontOptions(11.0f)));
-    g.drawText("OTODESK  |  Polyphonic Wavetable Synthesizer V1.1.0B012", 22, 40, 520, 14,
+    g.drawText("OTODESK  |  Polyphonic Wavetable Synthesizer V1.1.0B014", 22, 40, 520, 14,
                juce::Justification::centredLeft);
 
     // 現在のウェーブテーブル名

@@ -82,6 +82,8 @@ public:
         int key = 0;                // 0=C..11=B
         int scale = 0;              // 0=Chromatic..81
         double bpm = 120.0;
+        double ppqPosition = 0.0;   // ★ ホスト再生位置 (四分音符基準)
+        bool isPlaying = false;     // ★ ホストが再生中かどうか (Transport Lock用)
 
         // ★ キラー機能: ユークリッドリズム
         bool euclidEnable = false;
@@ -150,6 +152,7 @@ private:
     bool prevSyncState = true;
     float prevRateFree = 4.0f;
     int prevRateSync = 6;
+    bool isFirstStepAfterTrigger = false;
 
     juce::Random rng;
 };
