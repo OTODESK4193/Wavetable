@@ -1500,6 +1500,29 @@ private:
                 }
             }
 
+            // ★ 全モデル普遍適用: WATER (流体バブル揺らぎ・液体ドップラー変調)
+            if (waterAmt > 0.001f)
+            {
+                float bubbleSpeed = 25.0f + waterAmt * 50.0f;
+                float popPhase = std::fmod(static_cast<float>(i) * (bubbleSpeed / static_cast<float>(sr)), 1.0f);
+                float popEnv = (popPhase < 0.2f) ? (popPhase * 5.0f) : std::exp(-(popPhase - 0.2f) * 7.0f);
+                float waterMod = std::sin(timeRatio * 40.0f * juce::MathConstants<float>::twoPi + popEnv * 2.5f);
+                sampleL *= (1.0f + waterAmt * 0.38f * waterMod * popEnv);
+                sampleR *= (1.0f + waterAmt * 0.38f * -waterMod * popEnv);
+            }
+
+            // ★ 全モデル普遍適用: METAL (非整数倍音・平板ベルリング共振)
+            if (metalAmt > 0.001f && noteCount > 0)
+            {
+                float metalDecay = std::exp(-timeRatio * (2.2f + (1.0f - metalAmt) * 2.8f));
+                float rootInc = incs[0];
+                float mSin1 = std::sin(static_cast<float>(i) * (rootInc * 1.4142f) * juce::MathConstants<float>::twoPi);
+                float mSin2 = std::sin(static_cast<float>(i) * (rootInc * 2.7320f) * juce::MathConstants<float>::twoPi);
+                float mMod = (mSin1 * 0.6f + mSin2 * 0.4f) * metalDecay * metalAmt * 0.50f;
+                sampleL += sampleL * mMod;
+                sampleR += sampleR * ((mSin1 * 0.4f + mSin2 * 0.6f) * metalDecay * metalAmt * 0.50f);
+            }
+
             float clippedL = std::tanh(sampleL * 4.0f);
             float clippedR = std::tanh(sampleR * 4.0f);
 
@@ -1531,6 +1554,62 @@ private:
                 const float hiR = outR[i] - lpR;
                 outL[i] = lpL * loGain * loCut + hiL * hiGain * hiCut;
                 outR[i] = lpR * loGain * loCut + hiR * hiGain * hiCut;
+            }
+        }
+
+        // ★ 全モデル普遍適用: CLEAN UP (低中域 220Hz 濁り除去ディップフィルター)
+        if (cleanUpAmt > 0.001f)
+        {
+            const float f0 = 220.0f;
+            const float Q = 1.2f;
+            const float w0 = 2.0f * juce::MathConstants<float>::pi * f0 / static_cast<float>(sr);
+            const float alpha = std::sin(w0) / (2.0f * Q);
+            const float A = std::pow(10.0f, (-12.0f * cleanUpAmt) / 40.0f); // 最大 -12dB ディップ
+
+            const float b0 = 1.0f + alpha * A;
+            const float b1 = -2.0f * std::cos(w0);
+            const float b2 = 1.0f - alpha * A;
+            const float a0 = 1.0f + alpha / A;
+            const float a1 = -2.0f * std::cos(w0);
+            const float a2 = 1.0f - alpha / A;
+
+            const float invA0 = 1.0f / a0;
+            const float nb0 = b0 * invA0, nb1 = b1 * invA0, nb2 = b2 * invA0;
+            const float na1 = a1 * invA0, na2 = a2 * invA0;
+
+            float d1L = 0.0f, d2L = 0.0f, d1R = 0.0f, d2R = 0.0f;
+            for (int i = 0; i < numSamples; ++i)
+            {
+                float inL = outL[i];
+                float outValL = nb0 * inL + d1L;
+                d1L = nb1 * inL - na1 * outValL + d2L;
+                d2L = nb2 * inL - na2 * outValL;
+                outL[i] = outValL;
+
+                float inR = outR[i];
+                float outValR = nb0 * inR + d1R;
+                d1R = nb1 * inR - na1 * outValR + d2R;
+                d2R = nb2 * inR - na2 * outValR;
+                outR[i] = outValR;
+            }
+        }
+
+        // ★ 全モデル普遍適用: SIZZLE (超高域 7kHz+ エアー倍音ブースト・シェルビング)
+        if (sizzleAmt > 0.001f)
+        {
+            const float airCutoff = 7000.0f;
+            const float aAir = std::exp(-2.0f * juce::MathConstants<float>::pi * airCutoff / static_cast<float>(sr));
+            float lpAirL = 0.0f, lpAirR = 0.0f;
+            const float sizzleBoost = 1.0f + sizzleAmt * 3.5f;
+
+            for (int i = 0; i < numSamples; ++i)
+            {
+                lpAirL = aAir * lpAirL + (1.0f - aAir) * outL[i];
+                lpAirR = aAir * lpAirR + (1.0f - aAir) * outR[i];
+                const float hiAirL = outL[i] - lpAirL;
+                const float hiAirR = outR[i] - lpAirR;
+                outL[i] = lpAirL + hiAirL * sizzleBoost;
+                outR[i] = lpAirR + hiAirR * sizzleBoost;
             }
         }
 

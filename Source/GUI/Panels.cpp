@@ -2021,13 +2021,14 @@ void ColorPanel::resized()
 // ==========================================================================
 // DynPanel  ★Ver2.0 / Ver2.7 (OTT Interactive Visualizer + Soothe Curve)
 // ==========================================================================
+// ==========================================================================
+// DynPanel  ★Ver2.0 / Ver2.7 (OTT Knobs + Soothe Knobs)
+// ==========================================================================
 DynPanel::DynPanel(WavetableAudioProcessor& p, juce::AudioProcessorValueTreeState& vts)
-    : WTPanel(vts), processor(p), ottVisualizer(p)
+    : WTPanel(vts), processor(p)
 {
     auto fx  = [] { return WTColors::accentFx; };
     auto col = [] { return WTColors::accentColor; };
-
-    addAndMakeVisible(ottVisualizer);
 
     // ★ Ver2.3: このエフェクトをどのバスへ掛けるか（MAIN の ROUTING 表と同じパラメータ）
     addRoutePair(ottRoute,    "ott", fx);
@@ -2077,126 +2078,23 @@ DynPanel::DynPanel(WavetableAudioProcessor& p, juce::AudioProcessorValueTreeStat
 
 void DynPanel::panelTimerTick()
 {
-    const auto& soo = processor.getColorEngine().getSoothe();
-    sootheActive = soo.isActive();
-    constexpr float a = 0.40f;
-    for (int b = 0; b < SootheResonance::kNumBands; ++b)
-    {
-        float target = 1.0f - soo.getVisReduction(b); // 0 = no reduction, 1 = max reduction
-        smoothedSootheRed[(size_t)b] += a * (target - smoothedSootheRed[(size_t)b]);
-    }
-    repaint();
 }
 
 void DynPanel::paint(juce::Graphics& g)
 {
     drawSection(g, "OTT  /  GLOBAL & CROSSOVER", 20, 6, 650, WTColors::accentFx);
-    drawSection(g, "OTT  /  INTERACTIVE MULTIBAND", 20, 126, 1140, WTColors::accentFx);
-    drawSection(g, "SOOTHE  (16-BAND RESONANCE SUPPRESSION)", 20, 252, 1140, WTColors::accentColor);
+    drawSection(g, "OTT  /  3-BAND INDIVIDUAL CONTROLS", 20, 126, 1000, WTColors::accentFx);
+    drawSection(g, "SOOTHE  (16-BAND RESONANCE SUPPRESSION)", 20, 252, 650, WTColors::accentColor);
 
-    // バンドラベル (LOW, MID, HIGH)
-    const char* bandNames[3] = { "LOW", "MID", "HIGH" };
-    const int bandX[3] = { 535, 745, 955 };
-    g.setFont(juce::Font(juce::FontOptions(10.5f, juce::Font::bold)));
+    // バンドグループラベル (LOW / MID / HIGH)
+    const char* bandNames[3] = { "[ LOW BAND ]", "[ MID BAND ]", "[ HIGH BAND ]" };
+    const int bandHeaderX[3] = { 20, 340, 660 };
+    g.setFont(juce::Font(juce::FontOptions(11.0f, juce::Font::bold)));
+    g.setColour(WTColors::accentFx.withAlpha(0.9f));
     for (int b = 0; b < 3; ++b)
     {
-        g.setColour(WTColors::accentFx.withAlpha(0.85f));
-        g.drawText(bandNames[b], bandX[b], 180, 50, 18, juce::Justification::centredLeft);
+        g.drawText(bandNames[b], bandHeaderX[b], 144, 180, 16, juce::Justification::centredLeft);
     }
-
-    // Soothe 16-Band Reduction Curve 描画
-    auto sootheArea = juce::Rectangle<float>(520.0f, 282.0f, 620.0f, 85.0f);
-    g.setColour(WTColors::panel.withAlpha(0.7f));
-    g.fillRoundedRectangle(sootheArea, 6.0f);
-    g.setColour(WTColors::panelLine.withAlpha(0.4f));
-    g.drawRoundedRectangle(sootheArea.reduced(0.5f), 6.0f, 1.0f);
-
-    // グリッド線 (-3dB, -6dB, -12dB)
-    g.setColour(WTColors::grid.withAlpha(0.18f));
-    const float y0 = sootheArea.getY() + 4.0f; // 天井 (0 dB)
-    const float yBot = sootheArea.getBottom() - 14.0f;
-    const float yRange = yBot - y0;
-    g.drawHorizontalLine((int)y0, sootheArea.getX() + 4.0f, sootheArea.getRight() - 4.0f);
-    g.drawHorizontalLine((int)(y0 + yRange * 0.33f), sootheArea.getX() + 4.0f, sootheArea.getRight() - 4.0f);
-    g.drawHorizontalLine((int)(y0 + yRange * 0.66f), sootheArea.getX() + 4.0f, sootheArea.getRight() - 4.0f);
-    g.drawHorizontalLine((int)yBot, sootheArea.getX() + 4.0f, sootheArea.getRight() - 4.0f);
-
-    g.setFont(juce::Font(juce::FontOptions(9.0f)));
-    g.setColour(WTColors::textDim.withAlpha(0.6f));
-    g.drawText("0dB", (int)sootheArea.getX() + 6, (int)y0 - 2, 30, 10, juce::Justification::left);
-    g.drawText("-6dB", (int)sootheArea.getX() + 6, (int)(y0 + yRange * 0.5f) - 5, 30, 10, juce::Justification::left);
-    g.drawText("-18dB", (int)sootheArea.getX() + 6, (int)yBot - 8, 30, 10, juce::Justification::left);
-
-    if (!sootheActive)
-    {
-        g.setFont(juce::Font(juce::FontOptions(11.5f, juce::Font::bold)));
-        g.setColour(WTColors::textDim.withAlpha(0.45f));
-        g.drawText("BYPASSED (DEPTH 0)", sootheArea, juce::Justification::centred);
-    }
-    else
-    {
-        constexpr int N = SootheResonance::kNumBands;
-        const float xStep = (sootheArea.getWidth() - 40.0f) / (float)(N - 1);
-        const float startX = sootheArea.getX() + 20.0f;
-
-        juce::Path curvePath;
-        curvePath.startNewSubPath(startX, y0);
-
-        int maxRedBand = -1;
-        float maxRedVal = 0.01f;
-
-        for (int b = 0; b < N; ++b)
-        {
-            float red = juce::jlimit(0.0f, 1.0f, smoothedSootheRed[(size_t)b]);
-            if (red > maxRedVal) { maxRedVal = red; maxRedBand = b; }
-            float px = startX + (float)b * xStep;
-            float py = y0 + red * yRange;
-            if (b == 0) curvePath.startNewSubPath(px, py);
-            else curvePath.lineTo(px, py);
-        }
-
-        // 塗りつぶし
-        juce::Path fillPath = curvePath;
-        fillPath.lineTo(startX + (float)(N - 1) * xStep, y0);
-        fillPath.closeSubPath();
-
-        juce::ColourGradient grad(WTColors::pink.withAlpha(0.35f), 0.0f, y0,
-                                  WTColors::pink.withAlpha(0.02f), 0.0f, yBot, false);
-        g.setGradientFill(grad);
-        g.fillPath(fillPath);
-
-        // 発光ストローク
-        g.setColour(WTColors::pink.withAlpha(0.25f));
-        g.strokePath(curvePath, juce::PathStrokeType(4.0f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
-        g.setColour(WTColors::pink);
-        g.strokePath(curvePath, juce::PathStrokeType(1.8f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
-
-        // 最大抑制箇所のピークインジケータ
-        if (maxRedBand >= 0)
-        {
-            const auto& soo = processor.getColorEngine().getSoothe();
-            float peakHz = soo.getBandCentre(maxRedBand);
-            float peakDb = -maxRedVal * 18.0f;
-            float px = startX + (float)maxRedBand * xStep;
-            float py = y0 + maxRedVal * yRange;
-
-            g.setColour(WTColors::mint);
-            g.fillEllipse(px - 3.0f, py - 3.0f, 6.0f, 6.0f);
-
-            juce::String peakStr = (peakHz >= 1000.0f ? juce::String(peakHz / 1000.0f, 1) + "k" : juce::String((int)peakHz))
-                                 + "Hz : " + juce::String(peakDb, 1) + "dB";
-            g.setFont(juce::Font(juce::FontOptions(10.0f, juce::Font::bold)));
-            g.setColour(WTColors::mint);
-            g.drawText(peakStr, (int)sootheArea.getRight() - 150, (int)sootheArea.getY() + 3, 140, 14, juce::Justification::right);
-        }
-    }
-
-    // 周波数ラベル
-    const auto& soo = processor.getColorEngine().getSoothe();
-    g.setFont(juce::Font(juce::FontOptions(9.5f)));
-    g.setColour(WTColors::textDim.withAlpha(0.65f));
-    g.drawText("150 Hz", (int)sootheArea.getX() + 18, (int)sootheArea.getBottom() - 13, 50, 12, juce::Justification::left);
-    g.drawText("15 kHz", (int)sootheArea.getRight() - 65, (int)sootheArea.getBottom() - 13, 50, 12, juce::Justification::right);
 }
 
 void DynPanel::resized()
@@ -2218,17 +2116,15 @@ void DynPanel::resized()
     placeRoutePair(ottRoute, 816, r1 + 6, 62, 22, 4);
     ottPresetBtn.setBounds(690, r1 + 40, 110, 24);
 
-    // Row 2: OTT Interactive Visualizer & バンドノブ群
-    ottVisualizer.setBounds(20, 140, 500, 105);
-
-    const int r2 = 156;
-    const int bandX[3] = { 585, 795, 1005 };
+    // Row 2: OTT 3-Band Knobs (LOW / MID / HIGH)
+    const int r2 = 166;
+    const int bandStartX[3] = { 20, 340, 660 };
     for (int b = 0; b < 3; ++b)
     {
         const size_t s = (size_t)b;
-        int bx = bandX[b];
-        placeKnob(bandUpK[s],   bandUpL[s],   bx, r2); bx += 68;
-        placeKnob(bandDnK[s],   bandDnL[s],   bx, r2); bx += 68;
+        int bx = bandStartX[b];
+        placeKnob(bandUpK[s],   bandUpL[s],   bx, r2); bx += kKnobW;
+        placeKnob(bandDnK[s],   bandDnL[s],   bx, r2); bx += kKnobW;
         placeKnob(bandGainK[s], bandGainL[s], bx, r2);
     }
 

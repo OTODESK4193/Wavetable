@@ -407,8 +407,6 @@ if %errorlevel% neq 0 goto :VCEnd</Command>
     <ClCompile Include="D:\VST_Project\Wavetable\Source\GUI\DotScope.cpp" />
     <ClInclude Include="D:\VST_Project\Wavetable\Source\GUI\FilterCurve.h" />
     <ClInclude Include="D:\VST_Project\Wavetable\Source\GUI\DynVisual.h" />
-    <ClInclude Include="D:\VST_Project\Wavetable\Source\GUI\OttVisualizerComponent.h" />
-    <ClCompile Include="D:\VST_Project\Wavetable\Source\GUI\OttVisualizerComponent.cpp" />
     <ClInclude Include="D:\VST_Project\Wavetable\Source\GUI\FxPresets.h" />
     <ClInclude Include="D:\VST_Project\Wavetable\Source\GUI\Panels.h" />
     <ClCompile Include="D:\VST_Project\Wavetable\Source\GUI\Panels.cpp" />

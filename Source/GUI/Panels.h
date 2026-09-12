@@ -20,7 +20,6 @@
 #include "ValueKnob.h"
 #include "GlowToggle.h"
 #include "ModDestSelector.h" // ★ Ver2.6: MATRIX の宛先ツリー
-#include "OttVisualizerComponent.h"
 
 // ==========================================
 // MAIN : WAVETABLE / MORPH / SUB / PERFORMANCE
@@ -449,7 +448,6 @@ private:
     void panelTimerTick() override;
 
     WavetableAudioProcessor& processor;
-    OttVisualizerComponent ottVisualizer;
 
     // OTT グローバル
     ValueKnob ottDepthK, ottTimeK, ottUpK, ottDownK, ottGateK, ottGainK;
@@ -469,10 +467,6 @@ private:
     // Soothe
     ValueKnob sootheDepthK, sootheSelK, sootheShpK, sootheFocK;
     juce::Label sootheDepthL, sootheSelL, sootheShpL, sootheFocL;
-
-    // Soothe 16-band reduction curve
-    std::array<float, SootheResonance::kNumBands> smoothedSootheRed {};
-    bool sootheActive = false;
 
     // ★ Ver2.0: プリセットと個別 ON/OFF（COLOR とは独立して動作する）
     juce::TextButton ottPresetBtn { "PRESET" };
