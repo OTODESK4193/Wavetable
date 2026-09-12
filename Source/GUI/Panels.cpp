@@ -2168,6 +2168,7 @@ ConfigPanel::ConfigPanel(juce::AudioProcessorValueTreeState& vts) : WTPanel(vts)
     auto master = [] { return WTColors::accentMaster; };
     addKnob(pbUpK,   pbUpL,   "UP",   "m_pb_up",   master);
     addKnob(pbDownK, pbDownL, "DOWN", "m_pb_down", master);
+    addCombo(oversamplingC, oversamplingL, "QUALITY", { "1x (Off)", "2x", "4x" }, "oversampling");
 
     // ★ Ver2.0: Uni/Bip は MATRIX のレーン毎設定へ移設したため CONFIG からは削除
 
@@ -2228,6 +2229,7 @@ void ConfigPanel::paint(juce::Graphics& g)
     drawSection(g, "VEL > N",   150, 6, 190, WTColors::accentMod);
     drawSection(g, "TRIG.RAN",  360, 6, 110, WTColors::accentMod);
     drawSection(g, "PITCH BEND", 490, 6, 190, WTColors::accentMaster);
+    drawSection(g, "OVERSAMPLING", 700, 6, 180, WTColors::accentMaster);
     drawSection(g, "MASTER PITCH  /  SCALE QUANTIZE", 20, 132, 620, WTColors::accentMaster);
     drawSection(g, "APPEARANCE", 700, 132, 400, WTColors::accentMaster);
 
@@ -2377,6 +2379,7 @@ void ConfigPanel::resized()
 
     placeKnob(pbUpK,   pbUpL,   500, 30);
     placeKnob(pbDownK, pbDownL, 578, 30);
+    placeCombo(oversamplingL, oversamplingC, 700, 34, 180);
 
 
     // ★ Ver2.0: スケール量子化

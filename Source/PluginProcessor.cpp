@@ -57,6 +57,7 @@ WavetableAudioProcessor::WavetableAudioProcessor()
     pVelGateN = apvts.getRawParameterValue("cfg_velgate_n");
     pVelGateSmooth = apvts.getRawParameterValue("cfg_velgate_smooth");
     pTrigRanSmooth = apvts.getRawParameterValue("cfg_trigran_smooth");
+    pOversampling = apvts.getRawParameterValue("oversampling");
 
     // ★④ FX パラメータ
     pChoOn = apvts.getRawParameterValue("fx_cho_on"); pChoMix = apvts.getRawParameterValue("fx_cho_mix"); pChoDepth = apvts.getRawParameterValue("fx_cho_depth"); pChoSpeed = apvts.getRawParameterValue("fx_cho_speed");
@@ -241,6 +242,7 @@ juce::AudioProcessorValueTreeState::ParameterLayout WavetableAudioProcessor::cre
     params.push_back(std::make_unique<juce::AudioParameterInt>("cfg_velgate_n", "Vel>n Threshold", 1, 127, 120));
     params.push_back(std::make_unique<juce::AudioParameterFloat>("cfg_velgate_smooth", "Vel>n Smooth", 0.0f, 1.0f, 0.2f));
     params.push_back(std::make_unique<juce::AudioParameterFloat>("cfg_trigran_smooth", "Trig.Ran Smooth", 0.0f, 1.0f, 0.2f));
+    params.push_back(std::make_unique<juce::AudioParameterChoice>("oversampling", "Oversampling", juce::StringArray{ "1x (Off)", "2x", "4x" }, 0));
     // ★ Ver2.0: 極性(Uni/Bip)は MATRIX のレーン毎設定へ移動したため、ソース側の極性パラメータは廃止
     // ★ Ver2.2: Morph モードを 14..18 (Odd/Even / Ring Lock / Harm Shift / Spec Gate / Spec Mirror) へ拡張
     params.push_back(std::make_unique<juce::AudioParameterInt>("osc_morph_a_mode", "Morph A", 0, 18, 0));
@@ -789,7 +791,26 @@ void WavetableAudioProcessor::setUserFolders(const juce::StringArray& folders) {
 
 void WavetableAudioProcessor::prepareToPlay(double sampleRate, int samplesPerBlock)
 {
-    voiceManager.prepare(sampleRate, samplesPerBlock);
+    baseSampleRate = sampleRate;
+    baseBlockSize = samplesPerBlock;
+
+    // ★ Phase 3: オーバーサンプラー初期化 (4チャンネル: 0..1 Main, 2..3 Sub)
+    oversampler2x = std::make_unique<juce::dsp::Oversampling<float>>(
+        4, 1, juce::dsp::Oversampling<float>::filterHalfBandPolyphaseIIR, true);
+    oversampler4x = std::make_unique<juce::dsp::Oversampling<float>>(
+        4, 2, juce::dsp::Oversampling<float>::filterHalfBandPolyphaseIIR, true);
+
+    oversampler2x->initProcessing((size_t)samplesPerBlock);
+    oversampler4x->initProcessing((size_t)samplesPerBlock);
+
+    // 最大倍率(4x)のバッファサイズでボイスの内部バッファを事前確保
+    voiceManager.prepare(sampleRate * 4.0, samplesPerBlock * 4);
+
+    int osMode = pOversampling ? juce::jlimit(0, 2, (int)pOversampling->load()) : 0;
+    currentOversamplingMode = osMode;
+    int factor = (osMode == 2 ? 4 : (osMode == 1 ? 2 : 1));
+    voiceManager.prepare(sampleRate * (double)factor, samplesPerBlock * factor);
+
     displaySpectralMorph.prepare(sampleRate, samplesPerBlock);
 
     // ★ Ver2.2: グローバル LFO / MSEG クロック。
@@ -1196,8 +1217,54 @@ void WavetableAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, juc
     //   renderNextBlock がアクティブボイス無しと判断したときにこの値が公開される。
     publishIdleModsForDisplay();
 
+    // ★ Phase 3: オーバーサンプリング設定の動的追従
+    int targetOsMode = pOversampling ? juce::jlimit(0, 2, (int)pOversampling->load(std::memory_order_relaxed)) : 0;
+    if (targetOsMode != currentOversamplingMode)
+    {
+        currentOversamplingMode = targetOsMode;
+        int factor = (currentOversamplingMode == 2 ? 4 : (currentOversamplingMode == 1 ? 2 : 1));
+        voiceManager.prepare(baseSampleRate * (double)factor, baseBlockSize * factor);
+        if (oversampler2x) oversampler2x->reset();
+        if (oversampler4x) oversampler4x->reset();
+    }
+
     // 全ボイスのレンダリングと加算ミックス
-    voiceManager.renderNextBlock(buffer, subBusBuffer, currentBpm);
+    if (currentOversamplingMode > 0)
+    {
+        auto* oversampler = (currentOversamplingMode == 2) ? oversampler4x.get() : oversampler2x.get();
+        if (oversampler != nullptr)
+        {
+            float* chPtrs[4] = {
+                buffer.getWritePointer(0),
+                buffer.getWritePointer(1),
+                subBusBuffer.getWritePointer(0),
+                subBusBuffer.getWritePointer(1)
+            };
+            juce::dsp::AudioBlock<float> inBlock(chPtrs, 4, (size_t)numSamples);
+            auto osBlock = oversampler->processSamplesUp(inBlock);
+
+            float* osMainPtrs[2] = { osBlock.getChannelPointer(0), osBlock.getChannelPointer(1) };
+            float* osSubPtrs[2]  = { osBlock.getChannelPointer(2), osBlock.getChannelPointer(3) };
+
+            juce::AudioBuffer<float> osMainBuffer(osMainPtrs, 2, (int)osBlock.getNumSamples());
+            juce::AudioBuffer<float> osSubBuffer(osSubPtrs, 2, (int)osBlock.getNumSamples());
+
+            osMainBuffer.clear();
+            osSubBuffer.clear();
+
+            voiceManager.renderNextBlock(osMainBuffer, osSubBuffer, currentBpm);
+
+            oversampler->processSamplesDown(inBlock);
+        }
+        else
+        {
+            voiceManager.renderNextBlock(buffer, subBusBuffer, currentBpm);
+        }
+    }
+    else
+    {
+        voiceManager.renderNextBlock(buffer, subBusBuffer, currentBpm);
+    }
 
     // ★ Ver2.2: グローバル・クロックはレンダリングの「後」に進める。
     //   こうするとこのブロックの noteOn がブロック先頭の位相へ同期し、

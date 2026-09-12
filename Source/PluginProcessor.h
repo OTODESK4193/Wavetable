@@ -232,6 +232,11 @@ private:
     juce::SmoothedValue<float> smRevMix, smRevSize, smRevWidth, smRevDecay;
     juce::SmoothedValue<float> smLimitCeil;
     juce::SmoothedValue<float> smColorMix, smColorIrVol, smColorPreHp, smColorPostHp;
+    std::unique_ptr<juce::dsp::Oversampling<float>> oversampler2x;
+    std::unique_ptr<juce::dsp::Oversampling<float>> oversampler4x;
+    int currentOversamplingMode = 0;
+    double baseSampleRate = 44100.0;
+    int baseBlockSize = 512;
 
     juce::String currentCustomWavetablePath;
     juce::StringArray userWavetableFolders;
@@ -308,8 +313,8 @@ private:
     std::atomic<float>* pVib = nullptr;          // ★ビブラート深さ(半音)
     std::atomic<float>  modWheelNorm { 0.0f };   // ★リアルタイムModulationホイール値 (0.0..1.0)
     std::atomic<float>* pScaleOn = nullptr; std::atomic<float>* pScaleKey = nullptr; std::atomic<float>* pScaleType = nullptr; // ★Ver2.0
-    std::atomic<float>* pVelSens = nullptr;      // ★Velocity感度
-    std::atomic<float>* pFmRatio = nullptr; std::atomic<float>* pVelSmooth = nullptr; std::atomic<float>* pVelGateN = nullptr; std::atomic<float>* pVelGateSmooth = nullptr; std::atomic<float>* pTrigRanSmooth = nullptr; // ★Config系
+    std::atomic<float>* pFmRatio = nullptr; std::atomic<float>* pVelSens = nullptr; std::atomic<float>* pVelSmooth = nullptr; std::atomic<float>* pVelGateN = nullptr; std::atomic<float>* pVelGateSmooth = nullptr; std::atomic<float>* pTrigRanSmooth = nullptr; // ★Config系
+    std::atomic<float>* pOversampling = nullptr; // ★ Phase 3: オーバーサンプリング (1x, 2x, 4x)
     std::atomic<float>* pAAtk = nullptr; std::atomic<float>* pADec = nullptr; std::atomic<float>* pASus = nullptr; std::atomic<float>* pARel = nullptr;
     std::atomic<float>* pFAtkA = nullptr; std::atomic<float>* pFDecA = nullptr; std::atomic<float>* pFSusA = nullptr; std::atomic<float>* pFRelA = nullptr;
     std::atomic<float>* pFAtkB = nullptr; std::atomic<float>* pFDecB = nullptr; std::atomic<float>* pFSusB = nullptr; std::atomic<float>* pFRelB = nullptr;

@@ -543,6 +543,14 @@ public:
                 if ((md >= 5 && md <= 7) || md == 15) awIdx[numAmpWarps++]   = k;
             }
         }
+        float warpSlope = 1.0f;
+        if (hasMorph) {
+            for (int k = 0; k < 3; ++k) {
+                if (morphModes[k] > 0) warpSlope *= morphWarps[k]->max_slope;
+            }
+            warpSlope = std::clamp(warpSlope, 1.0f, 8.0f);
+        }
+
         // ★ Ver2.2: Odd/Even を使っているスロットがあるときだけ 2 回目のテーブル読みを行う
         const bool oeActive = (morphAMode == 14 || morphBMode == 14 || morphCMode == 14);
 
@@ -608,14 +616,7 @@ public:
 
         for (int b = 0; b < numBlocks; ++b) {
             const float* p = phases[b];
-            // ★ Ver2.5 CPU: このブロックで実際に使うレーン数だけ回す。
-            //   従来は unisonCount が 1 でも SimdWidth(AVX2 なら 8) 回まわして
-            //   7 回ぶんを `if (vIdx >= unisonCount) continue;` で捨てていた。
-            //   ユニゾン 1 の音色では、この 1 行で内側ループが 1/8 になる。
-            //   捨てていた回のレーンは vAmp = 0 / phases 据え置きなので、出力はビット一致。
             const int lanes = juce::jlimit(0, SimdWidth, unisonCount - b * SimdWidth);
-            // ★ Ver2.5 (A): SIMD で 8 レーンまとめて読むため、未使用レーンにも
-            //   必ず有効な位相を入れておく（未初期化のままギャザーすると危険）
             alignas(32) float tp_simd[SimdWidth];
             for (int i = 0; i < SimdWidth; ++i) tp_simd[i] = p[i];
 
@@ -639,10 +640,6 @@ public:
             alignas(32) float nextP[SimdWidth] = {};
 
             if (hasMorph) {
-                // ★ Ver2.5 (A): Morph 経路も 3 段に分ける。
-                //   (1) ドリフト / ミップ / 位相ワープ  … スカラー（分岐が多く SIMD 向きでない）
-                //   (2) テーブル読み出し                … ここだけ SIMD（一番重い）
-                //   (3) 振幅ワープ / Odd-Even / 出力    … スカラー
                 alignas(32) float stepA[SimdWidth] = {};
                 alignas(32) float wTp[SimdWidth]   = {};
                 alignas(32) float lvlFracA[SimdWidth] = {};
@@ -656,16 +653,17 @@ public:
                     if ((sampleCounter & 31) == 0) {
                         driftPhase[vIdx] += (driftRate[vIdx] / (float)sampleRate) * 32.0f;
                         if (driftPhase[vIdx] >= 1.0f) driftPhase[vIdx] -= std::floor(driftPhase[vIdx]);
-                        { float dz = driftPhase[vIdx] - 0.5f; // ★候補C: sinをFM変調器と同じ多項式近似に統一(低速ドリフトのため差は不可聴)
+                        { float dz = driftPhase[vIdx] - 0.5f;
                           currentDrift[vIdx] = -(dz * 6.2831853f - (dz * dz * dz) * 41.341702f + (dz * dz * dz * dz * dz) * 81.605249f) * driftAmount * 0.01f; }
-                        // ★Ver2.0: SPECTRA8 の Drift / Chorus デチューンを同じ更新周期に相乗り
                         currentDrift[vIdx] += detuneModeDeviation(vIdx);
                     }
                     const float step = increments[b][i] * dynamicPitchMult * (1.0f + currentDrift[vIdx]);
                     stepA[i] = step;
                     int lvl0 = cachedLvl0[vIdx]; float lvlFrac = cachedLvlFrac[vIdx];
-                    if ((sampleCounter & (kMipInterval - 1)) == 0 || lvl0 < 0) { // ★候補F / ★Ver2.6 T2-4
-                        float maxH = (float)sampleRate / (2.0f * std::max(1.0f, step * (float)sampleRate));
+                    if ((sampleCounter & (kMipInterval - 1)) == 0 || lvl0 < 0) {
+                        // ★ 3-1: 最大位相傾斜 warpSlope を考慮し、Warpによるエイリアシングを根絶
+                        const float effectiveStep = step * warpSlope;
+                        float maxH = (float)sampleRate / (2.0f * std::max(1.0f, effectiveStep * (float)sampleRate));
                         lvl0 = 0; float hL = 1024.0f;
                         while (lvl0 < NumLevels - 2 && (hL * 0.5f) > maxH) { lvl0++; hL *= 0.5f; }
                         lvlFrac = (hL > maxH) ? juce::jlimit(0.0f, 1.0f, (hL - maxH) / (hL * 0.5f)) : 0.0f;
@@ -742,7 +740,7 @@ public:
                     // ★ Ver2.6 (T1-2): 効くスロットだけ呼ぶ（順序は A -> B -> C のまま）
                     for (int k = 0; k < numAmpWarps; ++k) {
                         const int m = awIdx[k];
-                        val = applyAmpWarp(val, morphModes[m], *morphWarps[m], originalPhase);
+                        val = applyAmpWarp(val, morphModes[m], *morphWarps[m], originalPhase, &fold_x1[b][i]);
                     }
 
                     vAmp[i] = oscOn ? val * amp[b][i] : 0.0f;
@@ -903,7 +901,17 @@ private:
     std::array<int, MaxLanes> cachedLvl0 = { 0 };
     std::array<float, MaxLanes> cachedLvlFrac = { 0 };
     int sampleCounter = 0;
+    alignas(32) float fold_x1[MaxBlocks][SimdWidth] = {}; // ★ Mode 5 1次ADAA用前回値
+
+    static inline float triangleAntiderivative(float x) noexcept {
+        float y = (x + 1.0f) * 0.25f;
+        float z = y - std::floor(y);
+        float g = (z < 0.5f) ? (2.0f * z * z - z) : (3.0f * z - 2.0f * z * z - 1.0f);
+        return 4.0f * g;
+    }
+
     struct WarpPrecomputed {
+        float max_slope = 1.0f; // ★ 3-1: ミップマップ選択用の最大位相傾斜
         float bend_b = 1.0f;
         float bend_sym = 0.5f;
         std::array<float, 129> bend_lut{}; // ★ Mode 1 高速化用 LUT (128区間)
@@ -986,10 +994,12 @@ private:
     alignas(32) float amp[MaxBlocks][SimdWidth]        = {};
 
     void precomputeWarp(WarpPrecomputed& w, int mode, float amt, float shift) {
+        w.max_slope = 1.0f;
         if (mode == 0) return;
         if (mode == 1) {
             w.bend_sym = std::clamp(0.5f + shift * 0.49f, 0.01f, 0.99f);
             w.bend_b = std::exp(-std::clamp(amt, -0.99f, 0.99f) * 2.0f);
+            w.max_slope = std::clamp(std::max(w.bend_b, 1.0f / w.bend_b), 1.0f, 4.0f);
             constexpr int kLutSize = 128;
             constexpr float invSize = 1.0f / (float)kLutSize;
             w.bend_lut[0] = 0.0f;
@@ -1012,11 +1022,13 @@ private:
             w.sync_pw = std::clamp(0.01f + (amt * 0.5f + 0.5f) * 0.98f, 0.01f, 0.99f);
             w.sync_pw_recip = 0.5f / w.sync_pw;
             w.sync_pw_inv_recip = 0.5f / (1.0f - w.sync_pw);
+            w.max_slope = std::clamp(std::max(w.sync_pw_recip, w.sync_pw_inv_recip) * 0.5f, 1.0f, 6.0f);
         }
         else if (mode == 3) {
             w.quant_abs_amt = std::abs(amt);
             w.quant_st = 1.0f + w.quant_abs_amt * 7.0f;
             w.sat_shift_half = shift * 0.5f;
+            w.max_slope = std::clamp(w.quant_st, 1.0f, 8.0f);
         }
         else if (mode == 4) {
             // ★ Mode 4: Mirror (Asymmetry) - Mirror Point 方式
@@ -1033,6 +1045,7 @@ private:
                 w.asym_m_mul1 = 1.0f / w.asym_mirror_pos;
                 w.asym_m_mul2 = 1.0f / (1.0f - w.asym_mirror_pos);
             }
+            w.max_slope = std::clamp(std::max(w.asym_m_mul1, w.asym_m_mul2), 1.0f, 4.0f);
         }
         else if (mode == 5) {
             // ★ Ver2.0 差し替え: 旧 "Flip" は SHIFT=0 で厳密に -v（極性反転）となり
@@ -1097,6 +1110,7 @@ private:
             w.ring_ratio         = kRatios[idx];
             w.ring_abs_amt       = std::abs(amt);
             w.ring_one_minus_amt = 1.0f - std::abs(amt);
+            w.max_slope          = std::clamp(1.0f + w.ring_ratio * w.ring_abs_amt, 1.0f, 8.0f);
         }
     }
 
@@ -1186,7 +1200,7 @@ private:
         return warped;
     }
 
-    inline float applyAmpWarp(float v, int mode, const WarpPrecomputed& w, float originalPhase) const {
+    inline float applyAmpWarp(float v, int mode, const WarpPrecomputed& w, float originalPhase, float* x1Ptr = nullptr) const {
         // ★ Ver2.2: 15 (Ring Lock) も振幅側で処理する。
         //   14 (Odd/Even) はテーブルを 2 回読む必要があるため、
         //   レンダーループ側の applyOddEven() で処理している。
@@ -1194,11 +1208,26 @@ private:
 
         float warped = v;
         if (mode == 5) {
-            // 周期 4 の三角折り返し: 出力は必ず -1..1 に収まる（発散しない）
+            // ★ Mode 5: 1次 ADAA (Antiderivative Antialiasing) によるウェーブフォルダ
+            // 周期 4 の三角折り返し波形とその解析的積分を用いて、エッジのエイリアスを消去
             const float x = (v - w.fold_centre) * w.fold_drive;
-            float y = (x + 1.0f) * 0.25f;
-            y -= std::floor(y);
-            const float outVal = 1.0f - 4.0f * std::abs(y - 0.5f);
+            float outVal;
+            if (x1Ptr != nullptr) {
+                float x1 = *x1Ptr;
+                float delta = x - x1;
+                if (std::abs(delta) > 1.0e-5f) {
+                    outVal = (triangleAntiderivative(x) - triangleAntiderivative(x1)) / delta;
+                } else {
+                    float y = (x + 1.0f) * 0.25f;
+                    y -= std::floor(y);
+                    outVal = 1.0f - 4.0f * std::abs(y - 0.5f);
+                }
+                *x1Ptr = x;
+            } else {
+                float y = (x + 1.0f) * 0.25f;
+                y -= std::floor(y);
+                outVal = 1.0f - 4.0f * std::abs(y - 0.5f);
+            }
             warped = v * w.fold_one_minus_amt + outVal * w.fold_abs_amt;
         }
         else if (mode == 6) {

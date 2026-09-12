@@ -485,6 +485,7 @@ private:
     juce::Label velSmoothL, velGateNL, velGateSmoothL, trigRanSmoothL;
     ValueKnob pbUpK, pbDownK; // ★ PITCH BEND UP/DOWN
     juce::Label pbUpL, pbDownL;
+    juce::ComboBox oversamplingC; juce::Label oversamplingL; // ★ Phase 3: Oversampling (PitchBend右側)
 
     // ★ Ver2.0: Master Pitch のスケール量子化 (LIFT-X 移植)
     void panelTimerTick() override; // 構成音表示の更新
