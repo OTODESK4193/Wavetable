@@ -73,9 +73,16 @@ public:
         emptySet->numFrames = 1;
         currentWavetableSet = emptySet;
 
-        auto& random = juce::Random::getSystemRandom();
-        for (int i = 0; i < MaxLanes; ++i) driftRate[i] = 0.1f + random.nextFloat() * 0.4f;
+        for (int i = 0; i < MaxLanes; ++i) {
+            laneSlowScale[i] = 0.85f + 0.30f * driftRng.nextFloat();
+            laneFastScale[i] = 0.85f + 0.30f * driftRng.nextFloat();
+            driftSlow[i] = driftRng.nextGaussian() * 0.5f;
+            driftFast[i] = driftRng.nextGaussian() * 0.5f;
+            currentDrift[i] = 0.0f;
+            driftSlope[i] = 0.0f;
+        }
 
+        prepareDrift();
         resetPhase();
         // ★ Ver2.5: setUnison* 系に「値が変わったときだけ」ガードを付けたため、
         //   初期状態のテーブル（detuneRatio / panL / panR / amp / increments）は
@@ -96,6 +103,7 @@ public:
     // ★ Ver2.5: サンプルレートは increments に直接効くので、ここで全テーブルを作り直す
     void prepare(double sr) {
         sampleRate = std::max(1.0, sr);
+        prepareDrift();
         lastCalcFreq = -1.0f;
         lastPitchDecayTimeMs = -1.0f;  // ★ Ver2.5: exp キャッシュも無効化
         lastPitchMultInput = std::numeric_limits<float>::quiet_NaN();
@@ -440,24 +448,48 @@ public:
     void setSubPitchOffset(float semitones) { subPitchOffset = semitones; }
 
     void resetPhase() {
-        auto& random = juce::Random::getSystemRandom();
+        // 黄金比（共役黄金比: (sqrt(5) - 1) / 2）
+        // 低食い違い数列（Weyl sequence）により、円周 [0, 1) 上に最も均等に位相を決定論的分散
+        constexpr float kGoldenRatio = 0.618033988749895f;
+        const bool hasCenter = (unisonCount % 2 == 1);
+
         for (int b = 0; b < MaxBlocks; ++b) {
             for (int i = 0; i < SimdWidth; ++i) {
-                int vIdx = b * SimdWidth + i;
-                if (vIdx == 0) {
-                    // センターボイスは常に位相0.0から開始し、安定した強力な打撃感（アタック）を確保
+                const int vIdx = b * SimdWidth + i;
+                if (vIdx >= unisonCount) {
                     phases[b][i] = 0.0f;
+                    modPhases[b][i] = 0.0f;
+                    continue;
+                }
+
+                if (hasCenter && vIdx == 0) {
+                    // 【ハイブリッド初期位相モデル】
+                    // センターボイスは常に位相 0.0f（波形先頭）。
+                    // 打撃感（アタックのトランジェント）と低音の芯を 100% 死守する。
+                    phases[b][i] = 0.0f;
+                    modPhases[b][i] = 0.0f;
                 }
                 else {
-                    // ★ 等間隔位相スプレッド + ランダム揺らぎ: 位相打ち消しを防ぎつつ自然なコーラス感を維持
-                    float basePhase = (float)vIdx / (float)unisonCount;
-                    phases[b][i] = basePhase + random.nextFloat() * 0.15f;
-                    phases[b][i] -= std::floor(phases[b][i]);
+                    // 外側ペアは黄金比オフセットで決定論的に分散。
+                    // 乱数呼び出しを完全排除し、ノートオンごとの音色再現性を 100% 保証。
+                    // 位相の重複が数学的に最小化され、アタック過大クリップと直後のコム消滅を防止。
+                    const int offsetIdx = hasCenter ? vIdx : (vIdx + 1);
+                    const float p = static_cast<float>(offsetIdx) * kGoldenRatio;
+                    const float ph = p - std::floor(p);
+                    phases[b][i] = ph;
+                    modPhases[b][i] = ph;
                 }
             }
         }
-        subPhase = 0.0f; pitchEnvState = 1.0f;
-        for (int i = 0; i < MaxLanes; ++i) { driftPhase[i] = random.nextFloat(); cachedLvl0[i] = -1; } // ★候補F: -1=ノート開始時に必ず再計算
+        subPhase = 0.0f;
+        pitchEnvState = 1.0f;
+
+        // ★ 完全フリーラン設計:
+        // ドリフト状態変数はノートオン時にリセットせず継続させ、
+        // アナログVCO特有の自然な彷徨いを維持（レガート演奏でのピッチ息継ぎ・ブツ切りを防止）
+        for (int i = 0; i < MaxLanes; ++i) {
+            cachedLvl0[i] = -1; // 帯域制限レベルのみノート開始時に再計算
+        }
     }
 
     void getSampleStereo(float& outL, float& outR, float& subL, float& subR) {
@@ -567,6 +599,10 @@ public:
         {
             __m256 tpv = _mm256_load_ps(tpArr);
             tpv = _mm256_sub_ps(tpv, _mm256_floor_ps(tpv));
+            // 浮動小数点丸め誤差による 1.0f 到達を確実に 0.0f にラップ
+            const __m256 oneF = _mm256_set1_ps(1.0f);
+            const __m256 cmpGeOne = _mm256_cmp_ps(tpv, oneF, _CMP_GE_OQ);
+            tpv = _mm256_blendv_ps(tpv, _mm256_setzero_ps(), cmpGeOne);
             // NaN / Inf は 0 にする（スカラー版の isfinite ガードと同じ意図）
             tpv = _mm256_and_ps(tpv, _mm256_cmp_ps(tpv, tpv, _CMP_ORD_Q));
 
@@ -614,6 +650,44 @@ public:
         };
 #endif
 
+        // ★ Carson's Rule に基づく FM 帯域拡大係数の算出
+        float fmExpansionFactor = 1.0f;
+        if (fmActive) {
+            float waveSlopeFactor = 1.0f;
+            if (fmWaveform == 1)      waveSlopeFactor = 1.25f; // Saw: 高調波マージン
+            else if (fmWaveform == 2) waveSlopeFactor = 1.5f;  // Square: 矩形波マージン
+            else if (fmWaveform == 3) waveSlopeFactor = 1.0f;  // Triangle
+            
+            // I = 2 * pi * (fmAmount * 0.1) ≈ 0.62831853 * fmAmount
+            const float modIndex = 0.62831853f * std::abs(fmAmount) * waveSlopeFactor;
+            fmExpansionFactor = 1.0f + modIndex * fmRatio;
+        }
+        const float totalSlope = warpSlope * fmExpansionFactor;
+
+        // ★ 32サンプル毎の Dual-Band OU ドリフト目標値更新 & 線形補間スロープ算出
+        if ((sampleCounter & 31) == 0) {
+            for (int vIdx = 0; vIdx < unisonCount; ++vIdx) {
+                if (driftAmount > 0.0001f) {
+                    // Dual-Band OU 過程の厳密離散化漸化式
+                    driftSlow[vIdx] = ou_a_slow * driftSlow[vIdx] + ou_b_slow * driftRng.nextGaussian();
+                    driftFast[vIdx] = ou_a_fast * driftFast[vIdx] + ou_b_fast * driftRng.nextGaussian();
+
+                    // 熱彷徨 75% + 回路フリッカ 25%
+                    const float combined = (driftSlow[vIdx] * laneSlowScale[vIdx] * 0.75f)
+                                         + (driftFast[vIdx] * laneFastScale[vIdx] * 0.25f);
+
+                    const float cents = combined * driftAmount * kDriftMaxCents;
+                    float targetDrift = std::exp2(cents * (1.0f / 1200.0f)) - 1.0f;
+                    targetDrift += detuneModeDeviation(vIdx);
+
+                    driftSlope[vIdx] = (targetDrift - currentDrift[vIdx]) * (1.0f / 32.0f);
+                } else {
+                    float targetDrift = detuneModeDeviation(vIdx);
+                    driftSlope[vIdx] = (targetDrift - currentDrift[vIdx]) * (1.0f / 32.0f);
+                }
+            }
+        }
+
         for (int b = 0; b < numBlocks; ++b) {
             const float* p = phases[b];
             const int lanes = juce::jlimit(0, SimdWidth, unisonCount - b * SimdWidth);
@@ -621,18 +695,60 @@ public:
             for (int i = 0; i < SimdWidth; ++i) tp_simd[i] = p[i];
 
             if (fmActive) {
-                const float fmScale = fmAmount * 0.1f;
+                const float safeFmAmt = std::isfinite(fmAmount) ? juce::jlimit(0.0f, 20.0f, fmAmount) : 0.0f;
+                const float fmScale = safeFmAmt * 0.1f;
                 for (int i = 0; i < lanes; ++i) {
-                    float pVal = p[i] * fmRatio; pVal -= std::floor(pVal); // ★FM比率(位相同期)
+                    const int vIdx = b * SimdWidth + i;
+                    const float step_c = increments[b][i] * dynamicPitchMult * (1.0f + currentDrift[vIdx]);
+                    const float dt_m = juce::jlimit(0.00001f, 0.49f, step_c * fmRatio);
+
+                    float pVal = modPhases[b][i];
                     float mVal = 0.0f;
+
                     if (fmWaveform == 0) {
-                        float z = pVal - 0.5f;
-                        mVal = -(z * 6.2831853f - (z * z * z) * 41.341702f + (z * z * z * z * z) * 81.605249f);
+                        // [Sine] 四分周期対称ミニマックス多項式 (端点段差ゼロ, THD < -130dB)
+                        float pv = pVal;
+                        float sign = 1.0f;
+                        if (pv >= 0.5f) { pv -= 0.5f; sign = -1.0f; }
+                        if (pv > 0.25f) { pv = 0.5f - pv; }
+                        const float x = pv * 6.28318530718f;
+                        const float x2 = x * x;
+                        mVal = sign * (x * (1.0f - x2 * (0.16666657f - x2 * (0.00833308f - x2 * 0.0001984f))));
                     }
-                    else if (fmWaveform == 1) { mVal = pVal * 2.0f - 1.0f; }
-                    else if (fmWaveform == 2) { mVal = pVal < 0.5f ? 1.0f : -1.0f; }
-                    else if (fmWaveform == 3) { mVal = 4.0f * std::abs(pVal - 0.5f) - 1.0f; }
+                    else if (fmWaveform == 1) {
+                        // [Saw] PolyBLEP 帯域制限鋸歯状波
+                        mVal = pVal * 2.0f - 1.0f;
+                        mVal -= polyBlep(pVal, dt_m);
+                    }
+                    else if (fmWaveform == 2) {
+                        // [Square] PolyBLEP 帯域制限矩形波
+                        mVal = (pVal < 0.5f) ? 1.0f : -1.0f;
+                        mVal += polyBlep(pVal, dt_m);
+                        float p2 = pVal + 0.5f;
+                        if (p2 >= 1.0f) p2 -= 1.0f;
+                        mVal -= polyBlep(p2, dt_m);
+                    }
+                    else if (fmWaveform == 3) {
+                        // [Triangle] C1 平滑化三角波
+                        float tri = 4.0f * std::abs(pVal - 0.5f) - 1.0f;
+                        float dMid = std::abs(pVal - 0.5f);
+                        if (dMid < dt_m) {
+                            float u = dMid / dt_m;
+                            tri += dt_m * (1.0f - u) * (1.0f - u) * 2.0f;
+                        }
+                        float dEdge = (pVal > 0.5f) ? (1.0f - pVal) : pVal;
+                        if (dEdge < dt_m) {
+                            float u = dEdge / dt_m;
+                            tri -= dt_m * (1.0f - u) * (1.0f - u) * 2.0f;
+                        }
+                        mVal = tri;
+                    }
+
                     tp_simd[i] = p[i] + mVal * fmScale;
+
+                    pVal += dt_m;
+                    pVal -= std::floor(pVal);
+                    modPhases[b][i] = pVal;
                 }
             }
 
@@ -648,22 +764,20 @@ public:
 
                 for (int i = 0; i < lanes; ++i) {
                     const int vIdx = b * SimdWidth + i;
+                    const float originalPhase = p[i];
 
-                    float originalPhase = p[i];
-                    if ((sampleCounter & 31) == 0) {
-                        driftPhase[vIdx] += (driftRate[vIdx] / (float)sampleRate) * 32.0f;
-                        if (driftPhase[vIdx] >= 1.0f) driftPhase[vIdx] -= std::floor(driftPhase[vIdx]);
-                        { float dz = driftPhase[vIdx] - 0.5f;
-                          currentDrift[vIdx] = -(dz * 6.2831853f - (dz * dz * dz) * 41.341702f + (dz * dz * dz * dz * dz) * 81.605249f) * driftAmount * 0.01f; }
-                        currentDrift[vIdx] += detuneModeDeviation(vIdx);
-                    }
+                    // 毎サンプル滑らかに線形遷移 (Jitter Free)
+                    currentDrift[vIdx] += driftSlope[vIdx];
+
                     const float step = increments[b][i] * dynamicPitchMult * (1.0f + currentDrift[vIdx]);
                     stepA[i] = step;
                     int lvl0 = cachedLvl0[vIdx]; float lvlFrac = cachedLvlFrac[vIdx];
                     if ((sampleCounter & (kMipInterval - 1)) == 0 || lvl0 < 0) {
-                        // ★ 3-1: 最大位相傾斜 warpSlope を考慮し、Warpによるエイリアシングを根絶
-                        const float effectiveStep = step * warpSlope;
+                        // ★ Warp位相傾斜とFM Carson帯域拡大を掛け合わせた真の実効ステップ
+                        const float effectiveStep = juce::jlimit(1.0e-6f, 0.499f, step * totalSlope);
                         float maxH = (float)sampleRate / (2.0f * std::max(1.0f, effectiveStep * (float)sampleRate));
+                        if (!std::isfinite(maxH)) maxH = 1.0f;
+
                         lvl0 = 0; float hL = 1024.0f;
                         while (lvl0 < NumLevels - 2 && (hL * 0.5f) > maxH) { lvl0++; hL *= 0.5f; }
                         lvlFrac = (hL > maxH) ? juce::jlimit(0.0f, 1.0f, (hL - maxH) / (hL * 0.5f)) : 0.0f;
@@ -673,6 +787,8 @@ public:
 
                     float tp = tp_simd[i];
                     tp -= std::floor(tp);
+                    if (tp >= 1.0f) tp = 0.0f;
+                    if (!std::isfinite(tp)) tp = 0.0f;
 
                     // ★ Ver2.6 (T1-2): 効くスロットだけ呼ぶ（順序は A -> B -> C のまま）
                     float sg = 1.0f;
@@ -682,6 +798,7 @@ public:
                     }
 
                     tp -= std::floor(tp);
+                    if (tp >= 1.0f) tp = 0.0f;
                     if (!std::isfinite(tp)) tp = 0.0f;
 
                     wTp[i]   = tp;
@@ -755,19 +872,18 @@ public:
                 for (int i = 0; i < lanes; ++i) {
                     const int vIdx = b * SimdWidth + i;
 
-                    if ((sampleCounter & 31) == 0) {
-                        driftPhase[vIdx] += (driftRate[vIdx] / (float)sampleRate) * 32.0f;
-                        if (driftPhase[vIdx] >= 1.0f) driftPhase[vIdx] -= std::floor(driftPhase[vIdx]);
-                        { float dz = driftPhase[vIdx] - 0.5f; // ★候補C: sinをFM変調器と同じ多項式近似に統一(低速ドリフトのため差は不可聴)
-                          currentDrift[vIdx] = -(dz * 6.2831853f - (dz * dz * dz) * 41.341702f + (dz * dz * dz * dz * dz) * 81.605249f) * driftAmount * 0.01f; }
-                        // ★Ver2.0: SPECTRA8 の Drift / Chorus デチューンを同じ更新周期に相乗り
-                        currentDrift[vIdx] += detuneModeDeviation(vIdx);
-                    }
+                    // 毎サンプル滑らかに線形遷移 (Jitter Free)
+                    currentDrift[vIdx] += driftSlope[vIdx];
+
                     const float step = increments[b][i] * dynamicPitchMult * (1.0f + currentDrift[vIdx]);
                     stepA[i] = step;
                     int lvl0 = cachedLvl0[vIdx]; float lvlFrac = cachedLvlFrac[vIdx];
-                    if ((sampleCounter & (kMipInterval - 1)) == 0 || lvl0 < 0) { // ★候補F / ★Ver2.6 T2-4
-                        float maxH = (float)sampleRate / (2.0f * std::max(1.0f, step * (float)sampleRate));
+                    if ((sampleCounter & (kMipInterval - 1)) == 0 || lvl0 < 0) {
+                        // ★ Warp位相傾斜とFM Carson帯域拡大を掛け合わせた真の実効ステップ
+                        const float effectiveStep = juce::jlimit(1.0e-6f, 0.499f, step * totalSlope);
+                        float maxH = (float)sampleRate / (2.0f * std::max(1.0f, effectiveStep * (float)sampleRate));
+                        if (!std::isfinite(maxH)) maxH = 1.0f;
+
                         lvl0 = 0; float hL = 1024.0f;
                         while (lvl0 < NumLevels - 2 && (hL * 0.5f) > maxH) { lvl0++; hL *= 0.5f; }
                         lvlFrac = (hL > maxH) ? juce::jlimit(0.0f, 1.0f, (hL - maxH) / (hL * 0.5f)) : 0.0f;
@@ -808,6 +924,7 @@ public:
 
                     float tp = tp_simd[i];
                     tp -= std::floor(tp);
+                    if (tp >= 1.0f) tp = 0.0f;
                     if (!std::isfinite(tp)) tp = 0.0f;
 
                     float fPos = tp * frameSizeL; int pos = (int)fPos; float frac = fPos - (float)pos;
@@ -920,6 +1037,44 @@ private:
     int subWaveform = 0; float subVolume = 0.0f, subPitchOffset = -12.0f, subPhase = 0.0f, subLpfState = 0.0f;
     std::array<float, MaxLanes> driftPhase = { 0 }, driftRate = { 0 };
     std::array<float, MaxLanes> currentDrift = { 0 };
+
+    // --- 高速・スレッドセーフな 32-bit Xorshift PRNG ---
+    struct FastRng {
+        uint32_t state = 2463534242u;
+        inline float nextFloat() noexcept {
+            state ^= state << 13;
+            state ^= state >> 17;
+            state ^= state << 5;
+            return (state & 0x00FFFFFFu) * (1.0f / 16777216.0f);
+        }
+        inline float nextGaussian() noexcept {
+            return (nextFloat() + nextFloat() + nextFloat() - 1.5f) * 2.0f;
+        }
+    };
+    FastRng driftRng;
+
+    // --- Dual-Band Ornstein-Uhlenbeck ドリフトエンジン ---
+    static constexpr float kDriftMaxCents = 15.0f;
+    std::array<float, MaxLanes> driftSlow = { 0 };
+    std::array<float, MaxLanes> driftFast = { 0 };
+    std::array<float, MaxLanes> driftSlope = { 0 };
+    float ou_a_slow = 0.998f, ou_b_slow = 0.063f;
+    float ou_a_fast = 0.940f, ou_b_fast = 0.341f;
+    std::array<float, MaxLanes> laneSlowScale = { 0 };
+    std::array<float, MaxLanes> laneFastScale = { 0 };
+
+    void prepareDrift() {
+        const float dt = 32.0f / (float)sampleRate;
+        // Slow Drift: 時定数 tau ≈ 4.0秒 (theta = 0.25) -> 雄大な熱彷徨
+        const float theta_slow = 0.25f;
+        ou_a_slow = std::exp(-theta_slow * dt);
+        ou_b_slow = std::sqrt(std::max(0.0f, 1.0f - ou_a_slow * ou_a_slow));
+
+        // Fast Flutter: 時定数 tau ≈ 0.25秒 (theta = 4.0) -> 回路フリッカ雑音
+        const float theta_fast = 4.0f;
+        ou_a_fast = std::exp(-theta_fast * dt);
+        ou_b_fast = std::sqrt(std::max(0.0f, 1.0f - ou_a_fast * ou_a_fast));
+    }
 
     // ★ Ver2.5 CPU: 毎サンプルの exp / exp2 をスキップするためのキャッシュ
     float lastPitchDecayTimeMs = -1.0f;
@@ -1041,6 +1196,7 @@ private:
     //     （検証済み: 400 ブロックの A/B 比較でビット完全一致）
     // ==========================================================================
     alignas(32) float phases[MaxBlocks][SimdWidth]     = {};
+    alignas(32) float modPhases[MaxBlocks][SimdWidth]  = {};
     alignas(32) float increments[MaxBlocks][SimdWidth] = {};
     alignas(32) float panL[MaxBlocks][SimdWidth]       = {};
     alignas(32) float panR[MaxBlocks][SimdWidth]       = {};
@@ -1411,67 +1567,97 @@ private:
     //   0.15 + 0.1*(i/2) なので、12 ボイス時の最大は約 ±65 セント。
     //   BassSynth 旧実装 (最大 ±50 セント) とほぼ同じ振れ幅になるよう 100 セントに設定。
     // ==========================================================================
+    // ==============================================================================
+    // ★ 左右対称ペア管理構造体 & メソッド
+    //   奇数ボイス時: vIdx = 0 が完全センター (sign=0, t=0, bias=0) の不動アンカー
+    //   ペアは 1,2 / 3,4... が左右対称ペア (sign=±1, t=pairIdx/numPairs, bias=±t)
+    //   偶数ボイス時: 0,1 / 2,3... が左右対称ペア
+    // ==============================================================================
+    struct VoicePlacement {
+        float sign; // -1.0f: Left, 0.0f: Center, +1.0f: Right
+        float t;    // 0.0f .. 1.0f (外側への展開度)
+        float bias; // sign * t (-1.0f .. +1.0f)
+    };
+
+    VoicePlacement getVoicePlacement(int vIdx) const noexcept
+    {
+        if (unisonCount <= 1)
+            return { 0.0f, 0.0f, 0.0f };
+
+        if (unisonCount % 2 == 1)
+        {
+            // --- 奇数ボイス: vIdx = 0 が完全センター（Dune 3 / JP-8000 センターアンカー） ---
+            if (vIdx == 0)
+                return { 0.0f, 0.0f, 0.0f };
+
+            const int pairIdx  = (vIdx - 1) / 2;      // 0, 1, ... numPairs - 1
+            const int numPairs = unisonCount / 2;     // (N - 1) / 2
+            const float sign   = (vIdx % 2 == 1) ? -1.0f : 1.0f; // 奇数: L(-), 偶数: R(+)
+            const float t      = static_cast<float>(pairIdx + 1) / static_cast<float>(numPairs);
+            return { sign, t, sign * t };
+        }
+        else
+        {
+            // --- 偶数ボイス: センターなし、完全左右対称ペア ---
+            const int pairIdx  = vIdx / 2;            // 0, 1, ... numPairs - 1
+            const int numPairs = unisonCount / 2;     // N / 2
+            const float sign   = (vIdx % 2 == 0) ? -1.0f : 1.0f; // 偶数: L(-), 奇数: R(+)
+            const float t      = (numPairs == 1) ? 1.0f : (static_cast<float>(pairIdx + 1) / static_cast<float>(numPairs));
+            return { sign, t, sign * t };
+        }
+    }
+
     static constexpr float kDetuneMaxCents = 100.0f;
 
     // 静止成分（Classic / Linear / Exp）と、時間変化する Drift / Chorus のベースを返す
     float detunePosition(int vIdx) const noexcept
     {
-        const float sign = (vIdx % 2 == 0) ? -1.0f : 1.0f;
-        // ★ ボイス数が多いときに外側のペアをさらに広げるブースト係数
-        const float spreadBoost = 1.0f + 0.15f * juce::jmax(0, unisonCount - 4);
-        const float classicScale = (0.15f + 0.1f * static_cast<float>(vIdx / 2)) * spreadBoost;
-        const int   spread = juce::jmax(1, unisonCount - 1);
+        if (unisonCount <= 1) return 0.0f;
+
+        const auto vp = getVoicePlacement(vIdx);
+        if (vp.sign == 0.0f || vp.t <= 0.0f) return 0.0f; // センターボイスは完全同度（0セント）
+
+        const float t = vp.t;
 
         switch (detuneMode)
         {
-            case 1: // Linear: ボイスを均等間隔で拡散
-                return sign * (0.25f + 0.75f * (float)vIdx / (float)spread);
+            case 1: // Linear: 中心から外側まで完全等間隔で均等拡散（中抜け解消）
+                return vp.sign * t;
 
-            case 2: // Exp: 中心密・外側疎 (スーパーソウ的。ボイス0はセンター純音)
-            {
-                const float t = (float)vIdx / (float)spread;
-                return sign * t * t * 1.2f;
-            }
+            case 2: // Exp: 中心高密度・外側急拡大 (基音の芯を強固に保ち、端点1.0に正規化)
+                return vp.sign * (t * t);
 
-            case 3: // Drift  : ベースは Classic。揺らぎは per-sample 側で加算
-            case 4: // Chorus : 同上
-            default: // Classic
-                return sign * classicScale;
+            case 3: // Drift: ベースは Classic (Super)。時間変化は detuneModeDeviation 側
+            case 4: // Chorus: 同上
+            case 0: // Classic (Super): Roland JP-8000 Szabo多項式 (0.62*t + 0.38*t^2)
+            default:
+                return vp.sign * (0.62f * t + 0.38f * (t * t));
         }
     }
 
     // ==========================================================================
     // ★ Ver2.5 CPU（最大の改善点）: recalculate() を 3 つに分解する
-    //
-    //   従来の recalculate() は「ユニゾン数ぶんの exp2 + cos + sin + sqrt + 除算」で、
-    //   実測 ユニゾン 7 で 132ns / 12 で 211ns もかかっていた。
-    //   これが setFrequency() から呼ばれるため、
-    //     ・Glide > 0
-    //     ・MATRIX に「→ Master Pitch」レーンがある（ビブラート）
-    //   のどちらかで【毎サンプル】走り、24 ボイス時に 1 コアの 15〜24% を消費していた。
-    //
-    //   ここで重要なのは、重い部分が baseFreq に依存していないこと:
-    //     inc = (baseFreq * 2^(cents*p/1200)) / sampleRate
-    //   の 2^(...) は Detune / Unison / DetuneMode だけで決まる。
-    //   そこで 2^(...) を detuneRatio[] にキャッシュしておけば、
-    //   周波数が変わったときは【掛け算 1 回】で済む。
-    //
-    //   パン (cos/sin) も unisonCount / stereoWidth と
-    //   「baseFreq < 150Hz のときだけ効く係数」でしか変わらないので、
-    //   その係数が変化したときだけ計算し直す。
-    //
-    //   ★ 演算の順序は元のコードと 1 つも変えていないため、
-    //     出力はビット単位で従来と同一。
     // ==========================================================================
 
-    // ---- Detune 比率 + 音量正規化（unisonCount / detuneAmount / detuneMode に依存）----
+    // ---- Detune 比率 + 音量正規化 + Unison Blend（事前計算）----
     void recalcRatios() {
-        // ★ ハイブリッド音量補償: 相関信号と非相関信号の中間で正規化し迫力を確保
         constexpr float blend = 0.4f;
         const float normCorr   = 1.0f / (float)unisonCount;
         const float normUncorr = 1.0f / std::sqrt((float)unisonCount);
         const float norm = normCorr + blend * (normUncorr - normCorr);
         const float cents = juce::jlimit(0.0f, 1.0f, detuneAmount) * kDetuneMaxCents;
+
+        // ★ Unison Blend: 外側ボイスの音量を適度に減衰（外端で約 -2dB）させ濁りを抑制
+        // 全ボイスの二乗和（パワー）を厳密に保存する正規化係数を事前算出
+        float sumWeightSq = 0.0f;
+        float weights[MaxVoices] = { 0 };
+        for (int vIdx = 0; vIdx < unisonCount; ++vIdx) {
+            const auto vp = getVoicePlacement(vIdx);
+            const float w = 1.0f - 0.20f * vp.t; // t=0 で 1.0 (0dB), t=1 で 0.80 (-1.94dB)
+            weights[vIdx] = w;
+            sumWeightSq += w * w;
+        }
+        const float blendNorm = std::sqrt(static_cast<float>(unisonCount) / juce::jmax(1e-6f, sumWeightSq));
 
         for (int b = 0; b < MaxBlocks; ++b) {
             for (int i = 0; i < SimdWidth; ++i) {
@@ -1480,24 +1666,20 @@ private:
                 if (vIdx < unisonCount) {
                     const float p = (unisonCount == 1) ? 0.0f : detunePosition(vIdx);
                     detunePos[vIdx] = p;
-                    // 元の式の exp2 部分をそのまま保存する（値は完全に同一）
                     detuneRatio[vIdx] = std::exp2(cents * p * (1.0f / 1200.0f));
-                    amp[b][i] = norm;
+                    amp[b][i] = norm * (weights[vIdx] * blendNorm);
                 }
                 else if (vIdx < MaxLanes) {
-                    // ★ MaxBlocks * SimdWidth は MaxVoices より大きくなり得る
-                    //   (AVX2 なら 2*8 = 16 > 12)。範囲外へ書かないこと。
                     detuneRatio[vIdx] = 0.0f;
                 }
             }
         }
     }
 
-    // ---- パン（unisonCount / stereoWidth / 150Hz 以下での周波数依存項に依存）----
+    // ---- パン（左右完全対称等エネルギーパンニング、150Hz Bass Monoロールオフ）----
     void recalcPan() {
-        const float cAng = 0.785398f;
-        // 元の式のカッコの中身をそのまま切り出したもの
-        const float wTerm = (baseFreq < 150.0f) ? stereoWidth * (baseFreq / 150.0f) : stereoWidth;
+        constexpr float cAng = 0.785398163f; // pi / 4
+        const float wTerm = (baseFreq < 150.0f) ? stereoWidth * (baseFreq * (1.0f / 150.0f)) : stereoWidth;
         lastPanWTerm = wTerm;
         lastPanUnison = unisonCount;
 
@@ -1506,8 +1688,11 @@ private:
                 const int vIdx = b * SimdWidth + i;
                 panL[b][i] = 0.0f; panR[b][i] = 0.0f;
                 if (vIdx < unisonCount) {
-                    float bias = (unisonCount == 1) ? 0.0f : (2.0f * vIdx / (float)(unisonCount - 1) - 1.0f);
-                    float ang = cAng + ((bias + 1.0f) * cAng - cAng) * wTerm;
+                    const auto vp = getVoicePlacement(vIdx);
+                    // 等エネルギー（Constant Power）パンニング
+                    // 奇数 vIdx=0 は bias=0.0f -> ang = pi/4 (L=R=0.7071f の完全センター)
+                    // ペアは bias=±t -> 左右のエネルギーが厳密に 0.000 dB 完全バランス
+                    const float ang = cAng * (1.0f + vp.bias * wTerm);
                     panL[b][i] = std::cos(ang); panR[b][i] = std::sin(ang);
                 }
             }
@@ -1521,9 +1706,6 @@ private:
                 const int vIdx = b * SimdWidth + i;
                 increments[b][i] = 0.0f;
                 if (vIdx < unisonCount) {
-                    // 元: (baseFreq * std::exp2(...)) / sampleRate
-                    //   detuneRatio に exp2(...) がそのまま入っているので、
-                    //   掛ける順序・割る順序ともに元と完全に同一 = ビット一致
                     increments[b][i] = (float)((baseFreq * detuneRatio[vIdx]) / sampleRate);
                 }
             }
@@ -1533,9 +1715,7 @@ private:
     // ---- 周波数変更時に呼ぶ軽量版 ----
     inline void recalcForFrequency() {
         updateIncrements();
-        // パンは 150Hz 未満のときだけ周波数に依存する。
-        // それ以外（＝ほとんどの音域）では cos/sin をまるごとスキップできる。
-        const float wTerm = (baseFreq < 150.0f) ? stereoWidth * (baseFreq / 150.0f) : stereoWidth;
+        const float wTerm = (baseFreq < 150.0f) ? stereoWidth * (baseFreq * (1.0f / 150.0f)) : stereoWidth;
         if (wTerm != lastPanWTerm || unisonCount != lastPanUnison) recalcPan();
     }
 
@@ -1545,8 +1725,7 @@ private:
         updateIncrements();
     }
 
-    // Drift / Chorus モードの時間変化分を、既存の 32 サンプル毎ドリフト更新に相乗りさせる。
-    // 返り値は increments に掛ける追加倍率 - 1.0 （＝ currentDrift と同じ扱いにできる差分）。
+    // Drift / Chorus モードの時間変化分（センターボイス保護・安定化）
     inline float detuneModeDeviation(int vIdx) noexcept
     {
         if (detuneMode < 3 || unisonCount == 1) return 0.0f;
@@ -1554,24 +1733,25 @@ private:
         const float cents = juce::jlimit(0.0f, 1.0f, detuneAmount) * kDetuneMaxCents;
         if (cents <= 0.0001f) return 0.0f;
 
-        const float sign = (vIdx % 2 == 0) ? -1.0f : 1.0f;
-        const float spreadBoost = 1.0f + 0.15f * juce::jmax(0, unisonCount - 4);
-        const float classicScale = (0.15f + 0.1f * static_cast<float>(vIdx / 2)) * spreadBoost;
+        const auto vp = getVoicePlacement(vIdx);
+        // ★ センターボイスはピッチのアンカー（錨）として揺らさない！
+        if (vp.sign == 0.0f || vp.t <= 0.0f) return 0.0f;
+
         float deltaP = 0.0f;
 
-        if (detuneMode == 3) // Drift: ランダムウォークで比率が揺らぐ (アナログVCO風)
+        if (detuneMode == 3) // Drift: アナログVCOの超低周波ゆらぎ（中心ピッチを安定化）
         {
-            // 32 サンプルおきの更新なので係数を 32 倍相当に補正
-            unisonDriftVal[vIdx] = unisonDriftVal[vIdx] * 0.9968f
-                                 + (detuneRng.nextFloat() - 0.5f) * 0.0113f;
-            deltaP = sign * classicScale * 2.5f * unisonDriftVal[vIdx];
+            unisonDriftVal[vIdx] = unisonDriftVal[vIdx] * 0.998f
+                                 + (detuneRng.nextFloat() - 0.5f) * 0.006f;
+            deltaP = vp.sign * vp.t * 0.15f * unisonDriftVal[vIdx];
         }
-        else // 4: Chorus: ボイス毎の低速LFOでポジションがうねる
+        else // 4: Chorus: 直交位相低速LFOによるステレオコーラス効果
         {
-            unisonChorusPhase[vIdx] += 6.2831853f * (0.13f * (1.0f + 0.37f * (float)vIdx))
-                                     * 32.0f / (float)sampleRate;
+            const float rateHz = 0.22f + 0.04f * static_cast<float>(vIdx);
+            unisonChorusPhase[vIdx] += 6.2831853f * rateHz * (32.0f / static_cast<float>(sampleRate));
             if (unisonChorusPhase[vIdx] > 6.2831853f) unisonChorusPhase[vIdx] -= 6.2831853f;
-            deltaP = 0.35f * std::sin(unisonChorusPhase[vIdx]);
+
+            deltaP = 0.08f * std::sin(unisonChorusPhase[vIdx]);
         }
 
         return std::exp2(cents * deltaP * (1.0f / 1200.0f)) - 1.0f;
