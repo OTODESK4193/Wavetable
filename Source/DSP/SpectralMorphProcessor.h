@@ -379,24 +379,40 @@ private:
                     tMag[k] = mag[(size_t)k0] * (1.0f - f) + mag[(size_t)(k0 + 1)] * f;
                 }
             }
-            else
+            else // amt >= 0: 剛性弦の物理モデル（インハーモニシティ）による美しいベル・金属音化
             {
-                const float e = 1.0f + amt * 1.5f;          // 1.0 .. 2.5
+                // インハーモニシティ係数 B: amt=0 -> B=0, amt=1 -> B=500 (強力な金属的ストレッチ)
+                const float B = amt * amt * 500.0f;
                 const float top = (float)(nB - 1);
-                // shift は基準点（ここより下は動かさない）
-                const float pivot = juce::jlimit(0.0f, 0.9f, (shift + 1.0f) * 0.45f);
+                
+                // shift は周波数軸のワープカーブ (gamma) を制御:
+                // shift = 0   -> gamma = 1 (標準的な物理インハーモニシティ)
+                // shift > 0   -> gamma > 1 (基音を維持し、高域のみを急激にストレッチ)
+                // shift < 0   -> gamma < 1 (基音から強烈にストレッチさせ音程を破壊)
+                const float gamma = std::exp2(shift);
+                const float invGamma = 1.0f / gamma;
+                const float eps = 1.0e-4f;
 
                 for (size_t k = 1; k < nB; ++k)
                 {
                     const float t = (float)k / top;
-                    float src;
-                    if (t <= pivot) { src = (float)k; }
-                    else
+                    float src_t = t;
+                    if (B > eps)
                     {
-                        const float u = (t - pivot) / juce::jmax(1.0e-4f, 1.0f - pivot);
-                        const float w = std::pow(u, e);      // 高次ほど元の低い位置から取る
-                        src = (pivot + w * (1.0f - pivot)) * top;
+                        // 1. 周波数軸のワープ（shiftによる効き目の重み付け）
+                        const float t_warp = std::pow(t, gamma);
+                        const float t2 = t_warp * t_warp;
+                        
+                        // 2. 剛性弦のインハーモニシティ物理公式 f_st = f * sqrt(1 + B * f^2) の完全な解析的逆関数
+                        const float inner = 1.0f + 4.0f * B * t2;
+                        const float num = std::sqrt(inner) - 1.0f;
+                        const float u = std::sqrt(num / (2.0f * B));
+                        
+                        // 3. ワープの解除
+                        src_t = std::pow(u, invGamma);
                     }
+
+                    float src = src_t * top;
 
                     if (src < 1.0f || src >= top) { tMag[k] = 0.0f; continue; }
                     const int   k0 = (int)src;

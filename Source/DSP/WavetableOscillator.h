@@ -906,7 +906,7 @@ private:
     struct WarpPrecomputed {
         float bend_b = 1.0f;
         float bend_sym = 0.5f;
-        std::array<float, 257> bend_lut{}; // ★ Mode 1 高速化用 LUT (256区間)
+        std::array<float, 129> bend_lut{}; // ★ Mode 1 高速化用 LUT (128区間)
         float sync_c = 0.5f;
         float sync_pw = 0.5f;
         float sync_pw_recip = 2.0f;
@@ -990,16 +990,20 @@ private:
         if (mode == 1) {
             w.bend_sym = std::clamp(0.5f + shift * 0.49f, 0.01f, 0.99f);
             w.bend_b = std::exp(-std::clamp(amt, -0.99f, 0.99f) * 2.0f);
-            constexpr int kLutSize = 256;
+            constexpr int kLutSize = 128;
             constexpr float invSize = 1.0f / (float)kLutSize;
             w.bend_lut[0] = 0.0f;
             w.bend_lut[kLutSize] = 1.0f;
+            const float invSym = 1.0f / w.bend_sym;
+            const float invOneMinusSym = 1.0f / (1.0f - w.bend_sym);
             for (int i = 1; i < kLutSize; ++i) {
                 float x = (float)i * invSize;
                 if (x < w.bend_sym) {
-                    w.bend_lut[(size_t)i] = w.bend_sym * std::pow(x / w.bend_sym, w.bend_b);
+                    float u = x * invSym;
+                    w.bend_lut[(size_t)i] = w.bend_sym * std::pow(u, w.bend_b);
                 } else {
-                    w.bend_lut[(size_t)i] = w.bend_sym + (1.0f - w.bend_sym) * (1.0f - std::pow((1.0f - x) / (1.0f - w.bend_sym), w.bend_b));
+                    float u = (1.0f - x) * invOneMinusSym;
+                    w.bend_lut[(size_t)i] = w.bend_sym + (1.0f - w.bend_sym) * (1.0f - std::pow(u, w.bend_b));
                 }
             }
         }
@@ -1126,14 +1130,14 @@ private:
 
         float warped = p;
         if (mode == 1) {
-            // ★ Mode 1: Phase Bend - 256点 LUT + 線形補間
+            // ★ Mode 1: Phase Bend - 128点 LUT + 線形補間
             // オーディオスレッドでの std::pow を完全排除し、大幅高速化
             // 両端 (0と1) が数学的に完全に保証されているため直接 return
-            constexpr float kScale = 256.0f;
+            constexpr float kScale = 128.0f;
             float pos = p * kScale;
             int i0 = (int)pos;
             if (i0 < 0) return 0.0f;
-            if (i0 >= 256) return 1.0f;
+            if (i0 >= 128) return 1.0f;
             float frac = pos - (float)i0;
             return w.bend_lut[(size_t)i0] * (1.0f - frac) + w.bend_lut[(size_t)i0 + 1] * frac;
         }

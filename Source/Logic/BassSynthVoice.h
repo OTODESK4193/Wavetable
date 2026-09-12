@@ -860,9 +860,12 @@ public:
             float modPDecayTime = juce::jlimit(1.0f, 2000.0f, smoothedPDecayTime.getNextValue() + destMods[25] * 2000.0f); // ★P.Time宛先
             oscillator.setPitchDecay(modPDecayAmt, modPDecayTime);
             oscillator.setDriftAmount(smoothedDrift.getNextValue());
-            oscillator.setMorphA(currentModeA, aA, sA);
-            oscillator.setMorphB(currentModeB, aB, sB);
-            oscillator.setMorphC(currentModeC, aC, sC);
+            // ★ コントロールレート更新: 16サンプル間引きにより、ノブ操作時のCPUスパイクを根絶
+            if ((i & 15) == 0) {
+                oscillator.setMorphA(currentModeA, aA, sA);
+                oscillator.setMorphB(currentModeB, aB, sB);
+                oscillator.setMorphC(currentModeC, aC, sC);
+            }
             oscillator.setWavetableLevel(smoothedWtLevel.getNextValue());
             oscillator.setSubVolume(smoothedSubVol.getNextValue());
 
