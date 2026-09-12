@@ -185,18 +185,26 @@ void Arpeggiator::process(juce::MidiBuffer& midi, int numSamples, const Params& 
                         noteOffset = juce::jlimit(0, numSamples - 1, noteOffset + jitter);
                     }
 
-                    if (p.pattern == Chord)
+                    if (p.pattern == Chord || p.pattern == Strum)
                     {
-                        // コードモード: 全ノート同時発音
-                        for (const auto& n : playSequence)
+                        // コードモード / ストラムモード
+                        const int strumDelaySamples = (p.pattern == Strum)
+                            ? juce::jlimit(20, 300, (int)(sr * 0.012)) // 1音あたり約12ms
+                            : 0;
+
+                        for (size_t sIdx = 0; sIdx < playSequence.size(); ++sIdx)
                         {
+                            const auto& n = playSequence[sIdx];
+                            int strumOffset = noteOffset + (int)sIdx * strumDelaySamples;
+                            if (strumOffset >= numSamples) break;
+
                             float vel = n.velocity * stepCfg.velocity;
                             if (p.humanizeVel > 0.01f)
                                 vel += (rng.nextFloat() * 2.0f - 1.0f) * p.humanizeVel * 0.2f;
                             vel = juce::jlimit(0.05f, 1.0f, vel);
 
-                            midi.addEvent(juce::MidiMessage::noteOn(1, n.noteNumber, vel), noteOffset);
-                            activeOutputs.push_back({ n.noteNumber, subGateSamples + noteOffset, (r == ratchet - 1) && stepCfg.tie });
+                            midi.addEvent(juce::MidiMessage::noteOn(1, n.noteNumber, vel), strumOffset);
+                            activeOutputs.push_back({ n.noteNumber, subGateSamples + strumOffset, (r == ratchet - 1) && stepCfg.tie });
                         }
                     }
                     else
@@ -221,6 +229,13 @@ void Arpeggiator::process(juce::MidiBuffer& midi, int numSamples, const Params& 
                             else if (p.pattern == RandomWalk)
                             {
                                 int step = rng.nextBool() ? 1 : -1;
+                                const int maxIdx = std::max(0, (int)playSequence.size() - 1);
+                                walkIndex = juce::jlimit(0, maxIdx, walkIndex + step);
+                                sequenceIndex = (size_t)walkIndex;
+                            }
+                            else if (p.pattern == BrownianWalk)
+                            {
+                                int step = (rng.nextFloat() < 0.70f) ? 1 : -1;
                                 const int maxIdx = std::max(0, (int)playSequence.size() - 1);
                                 walkIndex = juce::jlimit(0, maxIdx, walkIndex + step);
                                 sequenceIndex = (size_t)walkIndex;
@@ -326,7 +341,7 @@ void Arpeggiator::rebuildSequence(const Params& p) noexcept
         for (auto n : base)
         {
             int shiftedNote = n.noteNumber + (oct * 12) + p.offset;
-            if (p.scale >= 0 && p.scale < ScaleQuantizer::numScales())
+            if (p.scaleEnable && p.scale >= 0 && p.scale < ScaleQuantizer::numScales())
             {
                 shiftedNote = (int)std::round(ScaleQuantizer::quantize((float)shiftedNote, rootNote, p.scale));
             }
@@ -419,6 +434,133 @@ void Arpeggiator::rebuildSequence(const Params& p) noexcept
                 ped.push_back(pedal);
             }
             playSequence = ped;
+        }
+    }
+    else if (p.pattern == Inward)
+    {
+        std::vector<NoteInfo> inw;
+        int lo = 0, hi = seqSize - 1;
+        while (lo <= hi)
+        {
+            inw.push_back(playSequence[(size_t)lo++]);
+            if (lo <= hi) inw.push_back(playSequence[(size_t)hi--]);
+        }
+        playSequence = inw;
+    }
+    else if (p.pattern == Outward)
+    {
+        std::vector<NoteInfo> outw;
+        int mid = (seqSize - 1) / 2;
+        int lo = mid, hi = mid + 1;
+        while (lo >= 0 || hi < seqSize)
+        {
+            if (lo >= 0) outw.push_back(playSequence[(size_t)lo--]);
+            if (hi < seqSize) outw.push_back(playSequence[(size_t)hi++]);
+        }
+        playSequence = outw;
+    }
+    else if (p.pattern == ThumbBass)
+    {
+        if (seqSize > 1)
+        {
+            const auto bass = playSequence[0];
+            std::vector<NoteInfo> tb;
+            for (size_t i = 1; i < playSequence.size(); ++i)
+            {
+                tb.push_back(bass);
+                tb.push_back(playSequence[i]);
+            }
+            playSequence = tb;
+        }
+    }
+    else if (p.pattern == PinkyTop)
+    {
+        if (seqSize > 1)
+        {
+            const auto top = playSequence.back();
+            std::vector<NoteInfo> pt;
+            for (size_t i = 0; i < playSequence.size() - 1; ++i)
+            {
+                pt.push_back(top);
+                pt.push_back(playSequence[i]);
+            }
+            playSequence = pt;
+        }
+    }
+    else if (p.pattern == ZigZag)
+    {
+        if (seqSize >= 3)
+        {
+            std::vector<NoteInfo> zz;
+            for (int i = 0; i < seqSize - 2; ++i)
+            {
+                zz.push_back(playSequence[(size_t)i]);
+                zz.push_back(playSequence[(size_t)(i + 2)]);
+                zz.push_back(playSequence[(size_t)(i + 1)]);
+            }
+            zz.push_back(playSequence[(size_t)(seqSize - 1)]);
+            playSequence = zz;
+        }
+    }
+    else if (p.pattern == SpiralUp)
+    {
+        std::vector<NoteInfo> sp;
+        for (size_t i = 0; i < playSequence.size(); ++i)
+        {
+            auto n = playSequence[i];
+            int octOffset = (int)(i % 3) * 12;
+            n.noteNumber = juce::jlimit(0, 127, n.noteNumber + octOffset);
+            sp.push_back(n);
+        }
+        playSequence = sp;
+    }
+    else if (p.pattern == SpiralDown)
+    {
+        std::reverse(playSequence.begin(), playSequence.end());
+        std::vector<NoteInfo> sp;
+        for (size_t i = 0; i < playSequence.size(); ++i)
+        {
+            auto n = playSequence[i];
+            int octOffset = (int)(i % 3) * -12;
+            n.noteNumber = juce::jlimit(0, 127, n.noteNumber + octOffset);
+            sp.push_back(n);
+        }
+        playSequence = sp;
+    }
+    else if (p.pattern == DoubleStepUp)
+    {
+        std::vector<NoteInfo> ds;
+        for (const auto& n : playSequence)
+        {
+            ds.push_back(n);
+            ds.push_back(n);
+        }
+        playSequence = ds;
+    }
+    else if (p.pattern == DoubleStepDown)
+    {
+        std::reverse(playSequence.begin(), playSequence.end());
+        std::vector<NoteInfo> ds;
+        for (const auto& n : playSequence)
+        {
+            ds.push_back(n);
+            ds.push_back(n);
+        }
+        playSequence = ds;
+    }
+    else if (p.pattern == Leapfrog)
+    {
+        if (seqSize >= 3)
+        {
+            std::vector<NoteInfo> lf;
+            for (int i = 0; i < seqSize - 2; ++i)
+            {
+                lf.push_back(playSequence[(size_t)i]);
+                lf.push_back(playSequence[(size_t)(i + 1)]);
+                lf.push_back(playSequence[(size_t)(i + 2)]);
+                lf.push_back(playSequence[(size_t)(i + 1)]);
+            }
+            playSequence = lf;
         }
     }
 

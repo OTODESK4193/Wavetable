@@ -26,6 +26,10 @@ public:
         Up = 0, Down, UpDown, DownUp, UpDownIncl,
         Converge, Diverge, PedalLow, PedalHigh,
         AsPlayed, RandomPattern, RandomWalk, Chord,
+        // ★ 古今東西名機からの大幅拡充 (全25種)
+        Inward, Outward, ThumbBass, PinkyTop, ZigZag,
+        SpiralUp, SpiralDown, BrownianWalk, DoubleStepUp, DoubleStepDown,
+        Leapfrog, Strum,
         NumPatterns
     };
 
@@ -33,7 +37,10 @@ public:
     {
         return { "Up", "Down", "Up-Down", "Down-Up", "Up-Down (Incl)",
                  "Converge", "Diverge", "Pedal Low", "Pedal High",
-                 "As Played", "Random", "Random Walk", "Chord" };
+                 "As Played", "Random", "Random Walk", "Chord",
+                 "Inward", "Outward", "Thumb Bass", "Pinky Top", "Zig-Zag",
+                 "Spiral Up", "Spiral Down", "Brownian Walk", "Double Step Up", "Double Step Down",
+                 "Leapfrog", "Strum" };
     }
 
     static juce::StringArray getSyncRateNames()
@@ -63,14 +70,15 @@ public:
         bool latch = false;
         bool sync = true;
         int pattern = 0;
-        int rateSync = 6;           // 1/8
-        float rateFreeHz = 4.0f;    // 1.0..30.0 Hz
+        int rateSync = 9;           // 1/16 (既定)
+        float rateFreeHz = 8.0f;    // 1.0..30.0 Hz
         int octaves = 1;            // 1..4
         int offset = 0;             // -12..+12 半音
         int repeat = 1;             // 1..4 (ステップリピート)
         float accent = 0.0f;        // -1.0..+1.0
         float swing = 0.0f;         // 0.0..0.75
         float gatePct = 0.8f;       // 0.1..1.0
+        bool scaleEnable = false;   // ★ Scale Quantize On/Off 連動
         int key = 0;                // 0=C..11=B
         int scale = 0;              // 0=Chromatic..81
         double bpm = 120.0;

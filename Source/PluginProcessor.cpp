@@ -615,8 +615,8 @@ juce::AudioProcessorValueTreeState::ParameterLayout WavetableAudioProcessor::cre
     params.push_back(std::make_unique<juce::AudioParameterBool>("arp_on", "Arp On", false));
     params.push_back(std::make_unique<juce::AudioParameterBool>("arp_latch", "Arp Latch", false));
     params.push_back(std::make_unique<juce::AudioParameterBool>("arp_sync", "Arp Sync", true));
-    params.push_back(std::make_unique<juce::AudioParameterInt>("arp_pattern", "Arp Pattern", 0, 12, 0));
-    params.push_back(std::make_unique<juce::AudioParameterInt>("arp_beat", "Arp Beat", 0, 12, 6)); // 1/16
+    params.push_back(std::make_unique<juce::AudioParameterInt>("arp_pattern", "Arp Pattern", 0, 24, 0));
+    params.push_back(std::make_unique<juce::AudioParameterInt>("arp_beat", "Arp Beat", 0, 12, 9)); // 1/16
     params.push_back(std::make_unique<juce::AudioParameterFloat>("arp_rate_free", "Arp Rate Free", 1.0f, 30.0f, 8.0f));
     params.push_back(std::make_unique<juce::AudioParameterFloat>("arp_gate", "Arp Gate", 0.1f, 1.0f, 0.8f));
     params.push_back(std::make_unique<juce::AudioParameterFloat>("arp_swing", "Arp Swing", 0.0f, 0.75f, 0.0f));
@@ -1284,8 +1284,8 @@ void WavetableAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, juc
         arpParams.enable = pMainArpOn->load(std::memory_order_relaxed) > 0.5f;
         arpParams.latch = pMainArpLatch ? (pMainArpLatch->load(std::memory_order_relaxed) > 0.5f) : false;
         arpParams.sync = pMainArpSync ? (pMainArpSync->load(std::memory_order_relaxed) > 0.5f) : true;
-        arpParams.pattern = pMainArpPattern ? juce::jlimit(0, 12, (int)pMainArpPattern->load(std::memory_order_relaxed)) : 0;
-        arpParams.rateSync = pMainArpBeat ? juce::jlimit(0, 12, (int)pMainArpBeat->load(std::memory_order_relaxed)) : 6;
+        arpParams.pattern = pMainArpPattern ? juce::jlimit(0, 24, (int)pMainArpPattern->load(std::memory_order_relaxed)) : 0;
+        arpParams.rateSync = pMainArpBeat ? juce::jlimit(0, 12, (int)pMainArpBeat->load(std::memory_order_relaxed)) : 9;
         arpParams.rateFreeHz = pMainArpRateFree ? pMainArpRateFree->load(std::memory_order_relaxed) : 8.0f;
         arpParams.octaves = pMainArpOctaves ? juce::jlimit(1, 4, (int)pMainArpOctaves->load(std::memory_order_relaxed)) : 1;
         arpParams.offset = pMainArpOffset ? juce::jlimit(-12, 12, (int)pMainArpOffset->load(std::memory_order_relaxed)) : 0;
@@ -1293,6 +1293,7 @@ void WavetableAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, juc
         arpParams.accent = pMainArpAccent ? pMainArpAccent->load(std::memory_order_relaxed) : 0.0f;
         arpParams.swing = pMainArpSwing ? pMainArpSwing->load(std::memory_order_relaxed) : 0.0f;
         arpParams.gatePct = pMainArpGate ? pMainArpGate->load(std::memory_order_relaxed) : 0.8f;
+        arpParams.scaleEnable = pScaleOn ? (pScaleOn->load(std::memory_order_relaxed) > 0.5f) : false;
         arpParams.key = pScaleKey ? juce::jlimit(0, 11, (int)pScaleKey->load(std::memory_order_relaxed)) : 0;
         arpParams.scale = pScaleType ? juce::jlimit(0, 81, (int)pScaleType->load(std::memory_order_relaxed)) : 0;
         arpParams.bpm = currentBpm;

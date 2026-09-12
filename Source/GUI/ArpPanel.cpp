@@ -11,12 +11,13 @@ using namespace WTUI;
 ArpPanel::ArpPanel(juce::AudioProcessorValueTreeState& vts)
     : WTPanel(vts), vtsRef(vts)
 {
-    auto osc = [] { return WTColors::accentOsc; };
-    auto mod = [] { return WTColors::accentMod; };
-    auto flt = [] { return WTColors::accentFilter; };
-    auto env = [] { return WTColors::accentEnv; };
-    auto col = [] { return WTColors::accentColor; };
-    auto fx  = [] { return WTColors::accentFx; };
+    auto osc    = [] { return WTColors::accentOsc; };
+    auto mod    = [] { return WTColors::accentMod; };
+    auto flt    = [] { return WTColors::accentFilter; };
+    auto env    = [] { return WTColors::accentEnv; };
+    auto col    = [] { return WTColors::accentColor; };
+    auto fx     = [] { return WTColors::accentFx; };
+    auto master = [] { return WTColors::accentMaster; };
 
     // ==========================================================================
     // 1. 左セクション: BASIC CONTROLS & PATTERN
@@ -37,7 +38,7 @@ ArpPanel::ArpPanel(juce::AudioProcessorValueTreeState& vts)
     addKnob(accentK,  accentL,  "ACCENT", "arp_accent",    env);
 
     // ==========================================================================
-    // 2. 中央セクション: EUCLIDEAN RHYTHM & SCALE
+    // 2. 中央セクション: EUCLIDEAN RHYTHM & HUMANIZE
     // ==========================================================================
     addToggle(euclidOn, "arp_euclid_on", col);
 
@@ -47,20 +48,6 @@ ArpPanel::ArpPanel(juce::AudioProcessorValueTreeState& vts)
 
     addKnob(humanVelK,  humanVelL,  "RND VEL",  "arp_human_vel",  fx);
     addKnob(humanTimeK, humanTimeL, "RND TIME", "arp_human_time", fx);
-
-    static const juce::StringArray kKeyNames {
-        "C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"
-    };
-    addCombo(scaleKeyC, scaleKeyL, "KEY", kKeyNames, "scale_key");
-
-    scaleTypeL.setText("SCALE", juce::dontSendNotification);
-    scaleTypeL.setFont(juce::Font(juce::FontOptions(10.5f, juce::Font::bold)));
-    scaleTypeL.setColour(juce::Label::textColourId, WTColors::textDim);
-    scaleTypeL.setJustificationType(juce::Justification::centredLeft);
-    addAndMakeVisible(scaleTypeL);
-
-    scaleSelector.bindTo(vts, "scale_type");
-    addAndMakeVisible(scaleSelector);
 
     // ==========================================================================
     // 3. 右セクション: 16-STEP SEQUENCER
@@ -84,52 +71,76 @@ ArpPanel::ArpPanel(juce::AudioProcessorValueTreeState& vts)
         stepTieAtts[(size_t)i] = std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment>(
             vts, "arp_step_tie_" + idxStr, dummyTieBtns[(size_t)i]);
     }
+
+    // ==========================================================================
+    // 4. 下部セクション: MASTER PITCH & SCALE QUANTIZE (Configと完全同期)
+    // ==========================================================================
+    addToggle(scaleOn, "scale_on", master);
+    addKnob(mPitchK, mPitchL, "M.PITCH", "m_pitch", master);
+
+    static const juce::StringArray kKeyNames {
+        "C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"
+    };
+    addCombo(scaleKeyC, scaleKeyL, "KEY", kKeyNames, "scale_key");
+
+    scaleTypeL.setText("SCALE", juce::dontSendNotification);
+    scaleTypeL.setFont(juce::Font(juce::FontOptions(10.5f, juce::Font::bold)));
+    scaleTypeL.setColour(juce::Label::textColourId, WTColors::textDim);
+    scaleTypeL.setJustificationType(juce::Justification::centredLeft);
+    addAndMakeVisible(scaleTypeL);
+
+    scaleSelector.bindTo(vts, "scale_type");
+    addAndMakeVisible(scaleSelector);
 }
 
 void ArpPanel::resized()
 {
-    // パネル全体: 1180 x 450
-    // 左セクション: X = 16 .. 380 (幅 364)
-    // 中央セクション: X = 396 .. 760 (幅 364)
-    // 右セクション: X = 776 .. 1164 (幅 388)
+    // =========================================================================
+    // 1. 左セクション: BASIC CONTROLS & PATTERN (X = 16..380, Y = 6..280)
+    // =========================================================================
+    // ヘッダー部: タイトルとボタンが重ならない横並び配置
+    arpOn.setBounds(184, 10, 68, 20);
+    arpLatch.setBounds(256, 10, 58, 20);
+    arpSync.setBounds(318, 10, 52, 20);
 
-    // --- 左セクション ---
-    arpOn.setBounds(28, 20, 80, 22);
-    arpLatch.setBounds(114, 20, 70, 22);
-    arpSync.setBounds(190, 20, 64, 22);
+    placeCombo(patternL, patternC, 24, 38, 160);
+    placeCombo(beatL,    beatC,    196, 38, 174);
 
-    placeCombo(patternL, patternC, 28, 50, 150);
-    placeCombo(beatL,    beatC,    190, 50, 150);
+    placeKnob(rateHzK,  rateHzL,  24, 94);
+    placeKnob(gateK,    gateL,    108, 94);
+    placeKnob(swingK,   swingL,   192, 94);
+    placeKnob(octavesK, octavesL, 276, 94);
 
-    constexpr int kLCol0 = 28, kLCol1 = 110, kLCol2 = 192, kLCol3 = 274;
-    placeKnob(rateHzK,  rateHzL,  kLCol0, 102);
-    placeKnob(gateK,    gateL,    kLCol1, 102);
-    placeKnob(swingK,   swingL,   kLCol2, 102);
-    placeKnob(octavesK, octavesL, kLCol3, 102);
+    placeKnob(offsetK,  offsetL,  24, 184);
+    placeKnob(repeatK,  repeatL,  108, 184);
+    placeKnob(accentK,  accentL,  192, 184);
 
-    placeKnob(offsetK,  offsetL,  kLCol0, 192);
-    placeKnob(repeatK,  repeatL,  kLCol1, 192);
-    placeKnob(accentK,  accentL,  kLCol2, 192);
+    // =========================================================================
+    // 2. 中央セクション: EUCLIDEAN RHYTHM & HUMANIZE (X = 396..760, Y = 6..280)
+    // =========================================================================
+    euclidOn.setBounds(670, 10, 80, 20);
 
-    // --- 中央セクション ---
-    euclidOn.setBounds(408, 20, 84, 22);
+    placeKnob(euclidStepsK,  euclidStepsL,  404, 44);
+    placeKnob(euclidHitsK,   euclidHitsL,   486, 44);
+    placeKnob(euclidOffsetK, euclidOffsetL, 404, 124);
+    placeKnob(humanVelK,     humanVelL,     486, 124);
+    placeKnob(humanTimeK,    humanTimeL,    445, 200);
 
-    constexpr int kCCol0 = 408, kCCol1 = 490, kCCol2 = 572;
-    placeKnob(euclidStepsK,  euclidStepsL,  kCCol0, 50);
-    placeKnob(euclidHitsK,   euclidHitsL,   kCCol1, 50);
-    placeKnob(euclidOffsetK, euclidOffsetL, kCCol2, 50);
+    // =========================================================================
+    // 3. 右セクション: 16-STEP SEQUENCER (X = 776..1164, Y = 6..280)
+    // =========================================================================
+    stepSeqOn.setBounds(1074, 10, 80, 20);
+    stepSeqBounds = juce::Rectangle<int>(788, 42, 364, 226);
 
-    placeKnob(humanVelK,  humanVelL,  kCCol0, 136);
-    placeKnob(humanTimeK, humanTimeL, kCCol1, 136);
+    // =========================================================================
+    // 4. 下部セクション: MASTER PITCH & SCALE QUANTIZE (X = 16..1164, Y = 288..442)
+    // =========================================================================
+    scaleOn.setBounds(24, 324, 134, 24);
+    placeKnob(mPitchK, mPitchL, 168, 320);
 
-    // Scale Controls
-    placeCombo(scaleKeyL, scaleKeyC, 408, 220, 80);
-    scaleTypeL.setBounds(496, 220, 80, 14);
-    scaleSelector.setBounds(496, 236, 240, 24);
-
-    // --- 右セクション: 16-Step Sequencer ---
-    stepSeqOn.setBounds(788, 20, 96, 22);
-    stepSeqBounds = juce::Rectangle<int>(788, 54, 360, 210);
+    placeCombo(scaleKeyL, scaleKeyC, 258, 320, 80);
+    scaleTypeL.setBounds(348, 320, 80, 14);
+    scaleSelector.setBounds(348, 336, 260, 24);
 }
 
 void ArpPanel::panelTimerTick()
@@ -158,25 +169,43 @@ void ArpPanel::paint(juce::Graphics& g)
 {
     WTPanel::paint(g);
 
-    // 3つのカード背景
-    drawCard(g, juce::Rectangle<int>(16, 10, 364, 276));
-    drawCard(g, juce::Rectangle<int>(396, 10, 364, 276));
-    drawCard(g, juce::Rectangle<int>(776, 10, 388, 276));
+    // 上部3枚のカード背景
+    drawCard(g, juce::Rectangle<int>(16, 6, 364, 274));
+    drawCard(g, juce::Rectangle<int>(396, 6, 364, 274));
+    drawCard(g, juce::Rectangle<int>(776, 6, 388, 274));
 
-    drawSection(g, "BASIC & PATTERN", 24, 14, 200, WTColors::accentOsc);
-    drawSection(g, "EUCLID & SCALE", 404, 14, 200, WTColors::accentColor);
-    drawSection(g, "16-STEP SEQUENCER", 784, 14, 200, WTColors::accentFx);
+    // セクション見出し（ボタンと被らない安全な幅で描画）
+    drawSection(g, "BASIC CONTROLS", 24, 12, 150, WTColors::accentOsc);
+    drawSection(g, "EUCLIDEAN RHYTHM", 404, 12, 250, WTColors::accentColor);
+    drawSection(g, "16-STEP SEQUENCER", 784, 12, 280, WTColors::accentFx);
 
-    // ユークリッド円形ビジュアライザー描画
-    drawEuclideanCircle(g, juce::Rectangle<float>(600.0f, 130.0f, 130.0f, 80.0f));
+    // 中央ユークリッド円形ビジュアライザー（右半分に大きく美しく描画）
+    drawEuclideanCircle(g, juce::Rectangle<float>(576.0f, 52.0f, 174.0f, 216.0f));
 
-    // スケール構成音の表示
-    g.setColour(WTColors::textDim);
-    g.setFont(juce::Font(juce::FontOptions(11.0f)));
-    g.drawText("Notes: " + scaleNotesText, 408, 258, 330, 16, juce::Justification::centredLeft, true);
-
-    // 16ステップシーケンサー描画
+    // 16ステップシーケンサーの描画
     drawStepSequencer(g, stepSeqBounds.toFloat());
+
+    // =========================================================================
+    // 下部カード: MASTER PITCH & SCALE QUANTIZE
+    // =========================================================================
+    drawCard(g, juce::Rectangle<int>(16, 288, 1148, 154));
+    drawSection(g, "MASTER PITCH  /  SCALE QUANTIZE", 24, 296, 600, WTColors::accentMaster);
+
+    // 選択中スケールの構成音ハイライト表示
+    g.setColour(WTColors::textDim.withAlpha(0.85f));
+    g.setFont(juce::Font(juce::FontOptions(10.0f, juce::Font::bold)));
+    g.drawText("NOTES", 630, 318, 60, 14, juce::Justification::centredLeft);
+
+    g.setColour(WTColors::accentMaster);
+    g.setFont(juce::Font(juce::FontOptions(16.0f, juce::Font::bold)));
+    g.drawText(scaleNotesText, 630, 334, 520, 22, juce::Justification::centredLeft);
+
+    g.setColour(WTColors::textDim.withAlpha(0.75f));
+    g.setFont(juce::Font(juce::FontOptions(11.0f)));
+    g.drawText("When enabled, incoming MIDI notes and arpeggiator notes snap to the selected scale.",
+               630, 366, 520, 16, juce::Justification::centredLeft);
+    g.drawText("Master Pitch applies a semitone transpose before quantizing, allowing stepped pitch modulation runs.",
+               630, 384, 520, 16, juce::Justification::centredLeft);
 }
 
 void ArpPanel::drawEuclideanCircle(juce::Graphics& g, juce::Rectangle<float> area) const

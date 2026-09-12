@@ -47,7 +47,7 @@ private:
     ValueKnob rateHzK, gateK, swingK, octavesK, offsetK, repeatK, accentK;
     juce::Label rateHzL, gateL, swingL, octavesL, offsetL, repeatL, accentL;
 
-    // --- 中央セクション: EUCLIDEAN & SCALE ---
+    // --- 中央セクション: EUCLIDEAN RHYTHM & HUMANIZE ---
     GlowToggle euclidOn { "EUCLID" };
     ValueKnob euclidStepsK, euclidHitsK, euclidOffsetK;
     juce::Label euclidStepsL, euclidHitsL, euclidOffsetL;
@@ -55,6 +55,10 @@ private:
     ValueKnob humanVelK, humanTimeK;
     juce::Label humanVelL, humanTimeL;
 
+    // --- 下部セクション: MASTER PITCH & SCALE QUANTIZE (Configと完全同期) ---
+    GlowToggle scaleOn { "SCALE QUANTIZE" };
+    ValueKnob mPitchK;
+    juce::Label mPitchL;
     juce::ComboBox scaleKeyC;
     juce::Label scaleKeyL, scaleTypeL;
     ScaleSelector scaleSelector;
