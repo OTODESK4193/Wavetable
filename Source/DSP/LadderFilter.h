@@ -12,70 +12,57 @@ public:
     void prepare(double sampleRate)
     {
         currentSampleRate = std::max(1.0, sampleRate);
-        // 10msの時定数で正確にスムージングするための係数を計算（SampleRate非依存）
-        driftAlpha = 1.0f - std::exp(-1.0f / (0.01f * (float)currentSampleRate));
         reset();
     }
 
     void reset()
     {
         s1 = s2 = s3 = s4 = 0.0f;
-        driftState = 20000.0f;
     }
 
     void setParameters(float cutoffHz, float resonance)
     {
-        if (cutoffHz >= 19900.0f) {
-            isBypassed = true;
-            return;
-        }
-        isBypassed = false;
+        // ★ 160ms 遅延バグと 19.9kHz クリックを完全根絶！
+        // ナイキスト周波数直下で安全にクランプし、変調・ENVに即座に追従させる
+        const float maxCutoff = (float)currentSampleRate * 0.49f;
+        const float actualCutoff = juce::jlimit(20.0f, maxCutoff, cutoffHz);
 
-        // サンプルレートに依存しない滑らかな追従
-        driftState += driftAlpha * (cutoffHz - driftState);
-        float actualCutoff = driftState;
-
-        float wc = 2.0f * std::numbers::pi_v<float> *actualCutoff / (float)currentSampleRate;
-        wc = std::clamp(wc, 0.0f, std::numbers::pi_v<float> *0.99f);
+        const float wc = 2.0f * std::numbers::pi_v<float> * actualCutoff / (float)currentSampleRate;
         g = std::tan(wc * 0.5f);
 
         k = 4.0f * std::clamp(resonance, 0.0f, 0.98f);
-        bassComp = 1.0f + (k * 0.75f);
+        bassComp = 1.0f + (k * 0.35f); // アナログ Moog Ladder に即した自然な低域補正
 
-        // ★ Ver2.5 CPU: 毎サンプル計算し直していた係数をここへ移動する。
-        //   g / k はサンプル間で変わらないので、まったく同じ式をここで一度だけ
-        //   評価すればよい（値はビット単位で従来と同一）。
-        //   毎サンプルの除算が 10 回 -> 8 回に減り、3 乗・4 乗の乗算も消える。
-        G  = g / (1.0f + g);
+        // ★ 毎サンプルの除算をゼロ化するための事前係数
+        inv1pG = 1.0f / (1.0f + g);
+        G  = g * inv1pG;
         G2 = G * G;
         G3 = G2 * G;
         G4 = G3 * G;
-        D  = 1.0f / (1.0f + k * G * G * G * G);
+        D  = 1.0f / (1.0f + k * G4);
     }
 
     inline float processSample(float input)
     {
-        if (isBypassed) return input;
+        const float x = input * bassComp;
 
-        float x = input * bassComp;
+        // ★ 事前計算した inv1pG により、除算 4 回を乗算 4 回に高速化
+        const float S1 = s1 * inv1pG;
+        const float S2 = s2 * inv1pG;
+        const float S3 = s3 * inv1pG;
+        const float S4 = s4 * inv1pG;
 
-        float S1 = s1 / (1.0f + g);
-        float S2 = s2 / (1.0f + g);
-        float S3 = s3 / (1.0f + g);
-        float S4 = s4 / (1.0f + g);
+        const float S = G3 * S1 + G2 * S2 + G * S3 + S4;
+        const float y4 = (G4 * x + S) * D;
 
-        float S = G3 * S1 + G2 * S2 + G * S3 + S4;
+        // フィードバック非線形サチュレーション
+        const float u = x - k * std::tanh(y4);
 
-        float y4 = (G4 * x + S) * D;
-        // ★ Ver2.5: ここは元の std::tanh のまま（承認範囲は ADAA のみ）。
-        //   SineShaper::fastTanh に置き換えると -145dB 程度の差が出るため、
-        //   フィルターは従来どおりビット一致を維持する。
-        float u = x - k * std::tanh(y4);
-
-        float v1 = (g * u + s1) / (1.0f + g);
-        float v2 = (g * v1 + s2) / (1.0f + g);
-        float v3 = (g * v2 + s3) / (1.0f + g);
-        float v4 = (g * v3 + s4) / (1.0f + g);
+        // 4 ステージ積分器（除算 4 回も乗算に置換）
+        const float v1 = (g * u + s1) * inv1pG;
+        const float v2 = (g * v1 + s2) * inv1pG;
+        const float v3 = (g * v2 + s3) * inv1pG;
+        const float v4 = (g * v3 + s4) * inv1pG;
 
         s1 = 2.0f * v1 - s1;
         s2 = 2.0f * v2 - s2;
@@ -87,10 +74,7 @@ public:
 
 private:
     float s1 = 0.0f, s2 = 0.0f, s3 = 0.0f, s4 = 0.0f;
-    float driftState = 20000.0f, driftAlpha = 0.1f;
     float g = 0.0f, k = 0.0f, bassComp = 1.0f;
-    // ★ Ver2.5: setParameters() で 1 回だけ求める係数（元は毎サンプル計算していた）
-    float G = 0.0f, G2 = 0.0f, G3 = 0.0f, G4 = 0.0f, D = 1.0f;
+    float inv1pG = 1.0f, G = 0.0f, G2 = 0.0f, G3 = 0.0f, G4 = 0.0f, D = 1.0f;
     double currentSampleRate = 44100.0;
-    bool isBypassed = false;
 };

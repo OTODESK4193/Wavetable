@@ -14,33 +14,29 @@ public:
 
     void setSampleRate(double sr) {
         sampleRate = std::max(1.0, sr);
+        updateCoefficients();
     }
 
     void setParameters(float a, float d, float s, float r) {
-        attackRate = 1.0f / (a * (float)sampleRate);
-        decayRate = 1.0f / (d * (float)sampleRate);
+        paramA = std::max(0.0005f, a);
+        paramD = std::max(0.0005f, d);
         sustainLevel = juce::jlimit(0.0f, 1.0f, s);
-        releaseRate = 1.0f / (r * (float)sampleRate);
+        paramR = std::max(0.0005f, r);
+        updateCoefficients();
     }
 
     void noteOn(bool isLegato = false) {
         if (isLegato) return; // Legato時はエンベロープを再トリガーしない
 
-        if (state != State::Idle && currentValue > 0.001f) {
-            // 前の音が鳴っている場合は、ノイズ防止のため2msの高速フェードアウトへ移行
-            state = State::Declick;
-            declickRate = currentValue / (0.002f * (float)sampleRate);
-        }
-        else {
-            // 完全に無音の場合は即座にアタック開始
-            state = State::Attack;
-            currentValue = 0.0f;
-            justResetFlag = true;
-        }
+        // ★ Vital 方式: 2ms強制フェードアウト（遅延・音のへこみ）を撤廃！
+        // 現在値 currentValue からそのまま C^0 連続で即座にアタックを開始するため、
+        // アタック遅延 0ms、音のへこみゼロ、クリックゼロを両立。
+        state = State::Attack;
+        justResetFlag = true;
     }
 
     void noteOff() {
-        if (state != State::Idle && state != State::Declick) {
+        if (state != State::Idle) {
             state = State::Release;
         }
     }
@@ -52,39 +48,53 @@ public:
         return result;
     }
 
+    // アナログ RC 充放電カーブによる高品質 ADSR 演算
     float getNextSample() {
         switch (state) {
-        case State::Declick:
-            currentValue -= declickRate;
-            if (currentValue <= 0.0f) {
-                currentValue = 0.0f;
-                state = State::Attack;
-                justResetFlag = true; // 完全にゼロになった瞬間、位相リセットを指示
-            }
-            break;
         case State::Attack:
-            currentValue += attackRate;
+            // ★ Target Overshoot 方式 (目標値 1.5f):
+            // パンチのある凸型指数カーブを描き、1.0f 到達時に即座に Decay へ移行
+            currentValue += attackAlpha * (1.5f - currentValue);
             if (currentValue >= 1.0f) {
                 currentValue = 1.0f;
                 state = State::Decay;
             }
             break;
+
         case State::Decay:
-            currentValue -= decayRate;
-            if (currentValue <= sustainLevel) {
+            // 目標値 sustainLevel に向けて指数減衰
+            currentValue += decayAlpha * (sustainLevel - currentValue);
+            if (currentValue <= sustainLevel + 0.0001f) {
                 currentValue = sustainLevel;
                 state = State::Sustain;
             }
             break;
+
         case State::Sustain:
+            // ★ 鍵盤押下中の Sustain ノブ操作・変調にリアルタイム追従（時定数約8ms）
+            currentValue += sustainFollowAlpha * (sustainLevel - currentValue);
             break;
+
         case State::Release:
-            currentValue -= releaseRate;
+            // ★ 仮想アンダーシュート (-0.005f) への指数減衰:
+            // 終盤でプツンと切れない自然な対数減衰と、有限時間での確実なゼロクロス（デノーマル撲滅）
+            currentValue += releaseAlpha * (-0.005f - currentValue);
             if (currentValue <= 0.0f) {
                 currentValue = 0.0f;
                 state = State::Idle;
             }
             break;
+
+        case State::Declick:
+            // 互換性のために保持（通常は即時アタックを使用）
+            currentValue += releaseAlpha * (-0.005f - currentValue);
+            if (currentValue <= 0.0f) {
+                currentValue = 0.0f;
+                state = State::Attack;
+                justResetFlag = true;
+            }
+            break;
+
         case State::Idle:
             currentValue = 0.0f;
             break;
@@ -100,15 +110,38 @@ public:
     int   getStateIndex()  const noexcept { return (int)state; }
 
 private:
+    void updateCoefficients() noexcept {
+        const float fs = (float)sampleRate;
+        // Attack: 0 -> 1.0 (目標 1.5) に要する時定数係数
+        // 1.5 - (1.5 - 0)*e^(-t/tau) = 1.0 => e^(-t/tau) = 1/3 => t/tau = ln(3) ≈ 1.0986
+        attackAlpha = 1.0f - std::exp(-1.098612f / (paramA * fs));
+        attackAlpha = juce::jlimit(0.00001f, 1.0f, attackAlpha);
+
+        // Decay: 3 時定数で約 95% 減衰
+        decayAlpha = 1.0f - std::exp(-3.0f / (paramD * fs));
+        decayAlpha = juce::jlimit(0.00001f, 1.0f, decayAlpha);
+
+        // Release: 4 時定数で確実に減衰
+        releaseAlpha = 1.0f - std::exp(-4.0f / (paramR * fs));
+        releaseAlpha = juce::jlimit(0.00001f, 1.0f, releaseAlpha);
+
+        // Sustain 追従 (時定数約 8ms)
+        sustainFollowAlpha = 1.0f - std::exp(-1.0f / (0.008f * fs));
+    }
+
     double sampleRate = 44100.0;
     State state = State::Idle;
     float currentValue = 0.0f;
 
-    float attackRate = 0.0f;
-    float decayRate = 0.0f;
+    float paramA = 0.01f;
+    float paramD = 0.1f;
     float sustainLevel = 1.0f;
-    float releaseRate = 0.0f;
-    float declickRate = 0.0f;
+    float paramR = 0.1f;
+
+    float attackAlpha = 0.01f;
+    float decayAlpha = 0.01f;
+    float releaseAlpha = 0.01f;
+    float sustainFollowAlpha = 0.01f;
 
     bool justResetFlag = false;
 };

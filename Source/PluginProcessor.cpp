@@ -309,16 +309,16 @@ juce::AudioProcessorValueTreeState::ParameterLayout WavetableAudioProcessor::cre
     params.push_back(std::make_unique<juce::AudioParameterFloat>("shp_amt", "Sine Shaper", 0.0f, 1.0f, 0.0f));
     params.push_back(std::make_unique<juce::AudioParameterFloat>("shp_bit", "Bit Depth", 1.0f, 24.0f, 24.0f));
     params.push_back(std::make_unique<juce::AudioParameterFloat>("shp_rate", "DS Rate", 1.0f, 20.0f, 1.0f));
-    // ★ Type: 0=LPF 1=HPF 2=BPF 3=Notch 4=Comb 5=Analog LPF 6=Vowel 7=Comb+ 8=Phaser
+    // ★ Type: 0=LPF 1=HPF 2=BPF 3=Notch 4=Comb 5=Analog LPF 6=Vowel 7=Comb+ 8=Phaser 9=DiodeAcid 10=Sample&Hold 11=DriveSVF
     params.push_back(std::make_unique<juce::AudioParameterBool>("flt_a_on", "Flt A On", true));
     params.push_back(std::make_unique<juce::AudioParameterBool>("flt_b_on", "Flt B On", true));
-    params.push_back(std::make_unique<juce::AudioParameterInt>("flt_a_type", "Flt A Type", 0, 8, 0));
+    params.push_back(std::make_unique<juce::AudioParameterInt>("flt_a_type", "Flt A Type", 0, 11, 0));
     params.push_back(std::make_unique<juce::AudioParameterFloat>("flt_a_cutoff", "Flt A Cutoff", 20.0f, 20000.0f, 20000.0f));
     params.push_back(std::make_unique<juce::AudioParameterFloat>("flt_a_res", "Flt A Reso", 0.0f, 1.0f, 0.0f));
     params.push_back(std::make_unique<juce::AudioParameterFloat>("flt_a_formant", "Flt A Vowel", 0.0f, 1.0f, 0.0f));
     params.push_back(std::make_unique<juce::AudioParameterFloat>("flt_a_combmix", "Flt A Comb Mix", 0.0f, 1.0f, 0.5f));
     params.push_back(std::make_unique<juce::AudioParameterBool>("flt_a_slope", "Flt A 24dB", false));
-    params.push_back(std::make_unique<juce::AudioParameterInt>("flt_b_type", "Flt B Type", 0, 8, 0));
+    params.push_back(std::make_unique<juce::AudioParameterInt>("flt_b_type", "Flt B Type", 0, 11, 0));
     params.push_back(std::make_unique<juce::AudioParameterFloat>("flt_b_cutoff", "Flt B Cutoff", 20.0f, 20000.0f, 20000.0f));
     params.push_back(std::make_unique<juce::AudioParameterFloat>("flt_b_res", "Flt B Reso", 0.0f, 1.0f, 0.0f));
     params.push_back(std::make_unique<juce::AudioParameterFloat>("flt_b_formant", "Flt B Vowel", 0.0f, 1.0f, 0.0f));

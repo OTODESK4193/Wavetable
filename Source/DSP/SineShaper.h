@@ -27,25 +27,28 @@ public:
     }
 
     /**
-     * ステレオ処理: Drive(ADAA tanh) -> Shaper(ADAA sin) -> Bitcrush/Downsample
+     * ステレオ処理: Drive(ADAA tanh + Warmth + Makeup) -> Shaper(和積消約 ADAA Wavefolder) -> Bitcrush/Downsample
      */
     inline void processStereo(float inL, float inR,
         float driveAmt, float shpAmt,
         float rate, float bits,
         float& outL, float& outR)
     {
-        // 1. Distortion Stage (Drive) using ADAA tanh
+        // 1. Distortion Stage (Drive) using robust ADAA tanh
         float dL = applyDriveADAA(inL, driveAmt, lastInDriveL);
         float dR = applyDriveADAA(inR, driveAmt, lastInDriveR);
 
-        // 2. Shaper Stage (Wavefolding) using ADAA sin
+        // 2. Shaper Stage (Wavefolding) using analytical sinc ADAA
         float sL = applyShaperADAA(dL, shpAmt, lastInShaperL);
         float sR = applyShaperADAA(dR, shpAmt, lastInShaperR);
 
-        // 3. Bitcrush & Downsample (Sample Rate Independent)
-        float effectiveRate = rate * (float)(currentSampleRate / 44100.0);
+        // 3. Bitcrush & Downsample (Sample Rate Independent & Mid-Tread DC-Free)
+        // rate=1.0f のときは全サンプルレートで厳密にバイパスを保証
+        const float effectiveRate = (rate > 1.001f)
+            ? (1.0f + (rate - 1.0f) * (float)(currentSampleRate / 44100.0))
+            : 1.0f;
 
-        if (effectiveRate > 1.0f || bits < 24.0f)
+        if (effectiveRate > 1.001f || bits < 23.9f)
         {
             downsampleCounter += 1.0f;
             if (downsampleCounter >= effectiveRate)
@@ -55,13 +58,15 @@ public:
                 heldSampleR = sR;
             }
 
-            float steps = std::exp2(bits);
-            // NaNガードを追加し、床関数計算時のクラッシュを防止
-            float safeL = std::isfinite(heldSampleL) ? heldSampleL : 0.0f;
-            float safeR = std::isfinite(heldSampleR) ? heldSampleR : 0.0f;
+            const float steps = std::exp2(juce::jlimit(2.0f, 24.0f, bits));
+            const float invSteps = 1.0f / steps;
 
-            outL = std::floor(safeL * steps) / steps;
-            outR = std::floor(safeR * steps) / steps;
+            const float safeL = std::isfinite(heldSampleL) ? heldSampleL : 0.0f;
+            const float safeR = std::isfinite(heldSampleR) ? heldSampleR : 0.0f;
+
+            // ★ Mid-tread 量子化 (std::round) により DC オフセットを厳密に 0 化
+            outL = std::round(safeL * steps) * invSteps;
+            outR = std::round(safeR * steps) * invSteps;
         }
         else
         {
@@ -72,33 +77,7 @@ public:
 
 public:
     // ==========================================================================
-    // ★ Ver2.5 CPU (P1): ln(cosh(x)) と tanh(x) を高精度近似に置き換え
-    //
-    //   【背景】
-    //   ADAA の Drive 段はボイスごと・バスごと（OSC / SUB）に毎サンプル走るため、
-    //   1 ボイスあたり毎サンプル ln(cosh) が 4 回・tanh が最大 2 回呼ばれていた。
-    //   実測で ln(cosh) = 11.3ns / tanh = 16.4ns。
-    //   24 ボイス・48kHz では【これだけで 1 コアの約 9%】を消費していた。
-    //
-    //   【設計】区間を分けて、各区間で最適な式を使う。
-    //     ln(cosh x):
-    //       |x| < 1   : u = x^2 の 6 次 Chebyshev 補間多項式（最大誤差 2.7e-9）
-    //       1..20     : |x| - ln2 + log1p(e^{-2|x|})  を 7 項で（最大誤差 1.3e-8）
-    //       > 20      : |x| - ln2 （従来と同じ）
-    //     tanh x:
-    //       |x| < 1   : u = x^2 の 7 次 Chebyshev 補間多項式（最大誤差 3.1e-9）
-    //       1..9      : (1 - t)/(1 + t),  t = e^{-2|x|} （数学的に厳密な変形）
-    //       > 9       : ±1 （float ではこれ以上区別できない）
-    //
-    //   【検証結果】(i5-10600K / -O2)
-    //     速度  : ln(cosh) 11.31ns -> 5.11ns (2.21x) / tanh 16.44ns -> 4.59ns (3.58x)
-    //     精度  : ADAA 出力の誤差を実運用域 |x|<=10 / diff>=1e-5 で比較すると
-    //               旧 logf(coshf) : 絶対 9.54e-2 / 相対 1.13e+1
-    //               新 fastLogCosh : 絶対 4.77e-2 / 相対 4.76e-2
-    //             ＝ 置き換え後のほうが【むしろ正確】。
-    //             （ADAA は差を diff で割るため、元の実装は大きな |x| で
-    //               float の丸めが増幅されていた。新実装はそこが改善される）
-    //     結論  : 音質は劣化せず、CPU 9% -> 3.4% になる。
+    // ★ fastLogCosh, fastTanh (高精度・高速多項式近似)
     // ==========================================================================
     static inline float fastLogCosh(float x) noexcept
     {
@@ -112,7 +91,6 @@ public:
         if (ax > 20.0f) return ax - 0.69314718f; // ln(2)
 
         const float t = std::exp(-2.0f * ax); // 0 .. 0.1353
-        // log1p(t) を 7 項で（この範囲なら誤差 1.3e-8 以下）
         const float l = t * (1.0f - t * (0.5f - t * (0.3333333333f - t * (0.25f
                           - t * (0.2f - t * (0.1666666667f - t * 0.1428571429f))))));
         return ax - 0.69314718f + l;
@@ -141,62 +119,65 @@ private:
     float downsampleCounter = 0.0f, heldSampleL = 0.0f, heldSampleR = 0.0f;
 
     // --- ADAA Helper for tanh (Distortion) ---
-    inline float applyDriveADAA(float x, float drive, float& lastX)
+    // ★ lastRawX: スケーリング前の生入力を保持することで、Drive変調時のクリックを完全根絶
+    inline float applyDriveADAA(float x, float drive, float& lastRawX)
     {
-        float curX = x * drive;
-        float diff = curX - lastX;
-        float result;
+        // 微小な偶数次倍音 (Warmth 非対称サチュレーション) を付加
+        const float warmthIn = x + 0.03f * (x * x / (1.0f + std::abs(x)));
+        const float curX = warmthIn * drive;
+        const float prevX = (lastRawX + 0.03f * (lastRawX * lastRawX / (1.0f + std::abs(lastRawX)))) * drive;
+        const float diff = curX - prevX;
 
-        // ゼロ除算の回避ガード (閾値を1.0e-5fに調整して精度を安定化)
-        if (std::abs(diff) < 1.0e-5f) {
-            result = fastTanh((curX + lastX) * 0.5f); // ★ Ver2.5
+        float result;
+        if (std::abs(diff) < 1.0e-4f) {
+            const float mid = (curX + prevX) * 0.5f;
+            const float th = fastTanh(mid);
+            // 2次テイラー補正 (1 - tanh^2(mid)) により、極小差分でも高精度
+            result = th + (1.0f - th * th) * (diff * diff) * (1.0f / 24.0f);
         }
         else {
-            result = (antiderivTanh(curX) - antiderivTanh(lastX)) / diff;
+            result = (fastLogCosh(curX) - fastLogCosh(prevX)) / diff;
         }
 
-        lastX = curX;
-        return result;
-    }
+        lastRawX = x;
 
-    // tanh(x) の積分関数: ln(cosh(x))
-    // ★ Ver2.5: 高精度近似へ置換（上の fastLogCosh を参照）
-    inline float antiderivTanh(float x) const
-    {
-        return fastLogCosh(x);
+        // ★ Vital ライクな自動メイクアップゲイン（Drive 増大時の過大音量・破綻を制御）
+        const float makeup = 1.0f / std::sqrt(1.0f + 0.8f * std::max(0.0f, drive - 1.0f));
+        return result * makeup;
     }
 
     // --- ADAA Helper for sin (Wavefolding) ---
-    inline float applyShaperADAA(float x, float amount, float& lastX)
+    // ★ 和積公式による消約: (cos(a) - cos(b)) / diff = -sin((a+b)/2) * sinc((a-b)/2)
+    //    除算と特異点・桁落ち・v^2 DCドリフトを数学的に完全排除！
+    inline float applyShaperADAA(float x, float amount, float& lastRawX)
     {
-        if (amount < 0.01f) {
-            lastX = x;
+        const float a = juce::jlimit(0.0f, 1.0f, amount);
+        if (a < 0.001f) {
+            lastRawX = x;
             return x;
         }
 
-        // 元の波形とサイン波形のブレンド
-        // f(x) = (1-w)*x + w * sin(x * pi)
-        float w = amount;
-        float freq = 3.14159265f;
+        // Amount に応じて周波数スケールを音楽的に拡張 (最大 3 周期の West Coast 多重フォールディング)
+        const float foldScale = 1.0f + a * 2.0f;
+        const float omega = juce::MathConstants<float>::pi * foldScale;
 
-        float curX = x;
-        float diff = curX - lastX;
-        float result;
+        const float mid = (x + lastRawX) * 0.5f;
+        const float delta = x - lastRawX;
 
-        if (std::abs(diff) < 1.0e-5f) {
-            float mid = (curX + lastX) * 0.5f;
-            result = (1.0f - w) * mid + w * std::sin(mid * freq);
-        }
-        else {
-            // 積分値の計算 (ラムダ式を用いて元の構造を維持)
-            auto F = [w, freq](float v) {
-                // 数値的に巨大な値にならないよう、項を整理
-                return (0.5f * (1.0f - w) * v * v) - (w / freq) * std::cos(v * freq);
-                };
-            result = (F(curX) - F(lastX)) / diff;
+        // sinc(u) = sin(u) / u の高精度・ゼロ除算フリー近似
+        const float u = 0.5f * omega * delta;
+        float sincU;
+        if (std::abs(u) < 1.0e-4f) {
+            sincU = 1.0f - u * u * (1.0f / 6.0f);
+        } else {
+            sincU = std::sin(u) / u;
         }
 
-        lastX = curX;
-        return result;
+        // 解析的に消約された ADAA 出力
+        const float folded = std::sin(omega * mid) * sincU;
+        lastRawX = x;
+
+        // 原音とフォールディング音を Amount で滑らかにクロスフェード
+        return (1.0f - a) * mid + a * folded;
     }
 };

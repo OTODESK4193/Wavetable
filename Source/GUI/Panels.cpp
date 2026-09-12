@@ -33,8 +33,9 @@ namespace
     constexpr int kRoutePitch  = 61;  // 1 列の幅
     constexpr int kRouteW      = kRouteLabelW + 8 * kRoutePitch; // = 480
     const juce::StringArray kSubWav { "Sine", "Triangle", "Pulse", "Saw" };
-    // ★ Ver2.0: 6=Vowel / 7=Comb+ を追加（0..5 は BassSynth と同じ並び＝プリセット互換）
-    const juce::StringArray kFltTyp { "LPF", "HPF", "BPF", "Notch", "Comb", "Analog LPF", "Vowel", "Comb+", "Phaser" };
+    // ★ Ver2.0: 6=Vowel / 7=Comb+ / 8=Phaser を追加（0..5 は BassSynth と同じ並び＝プリセット互換）
+    // ★ Ver2.6: 9=Diode Acid / 10=Sample & Hold / 11=Drive SVF を追加（既存 0..8 は完全不変）
+    const juce::StringArray kFltTyp { "LPF", "HPF", "BPF", "Notch", "Comb", "Analog LPF", "Vowel", "Comb+", "Phaser", "Diode Acid", "Sample & Hold", "Drive SVF" };
     // ★ Ver2.0: 効果の薄かったモードを同じ番号のまま実効性のあるものへ差し替え
     //   5  Flip    -> Fold          (本物のウェーブフォルダ)
     //   7  Remap   -> Saturate      (Amount ブレンドを修正。実体は飽和)

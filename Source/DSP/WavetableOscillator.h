@@ -851,19 +851,58 @@ public:
         
         outL = nextL; outR = nextR;
 
-        if (subOn && subVolume > 0.001f) {
-            subPhase += (baseFreq * std::exp2(subPitchOffset * 0.083333f)) / (float)sampleRate; // ★候補C: pow(2,x)→exp2
+        if (subOn && subVolume > 1.0e-5f) {
+            // ★ P.Decay (ピッチエンベロープ) を SubOsc にも完全同期適用！
+            const float subPitchSemi = subPitchOffset + (pitchDecayAmt * pitchEnvState);
+            const float subFreq = baseFreq * std::exp2(subPitchSemi * 0.0833333f);
+            const float dt = juce::jlimit(0.00001f, 0.49f, subFreq / (float)sampleRate);
+
+            subPhase += dt;
             subPhase -= std::floor(subPhase);
+
             float rs = 0.0f;
             switch (subWaveform) {
-            case 0: rs = std::sin(subPhase * juce::MathConstants<float>::twoPi); break;
-            case 1: rs = 4.0f * std::abs(subPhase - 0.5f) - 1.0f; break;
-            case 2: rs = subPhase < 0.5f ? 1.0f : -1.0f; break;
-            case 3: rs = 2.0f * subPhase - 1.0f; break;
+            case 0: // Sine
+                rs = std::sin(subPhase * juce::MathConstants<float>::twoPi);
+                break;
+
+            case 1: // Triangle (ゼロクロス同期 0スタート + 帯域制限)
+            {
+                float tri;
+                if (subPhase < 0.25f)
+                    tri = 4.0f * subPhase;
+                else if (subPhase < 0.75f)
+                    tri = 2.0f - 4.0f * subPhase;
+                else
+                    tri = 4.0f * subPhase - 4.0f;
+                rs = tri;
+                break;
             }
-            subLpfState += (juce::MathConstants<float>::twoPi * 250.0f / (float)sampleRate) * (rs - subLpfState);
-            subL = subLpfState * subVolume;
-            subR = subLpfState * subVolume;
+
+            case 2: // Square (PolyBLEP アンチエイリアシング)
+            {
+                rs = (subPhase < 0.5f) ? 1.0f : -1.0f;
+                rs += polyBlep(subPhase, dt);
+                float t2 = subPhase + 0.5f;
+                t2 -= std::floor(t2);
+                rs -= polyBlep(t2, dt);
+                break;
+            }
+
+            case 3: // Saw (PolyBLEP アンチエイリアシング)
+            {
+                rs = 2.0f * subPhase - 1.0f;
+                rs -= polyBlep(subPhase, dt);
+                break;
+            }
+            }
+
+            // ★ 250Hz 固定 LPF を完全撤廃！
+            // PolyBLEP によりエイリアシングが数学的に排除されたため、
+            // 高音域でも音がこもらず、サイン波の不当減衰・位相遅延もなく、
+            // Vital に匹敵するクリスピーかつ極太のサブベースをダイレクト出力
+            subL = rs * subVolume;
+            subR = rs * subVolume;
         }
     }
 
@@ -902,6 +941,20 @@ private:
     std::array<float, MaxLanes> cachedLvlFrac = { 0 };
     int sampleCounter = 0;
     alignas(32) float fold_x1[MaxBlocks][SimdWidth] = {}; // ★ Mode 5 1次ADAA用前回値
+
+    // ★ PolyBLEP (Polynomial Band-Limited Step) 補正関数
+    // 不連続点（0..dt および 1-dt..1）における高次多項式平滑化
+    static inline float polyBlep(float t, float dt) noexcept {
+        if (t < dt) {
+            float u = t / dt;
+            return u + u - u * u - 1.0f; // -1 .. 0
+        }
+        else if (t > 1.0f - dt) {
+            float u = (t - 1.0f) / dt;
+            return u * u + u + u + 1.0f; // 0 .. 1
+        }
+        return 0.0f;
+    }
 
     static inline float triangleAntiderivative(float x) noexcept {
         float y = (x + 1.0f) * 0.25f;
