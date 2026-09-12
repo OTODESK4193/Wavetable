@@ -124,162 +124,510 @@ private:
 #endif // TrueOTT (旧実装)
 
 // ==============================================================================
-// Sparkle Arp Module
+// SparkleArp (Chiptune Layering & SSAE Hybrid Engine - Ver 2.7)
 // ==============================================================================
 class SparkleArp
 {
 public:
-    void prepare(double sr) { sampleRate = sr; }
+    enum class PatternMode {
+        Up = 0,
+        Down = 1,
+        UpDown = 2,
+        Random = 3,
+        ChiptuneCrash = 4,
+        Spiral = 5,
+        Converge = 6,
+        Diverge = 7,
+        RandomWalk = 8,
+        Strum = 9
+    };
 
-    void setParameters(int wave, int mode, float speedHz, int octIdx, float level) {
-        currentWave = wave; currentMode = mode;
+    SparkleArp() = default;
+
+    void prepare(double sr)
+    {
+        sampleRate = std::max(1.0, sr);
+        updateCoefficients();
+        reset();
+    }
+
+    void reset() noexcept
+    {
+        oscPhase = 0.0f;
+        stepSampleCounter = 0;
+        stepElapsedSamples = 0;
+        pitchFlourishSemi = 0.0f;
+        currentLevel = 0.0f;
+        stepCounter = 0;
+        currentStepIndex = 0;
+        movingUp = true;
+        randomWalkState = 0;
+
+        for (auto& s : cleanHpStateL) s = 0.0f;
+        for (auto& s : cleanHpStateR) s = 0.0f;
+        for (auto& s : shelfStateL) s = 0.0f;
+        for (auto& s : shelfStateR) s = 0.0f;
+        for (auto& s : hpExcStateL) s = 0.0f;
+        for (auto& s : hpExcStateR) s = 0.0f;
+        dcL = 0.0f; dcR = 0.0f; prevExcL = 0.0f; prevExcR = 0.0f;
+        envFast = 0.0f; envSlow = 0.0f; dryHpState = 0.0f;
+
+        for (auto& v : strumVoices) v.active = false;
+    }
+
+    // 既存互換シグネチャ
+    void setParameters(int wave, int mode, float speedHz, int octIdx, float level) noexcept
+    {
+        currentWave = std::clamp(wave, 0, 4);
+        currentMode = std::clamp(mode, 0, 9);
         currentOctave = (octIdx + 2) * 12;
-        targetLevel = level;
-        samplesPerStep = (int)(sampleRate / std::max(1.0, static_cast<double>(speedHz)));
+        targetLevel = std::max(0.0f, level);
+        speedHz_ = std::max(0.5f, speedHz);
+        samplesPerStep = (int)(sampleRate / std::max(1.0, static_cast<double>(speedHz_)));
     }
 
-    void updateChord(const std::vector<int>& learnedNotes) {
-        std::lock_guard<std::mutex> lock(arpMutex);
-        if (learnedNotes.empty()) { intervals.clear(); return; }
-        intervals.clear();
-        int root = learnedNotes[0];
-        for (int note : learnedNotes) intervals.push_back(note - root);
-        std::sort(intervals.begin(), intervals.end());
-        intervals.erase(std::unique(intervals.begin(), intervals.end()), intervals.end());
+    // 新規追加表現力コントロール
+    void setExtraControls(float strum, float flourish, bool sync, int beat) noexcept
+    {
+        strumAmt = std::clamp(strum, 0.0f, 1.0f);
+        flourishAmt = std::clamp(flourish, 0.0f, 1.0f);
+        isSync = sync;
+        currentBeatIdx = std::clamp(beat, 0, 9);
     }
 
-    void process(juce::AudioBuffer<float>& buffer, const std::vector<int>& activeNotes, const float* mainAmpEnvBuffer) {
-        if (targetLevel <= 0.001f || activeNotes.empty() || samplesPerStep <= 0) {
+    void setBpm(double bpm) noexcept
+    {
+        hostBpm = std::max(20.0, bpm);
+    }
+
+    // ロックフリー・ダブルバッファリング和音更新
+    void updateChord(const std::vector<int>& learnedNotes)
+    {
+        if (learnedNotes.empty())
+        {
+            int nextBuf = 1 - activeSnapshotIndex.load(std::memory_order_relaxed);
+            snapshots[nextBuf].count = 0;
+            activeSnapshotIndex.store(nextBuf, std::memory_order_release);
+            return;
+        }
+
+        std::vector<int> sorted = learnedNotes;
+        std::sort(sorted.begin(), sorted.end());
+        sorted.erase(std::unique(sorted.begin(), sorted.end()), sorted.end());
+
+        int root = sorted[0];
+        std::vector<int> intervals;
+        for (int note : sorted) intervals.push_back(note - root);
+
+        int nextBuf = 1 - activeSnapshotIndex.load(std::memory_order_relaxed);
+        auto& snap = snapshots[nextBuf];
+        snap.count = std::min((int)intervals.size(), (int)snap.intervals.size());
+        for (int i = 0; i < snap.count; ++i)
+            snap.intervals[i] = intervals[i];
+
+        activeSnapshotIndex.store(nextBuf, std::memory_order_release);
+    }
+
+    void process(juce::AudioBuffer<float>& buffer, const std::vector<int>& activeNotes,
+                 const float* mainAmpEnvBuffer, double currentBpm = 120.0) noexcept
+    {
+        if (targetLevel <= 0.001f || activeNotes.empty()) {
             currentLevel = 0.0f; return;
         }
 
-        std::lock_guard<std::mutex> lock(arpMutex);
-        if (intervals.empty()) return;
+        const int snapIdx = activeSnapshotIndex.load(std::memory_order_acquire);
+        const auto& snap = snapshots[snapIdx];
+        if (snap.count <= 0) return;
 
-        int baseNote = activeNotes.back();
+        // ステップ長計算 (BPM 同期 vs フリー周波数)
+        double effectiveBpm = (currentBpm > 10.0) ? currentBpm : hostBpm;
+        int stepLen = samplesPerStep;
+        if (isSync && effectiveBpm > 10.0) {
+            float beats = getBeatsPerCycle(currentBeatIdx);
+            double secPerStep = (60.0 / effectiveBpm) * static_cast<double>(beats);
+            stepLen = std::max(16, (int)(sampleRate * secPerStep));
+        } else {
+            stepLen = std::max(16, (int)(sampleRate / static_cast<double>(speedHz_)));
+        }
+
+        const int baseNote = activeNotes.back();
         const int numSamples = buffer.getNumSamples();
-        auto* outL = buffer.getWritePointer(0); auto* outR = buffer.getWritePointer(1);
+        auto* outL = buffer.getWritePointer(0);
+        auto* outR = (buffer.getNumChannels() > 1) ? buffer.getWritePointer(1) : outL;
 
-        for (int i = 0; i < numSamples; ++i) {
-            if (sampleCounter >= samplesPerStep) {
-                sampleCounter = 0; advanceStep(); envPhase = 0.0f;
+        // Strum モード専用処理
+        if (currentMode == (int)PatternMode::Strum) {
+            processStrum(outL, outR, numSamples, baseNote, snap, mainAmpEnvBuffer, stepLen);
+            return;
+        }
+
+        const float sr = static_cast<float>(sampleRate);
+        const bool isCrash = (currentMode == (int)PatternMode::ChiptuneCrash) || (speedHz_ >= 30.0f && !isSync);
+        const float alphaPitch = std::exp(-1.0f / (0.012f * sr)); // 12ms ピッチ減衰
+        const float alphaDecay = std::exp(-1.0f / (0.028f * sr)); // 28ms Snap エンベロープ
+        const float attackStep = 1.0f / std::max(1.0f, 0.0004f * sr); // 0.4ms アタック
+
+        const float alphaFast = 1.0f - std::exp(-1.0f / (0.0015f * sr));
+        const float alphaSlow = 1.0f - std::exp(-1.0f / (0.0450f * sr));
+        const float dryHpCoeff = std::exp(-6.2831853f * 4500.0f / sr);
+        const float dcCoeff = 1.0f - (6.2831853f * 5500.0f / sr);
+
+        for (int i = 0; i < numSamples; ++i)
+        {
+            if (stepSampleCounter >= stepLen)
+            {
+                stepSampleCounter = 0;
+                stepElapsedSamples = 0;
+                stepCounter++;
+                advanceStepIndex(snap.count);
+                currentSnapEnv = 0.0f;
+                pitchFlourishSemi = (flourishAmt > 0.01f) ? (12.0f * flourishAmt) : 0.0f;
+
+                // ステレオ・ピンポン定位
+                bool isEven = (currentStepIndex % 2 == 0);
+                pingPongL = isEven ? 0.95f : 0.40f;
+                pingPongR = isEven ? 0.40f : 0.95f;
             }
 
-            int note = baseNote + currentOctave + intervals[currentStepIndex];
-            float freq = (float)juce::MidiMessage::getMidiNoteInHertz(note);
-            float inc = freq / static_cast<float>(sampleRate);
+            float pitchRatio = 1.0f;
+            if (pitchFlourishSemi > 0.01f) {
+                pitchRatio = std::pow(2.0f, pitchFlourishSemi / 12.0f);
+                pitchFlourishSemi *= alphaPitch;
+            }
 
-            float sample = generateOscillator(oscPhase, inc, currentWave);
-            oscPhase += inc; if (oscPhase >= 1.0f) oscPhase -= 1.0f;
+            const int safeIdx = std::clamp(currentStepIndex, 0, snap.count - 1);
+            int note = baseNote + currentOctave + snap.intervals[safeIdx];
+            float baseFreq = (float)juce::MidiMessage::getMidiNoteInHertz(std::clamp(note, 0, 127));
+            float freq = juce::jmin(baseFreq * pitchRatio, sr * 0.45f);
+            float dt = freq / sr;
 
-            float env = std::max(0.0f, 1.0f - (envPhase / static_cast<float>(samplesPerStep)));
-            float env2 = env * env;
-            env = env2 * env2;
-            envPhase += 1.0f;
+            // PolyBLEP 可変パルス波
+            float rawSample = generatePolyBlepOsc(oscPhase, dt, currentWave);
+            oscPhase += dt;
+            if (oscPhase >= 1.0f) oscPhase -= 1.0f;
+
+            // 独立 Snap エンベロープ (Chiptune Crash 時はサステイン保持)
+            if (isCrash) {
+                float atkS = std::min(48.0f, (float)stepLen * 0.05f);
+                float gateS = (float)stepLen * 0.92f;
+                if (stepElapsedSamples < (int)atkS) currentSnapEnv = (float)stepElapsedSamples / atkS;
+                else if (stepElapsedSamples < (int)gateS) currentSnapEnv = 1.0f;
+                else {
+                    float relFrac = (float)(stepElapsedSamples - (int)gateS) / std::max(1.0f, (float)(stepLen - (int)gateS));
+                    currentSnapEnv = 0.5f * (1.0f + std::cos(juce::MathConstants<float>::pi * relFrac));
+                }
+            } else {
+                if (stepElapsedSamples < (int)(0.0004f * sr)) {
+                    currentSnapEnv = std::min(1.0f, currentSnapEnv + attackStep);
+                } else {
+                    currentSnapEnv *= alphaDecay;
+                }
+            }
+
+            // クリック防止フェード
+            float gate = 1.0f;
+            int samplesLeft = stepLen - stepSampleCounter;
+            if (samplesLeft < 32) gate = static_cast<float>(samplesLeft) / 32.0f;
 
             currentLevel = currentLevel * 0.999f + targetLevel * 0.001f;
-            // ★ Ver2.0: Arp が小さすぎたため内部ゲインを 0.24 -> 0.75 に引き上げ
-            float val = sample * env * currentLevel * 0.75f * mainAmpEnvBuffer[i];
+            float mainEnv = (mainAmpEnvBuffer != nullptr) ? mainAmpEnvBuffer[i] : 1.0f;
+            float voiceAmp = currentSnapEnv * gate * currentLevel * 0.85f * mainEnv;
 
-            outL[i] += val; outR[i] += val;
-            sampleCounter++;
+            float drySigL = rawSample * voiceAmp * pingPongL;
+            float drySigR = rawSample * voiceAmp * pingPongR;
+
+            // SSAE: 3.5kHz Clean HPF
+            float cleanL = processBiquad(drySigL, cleanHpStateL, clnB0, clnB1, clnB2, clnA1, clnA2);
+            float cleanR = processBiquad(drySigR, cleanHpStateR, clnB0, clnB1, clnB2, clnA1, clnA2);
+
+            // SSAE: Transient Spike Extraction
+            float monoClean = 0.5f * (cleanL + cleanR);
+            dryHpState = monoClean - dryHpCoeff * (monoClean - dryHpState);
+            float dryHigh = monoClean - dryHpState;
+            float absHigh = std::abs(dryHigh);
+            envFast += (absHigh - envFast) * alphaFast;
+            envSlow += (absHigh - envSlow) * alphaSlow;
+            float deltaEnv = std::max(0.0f, envFast - 1.30f * envSlow);
+            float transSnap = dryHigh * std::min(2.5f, deltaEnv * 3.5f) * 0.45f;
+
+            // SSAE: Left (11.5kHz Shelf + 7.5kHz 多項式エキサイター)
+            float yShelfL = processBiquad(cleanL, shelfStateL, shfB0, shfB1, shfB2, shfA1, shfA2);
+            float yHpL    = processBiquad(yShelfL, hpExcStateL, hpB0, hpB1, hpB2, hpA1, hpA2);
+            float driveL  = juce::jlimit(-2.0f, 2.0f, yHpL * 1.6f);
+            float satL    = driveL + 0.42f * (driveL * driveL) - 0.14f * (driveL * driveL * driveL);
+            float rawExcL = satL - driveL;
+            dcL = rawExcL - prevExcL + dcCoeff * dcL;
+            prevExcL = rawExcL;
+            float sparkOutL = yShelfL + dcL * 0.60f + transSnap;
+
+            // SSAE: Right
+            float yShelfR = processBiquad(cleanR, shelfStateR, shfB0, shfB1, shfB2, shfA1, shfA2);
+            float yHpR    = processBiquad(yShelfR, hpExcStateR, hpB0, hpB1, hpB2, hpA1, hpA2);
+            float driveR  = juce::jlimit(-2.0f, 2.0f, yHpR * 1.6f);
+            float satR    = driveR + 0.42f * (driveR * driveR) - 0.14f * (driveR * driveR * driveR);
+            float rawExcR = satR - driveR;
+            dcR = rawExcR - prevExcR + dcCoeff * dcR;
+            prevExcR = rawExcR;
+            float sparkOutR = yShelfR + dcR * 0.60f + transSnap;
+
+            outL[i] += std::tanh(sparkOutL);
+            outR[i] += std::tanh(sparkOutR);
+
+            stepSampleCounter++;
+            stepElapsedSamples++;
         }
     }
 
 private:
+    struct ChordSnapshot {
+        std::array<int, 32> intervals{};
+        int count = 0;
+    };
+    std::array<ChordSnapshot, 2> snapshots;
+    std::atomic<int> activeSnapshotIndex{ 0 };
+
+    struct StrumVoice {
+        float phase = 0.0f;
+        float inc = 0.0f;
+        float env = 0.0f;
+        int delayLeft = 0;
+        bool active = false;
+    };
+    std::array<StrumVoice, 8> strumVoices;
+
     double sampleRate = 44100.0;
-    int currentWave = 0, currentMode = 0, currentOctave = 12, samplesPerStep = 10000, sampleCounter = 0;
-    float targetLevel = 0.0f, currentLevel = 0.0f, oscPhase = 0.0f, envPhase = 0.0f;
-
-    std::vector<int> intervals;
-    int currentStepIndex = 0;
+    double hostBpm = 120.0;
+    int currentWave = 2, currentMode = 0, currentOctave = 12, samplesPerStep = 10000;
+    int stepSampleCounter = 0, stepElapsedSamples = 0, stepCounter = 0, currentStepIndex = 0;
+    float targetLevel = 0.0f, currentLevel = 0.0f;
+    float speedHz_ = 20.0f;
+    float oscPhase = 0.0f, currentSnapEnv = 0.0f, pitchFlourishSemi = 0.0f;
+    float pingPongL = 1.0f, pingPongR = 1.0f;
     bool movingUp = true;
-    std::mutex arpMutex;
+    int randomWalkState = 0;
 
-    void advanceStep() {
-        if (intervals.empty()) return;
-        if (currentMode == 0) { // Up
-            currentStepIndex = (currentStepIndex + 1) % intervals.size();
-        }
-        else if (currentMode == 1) { // Down
-            currentStepIndex = (currentStepIndex - 1 + intervals.size()) % intervals.size();
-        }
-        else if (currentMode == 2) { // Up/Down
-            if (movingUp) {
-                currentStepIndex++;
-                if (currentStepIndex >= intervals.size()) { currentStepIndex = std::max(0, (int)intervals.size() - 2); movingUp = false; }
-            }
-            else {
-                currentStepIndex--;
-                if (currentStepIndex < 0) { currentStepIndex = std::min(1, (int)intervals.size() - 1); movingUp = true; }
-            }
-        }
-        else if (currentMode == 3) { // Random
-            currentStepIndex = juce::Random::getSystemRandom().nextInt((int)intervals.size());
-        }
+    float strumAmt = 0.0f;
+    float flourishAmt = 0.0f;
+    bool isSync = false;
+    int currentBeatIdx = 3;
+
+    // SSAE フィルター係数 & 状態変数
+    float clnB0 = 1.0f, clnB1 = 0.0f, clnB2 = 0.0f, clnA1 = 0.0f, clnA2 = 0.0f;
+    float shfB0 = 1.0f, shfB1 = 0.0f, shfB2 = 0.0f, shfA1 = 0.0f, shfA2 = 0.0f;
+    float hpB0  = 1.0f, hpB1  = 0.0f, hpB2  = 0.0f, hpA1  = 0.0f, hpA2  = 0.0f;
+
+    std::array<float, 4> cleanHpStateL{ 0.0f }, cleanHpStateR{ 0.0f };
+    std::array<float, 4> shelfStateL{ 0.0f },   shelfStateR{ 0.0f };
+    std::array<float, 4> hpExcStateL{ 0.0f },   hpExcStateR{ 0.0f };
+    float dcL = 0.0f, dcR = 0.0f, prevExcL = 0.0f, prevExcR = 0.0f;
+    float dryHpState = 0.0f, envFast = 0.0f, envSlow = 0.0f;
+
+    static inline float polyBlep(float p, float dt) noexcept
+    {
+        if (p < dt) { float t = p / dt; return t + t - t * t - 1.0f; }
+        if (p > 1.0f - dt) { float t = (p - 1.0f) / dt; return t * t + t + t + 1.0f; }
+        return 0.0f;
     }
 
-    // ★ Ver2.0 CPU: 加算合成の std::sin/std::cos を 40 回/サンプル呼んでいたのを、
-    //   チェビシェフの漸化式  s(n+1) = 2cos(x)s(n) - s(n-1)  に置き換え。
-    //   sin/cos の呼び出しは 1 サンプルあたり 1 回ずつだけになる（出力は数値誤差の範囲で同一）。
-    float generateOscillator(float phase, float inc, int wave) const {
-        const float pPi = phase * juce::MathConstants<float>::twoPi;
-
-        if (wave == 0) return std::sin(pPi);
-
-        int maxHarmonic = (int)(0.5f / juce::jmax(1.0e-6f, inc));
-        if (maxHarmonic > 40) maxHarmonic = 40;
-        if (maxHarmonic < 1)  maxHarmonic = 1;
-
-        const float s1 = std::sin(pPi);
-        const float c1 = std::cos(pPi);
-        const float twoC = 2.0f * c1;
-
-        float out = 0.0f;
-
-        if (wave == 1 || wave == 2) {
-            // Saw = 全次数 / Square = 奇数次のみ
-            float sPrev = 0.0f;   // sin(0*x)
-            float sCurr = s1;     // sin(1*x)
-            const int step = (wave == 1) ? 1 : 2;
-
-            for (int h = 1; h <= maxHarmonic; ++h) {
-                if (((h - 1) % step) == 0)
-                    out += sCurr / static_cast<float>(h);
-
-                const float sNext = twoC * sCurr - sPrev;
-                sPrev = sCurr;
-                sCurr = sNext;
-            }
-            out *= (wave == 1) ? 0.6366f : 1.273f;
+    static inline float generatePolyBlepOsc(float phase, float dt, int wave) noexcept
+    {
+        if (wave == 0) return std::sin(phase * 6.28318530718f); // Sine
+        if (wave == 1) { // Saw
+            float naive = 2.0f * phase - 1.0f;
+            return naive - polyBlep(phase, dt);
         }
-        else { // wave == 3 (Pulse 25%) / wave == 4 (Pulse 12.5%)
-            // sin(h*duty*pi) は位相に依存しないため静的テーブル化
-            static const std::array<float, 41> dutyTable25  = makeDutyTable(0.25f);
-            static const std::array<float, 41> dutyTable125 = makeDutyTable(0.125f);
-            const auto& dt = (wave == 3) ? dutyTable25 : dutyTable125;
+        // Pulse波 (2: 50%, 3: 25%, 4: 12.5%)
+        const float duty = (wave == 2) ? 0.5f : ((wave == 3) ? 0.25f : 0.125f);
+        float naive = (phase < duty) ? 1.0f : -1.0f;
+        naive += polyBlep(phase, dt);
+        float pShift = phase - duty;
+        if (pShift < 0.0f) pShift += 1.0f;
+        naive -= polyBlep(pShift, dt);
+        return naive - (2.0f * duty - 1.0f);
+    }
 
-            float cPrev = 1.0f;   // cos(0*x)
-            float cCurr = c1;     // cos(1*x)
-
-            for (int h = 1; h <= maxHarmonic; ++h) {
-                out += dt[(size_t)h] * cCurr / static_cast<float>(h);
-
-                const float cNext = twoC * cCurr - cPrev;
-                cPrev = cCurr;
-                cCurr = cNext;
-            }
-            out *= 1.273f;
-        }
-
+    static inline float processBiquad(float in, std::array<float, 4>& s,
+                                      float b0, float b1, float b2, float a1, float a2) noexcept
+    {
+        float out = b0 * in + b1 * s[0] + b2 * s[1] - a1 * s[2] - a2 * s[3];
+        s[1] = s[0]; s[0] = in;
+        s[3] = s[2]; s[2] = out;
         return out;
     }
 
-    static std::array<float, 41> makeDutyTable(float duty) {
-        std::array<float, 41> t{};
-        for (int h = 0; h <= 40; ++h)
-            t[(size_t)h] = std::sin(static_cast<float>(h) * duty * juce::MathConstants<float>::pi);
-        return t;
+    static float getBeatsPerCycle(int beatIdx) noexcept
+    {
+        switch (beatIdx) {
+            case 0: return 0.015625f;    // 1/64
+            case 1: return 0.03125f;     // 1/32
+            case 2: return 0.04166667f;  // 1/16T
+            case 3: return 0.0625f;      // 1/16
+            case 4: return 0.08333333f;  // 1/8T
+            case 5: return 0.125f;       // 1/8
+            case 6: return 0.16666667f;  // 1/4T
+            case 7: return 0.25f;        // 1/4
+            case 8: return 0.5f;         // 1/2
+            case 9: return 1.0f;         // 1/1
+            default: return 0.0625f;
+        }
+    }
+
+    void advanceStepIndex(int N) noexcept
+    {
+        if (N <= 1) { currentStepIndex = 0; return; }
+
+        switch ((PatternMode)currentMode)
+        {
+            case PatternMode::Up:
+            case PatternMode::ChiptuneCrash:
+                currentStepIndex = stepCounter % N;
+                break;
+            case PatternMode::Down:
+                currentStepIndex = (N - 1) - (stepCounter % N);
+                break;
+            case PatternMode::UpDown: {
+                int P = 2 * N - 2;
+                int m = stepCounter % P;
+                currentStepIndex = (m < N) ? m : (2 * N - 2 - m);
+                break;
+            }
+            case PatternMode::Random: {
+                int nextIdx = currentStepIndex;
+                while (nextIdx == currentStepIndex)
+                    nextIdx = juce::Random::getSystemRandom().nextInt(N);
+                currentStepIndex = nextIdx;
+                break;
+            }
+            case PatternMode::Spiral: {
+                int M = std::max(1, std::min(N, 3));
+                int O = std::max(1, N / M);
+                int c = stepCounter % M;
+                int o = ((stepCounter / M) + stepCounter) % O;
+                currentStepIndex = std::min(N - 1, c + M * o);
+                break;
+            }
+            case PatternMode::Converge: {
+                int m = stepCounter % N;
+                currentStepIndex = (m % 2 == 0) ? (m / 2) : (N - 1 - (m - 1) / 2);
+                break;
+            }
+            case PatternMode::Diverge: {
+                int c = (N - 1) / 2;
+                int m = stepCounter % N;
+                currentStepIndex = (m % 2 == 0) ? (c - m / 2) : (c + 1 + (m - 1) / 2);
+                currentStepIndex = std::clamp(currentStepIndex, 0, N - 1);
+                break;
+            }
+            case PatternMode::RandomWalk: {
+                static const int deltaOptions[4] = { -1, 1, -2, 2 };
+                int d = deltaOptions[juce::Random::getSystemRandom().nextInt(4)];
+                randomWalkState += d;
+                if (randomWalkState < 0) randomWalkState = -randomWalkState;
+                if (randomWalkState >= N) randomWalkState = 2 * (N - 1) - randomWalkState;
+                currentStepIndex = std::clamp(randomWalkState, 0, N - 1);
+                break;
+            }
+            default:
+                currentStepIndex = stepCounter % N;
+                break;
+        }
+    }
+
+    void processStrum(float* outL, float* outR, int numSamples, int baseNote,
+                      const ChordSnapshot& snap, const float* ampEnv, int stepLen) noexcept
+    {
+        const int strumDelaySamples = std::max(16, (int)(sampleRate * (0.005 + 0.035 * strumAmt)));
+        const int voiceCount = std::min(snap.count, (int)strumVoices.size());
+
+        if (stepSampleCounter >= stepLen) {
+            stepSampleCounter = 0;
+            for (int v = 0; v < voiceCount; ++v) {
+                auto& sv = strumVoices[v];
+                sv.active = true;
+                sv.phase = 0.0f;
+                sv.env = 1.0f;
+                sv.delayLeft = v * strumDelaySamples;
+                int noteMidi = baseNote + currentOctave + snap.intervals[v];
+                float freq = (float)juce::MidiMessage::getMidiNoteInHertz(std::clamp(noteMidi, 0, 127));
+                sv.inc = freq / static_cast<float>(sampleRate);
+            }
+        }
+
+        const float decayFactor = std::exp(-1.0f / (static_cast<float>(stepLen) * 0.45f));
+
+        for (int i = 0; i < numSamples; ++i) {
+            float sumSigL = 0.0f, sumSigR = 0.0f;
+            for (int v = 0; v < voiceCount; ++v) {
+                auto& sv = strumVoices[v];
+                if (!sv.active) continue;
+                if (sv.delayLeft > 0) { sv.delayLeft--; continue; }
+
+                float sample = generatePolyBlepOsc(sv.phase, sv.inc, currentWave);
+                sv.phase += sv.inc;
+                if (sv.phase >= 1.0f) sv.phase -= 1.0f;
+
+                float sig = sample * sv.env;
+                sv.env *= decayFactor;
+                if (sv.env < 0.001f) sv.active = false;
+
+                float pan = 0.5f + (v - voiceCount / 2.0f) * (0.5f / (float)voiceCount);
+                sumSigL += sig * (1.0f - pan);
+                sumSigR += sig * pan;
+            }
+
+            currentLevel = currentLevel * 0.999f + targetLevel * 0.001f;
+            float masterAmp = (ampEnv != nullptr) ? ampEnv[i] : 1.0f;
+            float gain = currentLevel * 0.55f * masterAmp;
+
+            outL[i] += std::tanh(sumSigL * gain);
+            outR[i] += std::tanh(sumSigR * gain);
+            stepSampleCounter++;
+        }
+    }
+
+    void updateCoefficients()
+    {
+        const float sr = static_cast<float>(sampleRate);
+
+        // 1. Clean HPF: 3500 Hz, Q = 0.707
+        {
+            float w0 = 6.2831853f * 3500.0f / sr;
+            float cosw = std::cos(w0);
+            float alpha = std::sin(w0) / (2.0f * 0.7071f);
+            float a0 = 1.0f + alpha;
+            clnB0 = ((1.0f + cosw) / 2.0f) / a0;
+            clnB1 = (-(1.0f + cosw)) / a0;
+            clnB2 = ((1.0f + cosw) / 2.0f) / a0;
+            clnA1 = (-2.0f * cosw) / a0;
+            clnA2 = (1.0f - alpha) / a0;
+        }
+        // 2. Air High-Shelf: 11500 Hz, Q = 0.58, Boost = +8dB
+        {
+            float A = std::pow(10.0f, 8.0f / 40.0f);
+            float w0 = 6.2831853f * 11500.0f / sr;
+            float cosw = std::cos(w0);
+            float sinw = std::sin(w0);
+            float alpha = (sinw / 2.0f) * std::sqrt((A + 1.0f / A) * (1.0f / 0.58f - 1.0f) + 2.0f);
+            float sqrtA2Alpha = 2.0f * std::sqrt(A) * alpha;
+            float a0 = (A + 1.0f) + (A - 1.0f) * cosw + sqrtA2Alpha;
+            shfB0 = (A * ((A + 1.0f) - (A - 1.0f) * cosw + sqrtA2Alpha)) / a0;
+            shfB1 = (2.0f * A * ((A - 1.0f) - (A + 1.0f) * cosw)) / a0;
+            shfB2 = (A * ((A + 1.0f) - (A - 1.0f) * cosw - sqrtA2Alpha)) / a0;
+            shfA1 = (-2.0f * ((A - 1.0f) + (A + 1.0f) * cosw)) / a0;
+            shfA2 = ((A + 1.0f) + (A - 1.0f) * cosw - sqrtA2Alpha) / a0;
+        }
+        // 3. Exciter HPF: 7500 Hz, Q = 0.707
+        {
+            float w0 = 6.2831853f * 7500.0f / sr;
+            float cosw = std::cos(w0);
+            float alpha = std::sin(w0) / (2.0f * 0.7071f);
+            float a0 = 1.0f + alpha;
+            hpB0 = ((1.0f + cosw) / 2.0f) / a0;
+            hpB1 = (-(1.0f + cosw)) / a0;
+            hpB2 = ((1.0f + cosw) / 2.0f) / a0;
+            hpA1 = (-2.0f * cosw) / a0;
+            hpA2 = (1.0f - alpha) / a0;
+        }
     }
 };
 
@@ -305,7 +653,7 @@ public:
 
     ~ColorIREngine() {
         irGenJobId++;
-        threadPool.removeAllJobs(true, 1000); // ★ 修正
+        threadPool.removeAllJobs(true, 1000);
     }
 
     void prepare(double sampleRate, int samplesPerBlock)
@@ -315,8 +663,8 @@ public:
         convEngineA.prepare(spec); convEngineB.prepare(spec);
         preFilterL.prepare(spec); preFilterR.prepare(spec);
         postFilterL.prepare(spec); postFilterR.prepare(spec);
-        ott.prepare(spec);          // ★Ver2.0
-        soothe.prepare(sampleRate); // ★Ver2.0
+        ott.prepare(spec);
+        soothe.prepare(sampleRate);
         sparkleArp.prepare(sampleRate);
         wetBufferA.setSize(2, samplesPerBlock); wetBufferB.setSize(2, samplesPerBlock);
     }
@@ -350,7 +698,7 @@ public:
         learnedNotes = notes;
     }
 
-    void finishLearningAndGenerate(float attackMs, float decayMs, int irType)
+    void finishLearningAndGenerate(float attackMs, float decayMs, int irType, bool isNonRealtime = false)
     {
         std::vector<int> currentNotes;
         {
@@ -372,317 +720,86 @@ public:
         const int myJobId = ++irGenJobId;
         const double sr = currentSampleRate;
 
-        // ★ Ver2.0: TILT / SPREAD は生成時に確定させる（生成中に変わらないよう値をコピー）
         const float tiltAmt = tiltParam.load();
         const float spreadAmt = spreadParam.load();
+        const float waterAmt = waterParam.load();
+        const float sizzleAmt = sizzleParam.load();
+        const float metalAmt = metalParam.load();
+        const float cleanUpAmt = cleanUpParam.load();
 
-        threadPool.removeAllJobs(true, 10); // ★ 修正: 専用プールから安全にキル
-
-        threadPool.addJob([this, optimizedNotes, attackMs, decayMs, irType, sr, myJobId, tiltAmt, spreadAmt]() {
+        auto generateJob = [this, optimizedNotes, attackMs, decayMs, irType, sr, myJobId,
+                            tiltAmt, spreadAmt, waterAmt, sizzleAmt, metalAmt, cleanUpAmt]()
+        {
             if (myJobId != irGenJobId.load()) return;
+            juce::AudioBuffer<float> tempIR = buildImpulseResponseBuffer(
+                optimizedNotes, attackMs, decayMs, irType, sr, myJobId,
+                tiltAmt, spreadAmt, waterAmt, sizzleAmt, metalAmt, cleanUpAmt);
 
-            float actualDecayMs = std::max(100.0f, decayMs);
-            int numSamples = (int)(sr * (actualDecayMs + attackMs) / 1000.0);
-            if (numSamples < 2048) numSamples = 2048;
+            if (myJobId != irGenJobId.load() || tempIR.getNumSamples() == 0) return;
 
-            juce::AudioBuffer<float> tempIR(2, numSamples); tempIR.clear();
-            std::vector<float> phases(optimizedNotes.size(), 0.0f), incs(optimizedNotes.size(), 0.0f);
-
-            for (size_t n = 0; n < optimizedNotes.size(); ++n) {
-                float freq = (float)juce::MidiMessage::getMidiNoteInHertz(optimizedNotes[n]);
-                incs[n] = freq / static_cast<float>(sr);
-                phases[n] = 0.0f;
-            }
-
-            float atkSamples = std::max(1.0f, (attackMs / 1000.0f) * static_cast<float>(sr));
-            float decSamples = (actualDecayMs / 1000.0f) * static_cast<float>(sr);
-            auto* outL = tempIR.getWritePointer(0); auto* outR = tempIR.getWritePointer(1);
-            float norm = 1.0f / static_cast<float>(optimizedNotes.size());
-
-            for (int i = 0; i < numSamples; ++i) {
-                if ((i & 255) == 0 && myJobId != irGenJobId.load()) return;
-
-                float timeRatio = static_cast<float>(i) / static_cast<float>(numSamples);
-                float sampleL = 0.0f, sampleR = 0.0f;
-
-                if (irType == 0) {
-                    for (size_t n = 0; n < optimizedNotes.size(); ++n) {
-                        float phL = phases[n];
-                        float phR = phases[n] + getPhaseOffset(n, 1, spreadAmt); phR -= static_cast<int>(phR);
-
-                        float sawL = 2.0f * phL - 1.0f;
-                        float sawR = 2.0f * phR - 1.0f;
-
-                        float ph2L = phL * 2.0f; ph2L -= static_cast<int>(ph2L);
-                        float ph2R = phR * 2.0f; ph2R -= static_cast<int>(ph2R);
-
-                        float octSawL = (2.0f * ph2L - 1.0f) * 0.35f;
-                        float octSawR = (2.0f * ph2R - 1.0f) * 0.35f;
-
-                        sampleL += (sawL + octSawL);
-                        sampleR += (sawR + octSawR);
-
-                        phases[n] += incs[n]; if (phases[n] >= 1.0f) phases[n] -= 1.0f;
-                    }
-                    sampleL *= norm * 0.75f;
-                    sampleR *= norm * 0.75f;
-                }
-                else if (irType == 1) {
-                    float duty = 0.5f - 0.2f * timeRatio;
-                    for (size_t n = 0; n < optimizedNotes.size(); ++n) {
-                        float phL = phases[n];
-                        float phR = phases[n] + getPhaseOffset(n, 1, spreadAmt); phR -= static_cast<int>(phR);
-
-                        float pwmL = (phL < duty) ? 1.0f : -1.0f;
-                        float pwmR = (phR < duty) ? 1.0f : -1.0f;
-
-                        float pPiL = phL * juce::MathConstants<float>::twoPi;
-                        float pPiR = phR * juce::MathConstants<float>::twoPi;
-                        float shimmerL = std::sin(pPiL * 5.0f) * 0.15f + std::sin(pPiL * 7.0f) * 0.10f + std::sin(pPiL * 9.0f) * 0.07f;
-                        float shimmerR = std::sin(pPiR * 5.0f) * 0.15f + std::sin(pPiR * 7.0f) * 0.10f + std::sin(pPiR * 9.0f) * 0.07f;
-
-                        float shimmerMix = 0.3f + 0.5f * timeRatio;
-
-                        sampleL += pwmL * (1.0f - shimmerMix) + shimmerL * shimmerMix;
-                        sampleR += pwmR * (1.0f - shimmerMix) + shimmerR * shimmerMix;
-
-                        phases[n] += incs[n]; if (phases[n] >= 1.0f) phases[n] -= 1.0f;
-                    }
-                    sampleL *= norm;
-                    sampleR *= norm;
-                }
-                else if (irType == 2) {
-                    float modDepth = 1.5f * (1.0f - timeRatio * 0.7f);
-                    for (size_t n = 0; n < optimizedNotes.size(); ++n) {
-                        float phL = phases[n];
-                        float phR = phases[n] + getPhaseOffset(n, 1, spreadAmt); phR -= static_cast<int>(phR);
-                        float pPiL = phL * juce::MathConstants<float>::twoPi;
-                        float pPiR = phR * juce::MathConstants<float>::twoPi;
-
-                        float valL = std::sin(pPiL) + std::sin(pPiL * 2.0f) * 0.50f + std::sin(pPiL * 3.0f) * 0.30f + std::sin(pPiL * 4.0f) * 0.20f + std::sin(pPiL * 6.0f) * 0.10f;
-                        float valR = std::sin(pPiR) + std::sin(pPiR * 2.0f) * 0.50f + std::sin(pPiR * 3.0f) * 0.30f + std::sin(pPiR * 4.0f) * 0.20f + std::sin(pPiR * 6.0f) * 0.10f;
-
-                        float fmL = std::sin(pPiL + modDepth * std::sin(pPiL * 2.0f));
-                        float fmR = std::sin(pPiR + modDepth * std::sin(pPiR * 2.0f));
-
-                        sampleL += valL * 0.7f + fmL * 0.3f;
-                        sampleR += valR * 0.7f + fmR * 0.3f;
-
-                        phases[n] += incs[n]; if (phases[n] >= 1.0f) phases[n] -= 1.0f;
-                    }
-                    sampleL *= norm * 0.55f;
-                    sampleR *= norm * 0.55f;
-                }
-                else if (irType == 3) {
-                    for (size_t n = 0; n < optimizedNotes.size(); ++n) {
-                        float phL = phases[n];
-                        float phR = phases[n] + getPhaseOffset(n, 1, spreadAmt); phR -= static_cast<int>(phR);
-                        float pPiL = phL * juce::MathConstants<float>::twoPi;
-                        float pPiR = phR * juce::MathConstants<float>::twoPi;
-
-                        float baseL = std::sin(pPiL);
-                        float baseR = std::sin(pPiR);
-
-                        float fifth_phL = phL * 1.5f; fifth_phL -= static_cast<int>(fifth_phL);
-                        float fifth_phR = phR * 1.5f; fifth_phR -= static_cast<int>(fifth_phR);
-                        float fifthL = std::sin(fifth_phL * juce::MathConstants<float>::twoPi) * 0.45f;
-                        float fifthR = std::sin(fifth_phR * juce::MathConstants<float>::twoPi) * 0.45f;
-
-                        float oct_phL = phL * 2.0f; oct_phL -= static_cast<int>(oct_phL);
-                        float oct_phR = phR * 2.0f; oct_phR -= static_cast<int>(oct_phR);
-                        float octL = std::sin(oct_phL * juce::MathConstants<float>::twoPi) * 0.35f;
-                        float octR = std::sin(oct_phR * juce::MathConstants<float>::twoPi) * 0.35f;
-
-                        float shimmerAmt = std::min(1.0f, timeRatio * 2.5f);
-                        float shimL = std::sin(pPiL * 4.0f) * 0.20f * shimmerAmt;
-                        float shimR = std::sin(pPiR * 4.0f) * 0.20f * shimmerAmt;
-
-                        sampleL += baseL + fifthL + octL + shimL;
-                        sampleR += baseR + fifthR + octR + shimR;
-
-                        phases[n] += incs[n]; if (phases[n] >= 1.0f) phases[n] -= 1.0f;
-                    }
-                    sampleL *= norm * 0.5f;
-                    sampleR *= norm * 0.5f;
-                }
-                else if (irType == 4) {
-                    for (size_t n = 0; n < optimizedNotes.size(); ++n) {
-                        float phL = phases[n];
-                        float phR = phases[n] + getPhaseOffset(n, 1, spreadAmt); phR -= static_cast<int>(phR);
-                        float pPiL = phL * juce::MathConstants<float>::twoPi;
-                        float pPiR = phR * juce::MathConstants<float>::twoPi;
-
-                        float valL = 0.0f, valR = 0.0f;
-                        for (int h = 1; h <= 8; ++h) {
-                            float hf = static_cast<float>(h);
-                            float harmonicDecay = std::exp(-(hf * hf) * timeRatio * 3.0f);
-                            float amplitude = 1.0f / hf * harmonicDecay;
-                            valL += std::sin(pPiL * hf) * amplitude;
-                            valR += std::sin(pPiR * hf) * amplitude;
-                        }
-
-                        sampleL += valL;
-                        sampleR += valR;
-
-                        phases[n] += incs[n]; if (phases[n] >= 1.0f) phases[n] -= 1.0f;
-                    }
-                    sampleL *= norm * 0.6f;
-                    sampleR *= norm * 0.6f;
-                }
-                // ==================================================================
-                // ★ Ver2.0: 煌びやか / メタリック系アルゴリズムを追加
-                // ==================================================================
-                else if (irType == 5) {
-                    // --- Metallic Bar: 金属棒の非整数倍音モード（強いメタリック感）---
-                    // 自由振動する棒の理論モード比。整数倍音でないため「鐘・金属」の質感になる。
-                    static const float barModes[6]   = { 1.0f, 2.756f, 5.404f, 8.933f, 13.34f, 18.64f };
-                    static const float barAmps[6]    = { 1.0f, 0.62f,  0.40f,  0.26f,  0.16f,  0.10f  };
-                    // 高次モードほど速く減衰させると、打撃直後だけ金属的に輝く
-                    for (size_t n = 0; n < optimizedNotes.size(); ++n) {
-                        float phL = phases[n];
-                        float phR = phases[n] + getPhaseOffset(n, 1, spreadAmt); phR -= static_cast<int>(phR);
-                        float pPiL = phL * juce::MathConstants<float>::twoPi;
-                        float pPiR = phR * juce::MathConstants<float>::twoPi;
-
-                        float vL = 0.0f, vR = 0.0f;
-                        for (int m = 0; m < 6; ++m) {
-                            const float md = std::exp(-timeRatio * (1.2f + (float)m * 2.4f));
-                            const float a = barAmps[m] * md;
-                            vL += std::sin(pPiL * barModes[m]) * a;
-                            vR += std::sin(pPiR * barModes[m]) * a;
-                        }
-                        sampleL += vL;
-                        sampleR += vR;
-                        phases[n] += incs[n]; if (phases[n] >= 1.0f) phases[n] -= 1.0f;
-                    }
-                    sampleL *= norm * 0.62f;
-                    sampleR *= norm * 0.62f;
-                }
-                else if (irType == 6) {
-                    // --- Glass Shimmer: 上方倍音が時間とともに立ち上がる「きらめき」---
-                    // 基音は速く減衰し、+1oct / +2oct / +2oct+5th が遅れて開いてくる。
-                    for (size_t n = 0; n < optimizedNotes.size(); ++n) {
-                        float phL = phases[n];
-                        float phR = phases[n] + getPhaseOffset(n, 1, spreadAmt); phR -= static_cast<int>(phR);
-                        float pPiL = phL * juce::MathConstants<float>::twoPi;
-                        float pPiR = phR * juce::MathConstants<float>::twoPi;
-
-                        // 基音: 速く減衰
-                        const float baseAmp = std::exp(-timeRatio * 5.0f);
-                        // 上方成分: 遅れて立ち上がり、ゆっくり減衰
-                        const float riseAmp = (1.0f - std::exp(-timeRatio * 6.0f)) * std::exp(-timeRatio * 1.4f);
-
-                        float vL = std::sin(pPiL) * baseAmp;
-                        float vR = std::sin(pPiR) * baseAmp;
-
-                        vL += (std::sin(pPiL * 2.0f) * 0.55f
-                             + std::sin(pPiL * 3.0f) * 0.34f
-                             + std::sin(pPiL * 4.0f) * 0.42f
-                             + std::sin(pPiL * 6.0f) * 0.22f
-                             + std::sin(pPiL * 8.0f) * 0.16f) * riseAmp;
-                        vR += (std::sin(pPiR * 2.0f) * 0.55f
-                             + std::sin(pPiR * 3.0f) * 0.34f
-                             + std::sin(pPiR * 4.0f) * 0.42f
-                             + std::sin(pPiR * 6.0f) * 0.22f
-                             + std::sin(pPiR * 8.0f) * 0.16f) * riseAmp;
-
-                        sampleL += vL;
-                        sampleR += vR;
-                        phases[n] += incs[n]; if (phases[n] >= 1.0f) phases[n] -= 1.0f;
-                    }
-                    sampleL *= norm * 0.58f;
-                    sampleR *= norm * 0.58f;
-                }
-                else if (irType == 7) {
-                    // --- Ring Sparkle: リングモジュレーションで和音同士の和音/差音を作る ---
-                    // 学習した和音の音程差そのものが非整数の輝きになるため、
-                    // コードごとに違うメタリックな色が出る。
-                    for (size_t n = 0; n < optimizedNotes.size(); ++n) {
-                        float phL = phases[n];
-                        float phR = phases[n] + getPhaseOffset(n, 1, spreadAmt); phR -= static_cast<int>(phR);
-                        float pPiL = phL * juce::MathConstants<float>::twoPi;
-                        float pPiR = phR * juce::MathConstants<float>::twoPi;
-
-                        // キャリア (基音 + 2倍) × モジュレータ (3.7 倍 = 非整数)
-                        const float carL = std::sin(pPiL) + std::sin(pPiL * 2.0f) * 0.5f;
-                        const float carR = std::sin(pPiR) + std::sin(pPiR * 2.0f) * 0.5f;
-                        const float modL = std::sin(pPiL * 3.7f);
-                        const float modR = std::sin(pPiR * 3.7f);
-
-                        // リング成分は時間とともに増え、最後に消える
-                        const float ringAmt = std::min(1.0f, timeRatio * 3.0f) * std::exp(-timeRatio * 2.0f);
-                        const float dryAmt = std::exp(-timeRatio * 4.0f);
-
-                        sampleL += carL * dryAmt + (carL * modL) * ringAmt * 1.3f;
-                        sampleR += carR * dryAmt + (carR * modR) * ringAmt * 1.3f;
-
-                        phases[n] += incs[n]; if (phases[n] >= 1.0f) phases[n] -= 1.0f;
-                    }
-                    sampleL *= norm * 0.6f;
-                    sampleR *= norm * 0.6f;
-                }
-
-                float clippedL = std::tanh(sampleL * 4.0f);
-                float clippedR = std::tanh(sampleR * 4.0f);
-
-                float atkFade = (i < (int)atkSamples) ? (static_cast<float>(i) / atkSamples) : 1.0f;
-                float baseDec = std::max(0.0f, 1.0f - (static_cast<float>(i - (int)atkSamples) / decSamples));
-                float decFade = (i < (int)atkSamples) ? 1.0f : ((baseDec * baseDec) * (baseDec * baseDec));
-
-                outL[i] = clippedL * atkFade * decFade * 0.025f;
-                outR[i] = clippedR * atkFade * decFade * 0.025f;
-            }
-
-            // ★ Ver2.0: TILT — IR 全体の明暗を 1 次シェルビングで傾ける。
-            //   +1 で高域が持ち上がり「煌びやか」に、-1 で丸く太くなる。
-            if (std::abs(tiltAmt) > 0.01f)
-            {
-                const float cutoffHz = 900.0f;
-                const float a = std::exp(-2.0f * juce::MathConstants<float>::pi * cutoffHz / (float)sr);
-                float lpL = 0.0f, lpR = 0.0f;
-                const float t = juce::jlimit(-1.0f, 1.0f, tiltAmt);
-                // t>0: 高域(=入力-LP)を強調 / t<0: 低域(=LP)を強調
-                const float hiGain = 1.0f + juce::jmax(0.0f, t) * 2.2f;
-                const float loGain = 1.0f + juce::jmax(0.0f, -t) * 1.6f;
-                const float hiCut  = 1.0f - juce::jmax(0.0f, -t) * 0.55f;
-                const float loCut  = 1.0f - juce::jmax(0.0f, t) * 0.45f;
-
-                for (int i = 0; i < numSamples; ++i)
-                {
-                    lpL = a * lpL + (1.0f - a) * outL[i];
-                    lpR = a * lpR + (1.0f - a) * outR[i];
-                    const float hiL = outL[i] - lpL;
-                    const float hiR = outR[i] - lpR;
-                    outL[i] = lpL * loGain * loCut + hiL * hiGain * hiCut;
-                    outR[i] = lpR * loGain * loCut + hiR * hiGain * hiCut;
-                }
-            }
-
-            if (activeEngineIsA.load()) convEngineB.loadImpulseResponse(std::move(tempIR), sr, juce::dsp::Convolution::Stereo::yes, juce::dsp::Convolution::Trim::no, juce::dsp::Convolution::Normalise::no);
-            else convEngineA.loadImpulseResponse(std::move(tempIR), sr, juce::dsp::Convolution::Stereo::yes, juce::dsp::Convolution::Trim::no, juce::dsp::Convolution::Normalise::no);
+            if (activeEngineIsA.load())
+                convEngineB.loadImpulseResponse(std::move(tempIR), sr, juce::dsp::Convolution::Stereo::yes, juce::dsp::Convolution::Trim::no, juce::dsp::Convolution::Normalise::no);
+            else
+                convEngineA.loadImpulseResponse(std::move(tempIR), sr, juce::dsp::Convolution::Stereo::yes, juce::dsp::Convolution::Trim::no, juce::dsp::Convolution::Normalise::no);
 
             triggerCrossfade();
             state.store(LearnState::Active);
-            });
+        };
+
+        if (isNonRealtime)
+        {
+            threadPool.removeAllJobs(true, 50);
+            generateJob();
+            if (activeEngineIsA.load()) {
+                fadeVolA = 0.0f; fadeVolB = 1.0f;
+                fadeTargetA = 0.0f; fadeTargetB = 1.0f;
+                activeEngineIsA.store(false);
+            } else {
+                fadeVolA = 1.0f; fadeVolB = 0.0f;
+                fadeTargetA = 1.0f; fadeTargetB = 0.0f;
+                activeEngineIsA.store(true);
+            }
+        }
+        else
+        {
+            threadPool.removeAllJobs(true, 10);
+            threadPool.addJob(std::move(generateJob));
+        }
     }
 
-    // ★ Ver2.0: IR の音色整形。値を変えたら IR を作り直す必要があるため、
-    //   GUI 側は Attack/Decay/Type と同じく変更時に finishLearningAndGenerate を呼ぶ。
     void setToneShaping(float tilt, float spread) noexcept
     {
         tiltParam.store(juce::jlimit(-1.0f, 1.0f, tilt));
         spreadParam.store(juce::jlimit(0.0f, 2.0f, spread));
     }
 
-    // ★ Ver2.0: NextGenKick2 相当の 3 バンド OTT
+    void setPhysicalAcoustics(float water, float sizzle, float metal, float cleanUp) noexcept
+    {
+        waterParam.store(juce::jlimit(0.0f, 1.0f, water));
+        sizzleParam.store(juce::jlimit(0.0f, 1.0f, sizzle));
+        metalParam.store(juce::jlimit(0.0f, 1.0f, metal));
+        cleanUpParam.store(juce::jlimit(0.0f, 1.0f, cleanUp));
+    }
+
+    void setArpExtraControls(float strum, float flourish, bool tempoSync, int beatDiv) noexcept
+    {
+        sparkleArp.setExtraControls(strum, flourish, tempoSync, beatDiv);
+    }
+
+    void setBpm(double bpm) noexcept
+    {
+        sparkleArp.setBpm(bpm);
+    }
+
     void setOttParameters(const OttMultiband::Params& p) { ott.setParameters(p); }
 
-    // ★ Ver2.0: 実装済みのレゾナンス抑制へ接続（従来は値を保持するだけで音に影響しなかった）
     void setSootheParameters(float depth, float selectivity, float sharpness, float focus) {
         soothe.setParameters(depth, selectivity, sharpness, focus);
     }
 
-    void setArpParameters(int wave, int mode, float speedHz, int pitch, float level) { sparkleArp.setParameters(wave, mode, speedHz, pitch, level); }
+    void setArpParameters(int wave, int mode, float speedHz, int pitch, float level) {
+        sparkleArp.setParameters(wave, mode, speedHz, pitch, level);
+    }
 
     void setParameters(float preCutoffHz, float postCutoffHz, float mixVal, float irVolDb)
     {
@@ -710,8 +827,6 @@ public:
 
         for (int ch = 0; ch < 2; ++ch) wetBufferB.copyFrom(ch, 0, wetBufferA, ch, 0, numSamples);
 
-        // ★ Ver2.0 CPU: クロスフェードが終わって音量 0 になっている側の畳み込みは実行しない。
-        //   従来は常に A/B 両方を走らせており、畳み込みコストが常時 2 倍になっていた。
         const bool needA = (fadeVolA > 1.0e-4f) || (fadeTargetA > 1.0e-4f);
         const bool needB = (fadeVolB > 1.0e-4f) || (fadeTargetB > 1.0e-4f);
 
@@ -757,13 +872,11 @@ public:
         if (state.load() == LearnState::Active) sparkleArp.process(masterBuffer, activeNotes, mainAmpEnvBuffer);
     }
 
-    // ★ Ver2.0: COLOR とは独立して呼べる。ott が OFF のときは Soothe だけ動く。
     void processDynamics(juce::AudioBuffer<float>& buffer, bool runOtt = true) {
         if (runOtt) ott.process(buffer);
         soothe.process(buffer);
     }
 
-    // ★ Ver2.0: GUI のダイナミクス表示用（読み出し専用）
     const OttMultiband&    getOtt()    const noexcept { return ott; }
     const SootheResonance& getSoothe() const noexcept { return soothe; }
 
@@ -774,24 +887,26 @@ private:
     mutable std::mutex chordMutex;
 
     juce::dsp::Convolution convEngineA, convEngineB;
-    juce::ThreadPool threadPool{ 1 }; // ★ 修正: 共有プールから各インスタンス専用スレッドに変更
+    juce::ThreadPool threadPool{ 1 };
     std::atomic<int> irGenJobId{ 0 };
 
     juce::AudioBuffer<float> wetBufferA, wetBufferB;
     juce::dsp::StateVariableTPTFilter<float> preFilterL, preFilterR, postFilterL, postFilterR;
-    OttMultiband ott;        // ★Ver2.0
-    SootheResonance soothe;  // ★Ver2.0
+    OttMultiband ott;
+    SootheResonance soothe;
     SparkleArp sparkleArp;
 
-    // ★ Ver2.0: IR 生成時の音色整形パラメータ
     std::atomic<float> tiltParam{ 0.0f };
     std::atomic<float> spreadParam{ 1.0f };
+    std::atomic<float> waterParam{ 0.0f };
+    std::atomic<float> sizzleParam{ 0.0f };
+    std::atomic<float> metalParam{ 0.0f };
+    std::atomic<float> cleanUpParam{ 0.0f };
 
     std::atomic<bool> activeEngineIsA{ true };
     float fadeVolA = 1.0f, fadeVolB = 0.0f, fadeTargetA = 1.0f, fadeTargetB = 0.0f, mix = 0.0f;
     float irVolumeLinear = 1.0f;
 
-    // ★ Ver2.0: SPREAD ノブでステレオの広がり量を可変に（0 = モノラル寄り、1 = 従来の約2倍）
     static inline float getPhaseOffset(size_t noteIndex, int channel, float spreadAmt)
     {
         const float spread = 0.07f * juce::jlimit(0.0f, 2.0f, spreadAmt);
@@ -802,5 +917,648 @@ private:
     void triggerCrossfade() {
         if (activeEngineIsA.load()) { activeEngineIsA.store(false); fadeTargetA = 0.0f; fadeTargetB = 1.0f; }
         else { activeEngineIsA.store(true); fadeTargetA = 1.0f; fadeTargetB = 0.0f; }
+    }
+
+    // ==============================================================================
+    // Comprehensive IR Builder with 21 Physical Acoustic Models & Parseval Hybrid Norm
+    // ==============================================================================
+    juce::AudioBuffer<float> buildImpulseResponseBuffer(
+        const std::vector<int>& notes, float attackMs, float decayMs, int irType,
+        double sr, int jobId, float tiltAmt, float spreadAmt,
+        float waterAmt, float sizzleAmt, float metalAmt, float cleanUpAmt)
+    {
+        static constexpr float kAllModelTrims[21] = {
+            0.75f, // 0: Saw Stack
+            1.00f, // 1: PWM Shimmer
+            0.55f, // 2: Warm FM Pad
+            0.50f, // 3: Fifths & Octaves
+            0.60f, // 4: Harmonic Series
+            0.62f, // 5: Metallic Bar
+            0.58f, // 6: Glass Shimmer
+            0.60f, // 7: Ring Sparkle
+            0.65f, // 8: Liquid Bubble
+            0.68f, // 9: Slime Squelch
+            0.55f, // 10: Crystal Prism
+            0.58f, // 11: Metallic Ring
+            0.62f, // 12: Vocal Mouth
+            0.60f, // 13: Hyper Disperser
+            0.52f, // 14: Space Reverb IR
+            0.70f, // 15: Sub Resonator
+            0.58f, // 16: Granular Cloud
+            0.55f, // 17: Comb Multi-tap
+            0.50f, // 18: Noise Shaper
+            0.60f, // 19: Ether Breeze
+            0.56f  // 20: Cyber Chime
+        };
+
+        const int safeModel = std::clamp(irType, 0, 20);
+        float actualDecayMs = std::max(100.0f, decayMs);
+        int numSamples = (int)(sr * (actualDecayMs + attackMs) / 1000.0);
+        if (numSamples < 2048) numSamples = 2048;
+
+        juce::AudioBuffer<float> tempIR(2, numSamples);
+        tempIR.clear();
+
+        const size_t noteCount = notes.size();
+        if (noteCount == 0) return tempIR;
+
+        std::vector<float> phases(noteCount, 0.0f), incs(noteCount, 0.0f);
+        std::vector<float> noteWeights(noteCount, 1.0f);
+
+        int rootMidi = notes[0];
+        float totalWeight = 0.0f;
+        for (size_t n = 0; n < noteCount; ++n) {
+            float freq = (float)juce::MidiMessage::getMidiNoteInHertz(notes[n]);
+            incs[n] = freq / static_cast<float>(sr);
+            phases[n] = 0.0f;
+
+            // Clutter Masking (CleanUp): Root, 5th, Octave 以外の濁り音をインテリジェントに抑制
+            int semitonesFromRoot = std::abs(notes[n] - rootMidi) % 12;
+            bool isConsonant = (semitonesFromRoot == 0 || semitonesFromRoot == 7 || semitonesFromRoot == 4 || semitonesFromRoot == 3);
+            if (!isConsonant && cleanUpAmt > 0.01f) {
+                noteWeights[n] = 1.0f - (cleanUpAmt * 0.65f);
+            } else {
+                noteWeights[n] = 1.0f;
+            }
+            totalWeight += noteWeights[n];
+        }
+        if (totalWeight < 1.0e-4f) totalWeight = 1.0f;
+        float norm = 1.0f / totalWeight;
+
+        float atkSamples = std::max(1.0f, (attackMs / 1000.0f) * static_cast<float>(sr));
+        float decSamples = (actualDecayMs / 1000.0f) * static_cast<float>(sr);
+        auto* outL = tempIR.getWritePointer(0);
+        auto* outR = tempIR.getWritePointer(1);
+
+        juce::Random randGen(12345);
+
+        for (int i = 0; i < numSamples; ++i) {
+            if ((i & 255) == 0 && jobId != irGenJobId.load())
+                return juce::AudioBuffer<float>(); // キャンセル検知
+
+            float timeRatio = static_cast<float>(i) / static_cast<float>(numSamples);
+            float sampleL = 0.0f, sampleR = 0.0f;
+
+            switch (safeModel)
+            {
+                case 0: // Sawtooth Stack
+                {
+                    for (size_t n = 0; n < noteCount; ++n) {
+                        float phL = phases[n];
+                        float phR = phases[n] + getPhaseOffset(n, 1, spreadAmt); phR -= static_cast<int>(phR);
+
+                        float sawL = 2.0f * phL - 1.0f;
+                        float sawR = 2.0f * phR - 1.0f;
+
+                        float ph2L = phL * 2.0f; ph2L -= static_cast<int>(ph2L);
+                        float ph2R = phR * 2.0f; ph2R -= static_cast<int>(ph2R);
+
+                        float octSawL = (2.0f * ph2L - 1.0f) * 0.35f;
+                        float octSawR = (2.0f * ph2R - 1.0f) * 0.35f;
+
+                        sampleL += (sawL + octSawL) * noteWeights[n];
+                        sampleR += (sawR + octSawR) * noteWeights[n];
+
+                        phases[n] += incs[n]; if (phases[n] >= 1.0f) phases[n] -= 1.0f;
+                    }
+                    sampleL *= norm * 0.75f;
+                    sampleR *= norm * 0.75f;
+                    break;
+                }
+                case 1: // PWM Shimmer
+                {
+                    float duty = 0.5f - 0.2f * timeRatio;
+                    for (size_t n = 0; n < noteCount; ++n) {
+                        float phL = phases[n];
+                        float phR = phases[n] + getPhaseOffset(n, 1, spreadAmt); phR -= static_cast<int>(phR);
+
+                        float pwmL = (phL < duty) ? 1.0f : -1.0f;
+                        float pwmR = (phR < duty) ? 1.0f : -1.0f;
+
+                        float pPiL = phL * juce::MathConstants<float>::twoPi;
+                        float pPiR = phR * juce::MathConstants<float>::twoPi;
+                        float shimmerL = std::sin(pPiL * 5.0f) * 0.15f + std::sin(pPiL * 7.0f) * 0.10f + std::sin(pPiL * 9.0f) * 0.07f;
+                        float shimmerR = std::sin(pPiR * 5.0f) * 0.15f + std::sin(pPiR * 7.0f) * 0.10f + std::sin(pPiR * 9.0f) * 0.07f;
+
+                        float shimmerMix = 0.3f + 0.5f * timeRatio;
+
+                        sampleL += (pwmL * (1.0f - shimmerMix) + shimmerL * shimmerMix) * noteWeights[n];
+                        sampleR += (pwmR * (1.0f - shimmerMix) + shimmerR * shimmerMix) * noteWeights[n];
+
+                        phases[n] += incs[n]; if (phases[n] >= 1.0f) phases[n] -= 1.0f;
+                    }
+                    sampleL *= norm;
+                    sampleR *= norm;
+                    break;
+                }
+                case 2: // Warm FM Pad
+                {
+                    float modDepth = 1.5f * (1.0f - timeRatio * 0.7f);
+                    for (size_t n = 0; n < noteCount; ++n) {
+                        float phL = phases[n];
+                        float phR = phases[n] + getPhaseOffset(n, 1, spreadAmt); phR -= static_cast<int>(phR);
+                        float pPiL = phL * juce::MathConstants<float>::twoPi;
+                        float pPiR = phR * juce::MathConstants<float>::twoPi;
+
+                        float valL = std::sin(pPiL) + std::sin(pPiL * 2.0f) * 0.50f + std::sin(pPiL * 3.0f) * 0.30f + std::sin(pPiL * 4.0f) * 0.20f + std::sin(pPiL * 6.0f) * 0.10f;
+                        float valR = std::sin(pPiR) + std::sin(pPiR * 2.0f) * 0.50f + std::sin(pPiR * 3.0f) * 0.30f + std::sin(pPiR * 4.0f) * 0.20f + std::sin(pPiR * 6.0f) * 0.10f;
+
+                        float fmL = std::sin(pPiL + modDepth * std::sin(pPiL * 2.0f));
+                        float fmR = std::sin(pPiR + modDepth * std::sin(pPiR * 2.0f));
+
+                        sampleL += (valL * 0.7f + fmL * 0.3f) * noteWeights[n];
+                        sampleR += (valR * 0.7f + fmR * 0.3f) * noteWeights[n];
+
+                        phases[n] += incs[n]; if (phases[n] >= 1.0f) phases[n] -= 1.0f;
+                    }
+                    sampleL *= norm * 0.55f;
+                    sampleR *= norm * 0.55f;
+                    break;
+                }
+                case 3: // Fifths & Octaves
+                {
+                    for (size_t n = 0; n < noteCount; ++n) {
+                        float phL = phases[n];
+                        float phR = phases[n] + getPhaseOffset(n, 1, spreadAmt); phR -= static_cast<int>(phR);
+                        float pPiL = phL * juce::MathConstants<float>::twoPi;
+                        float pPiR = phR * juce::MathConstants<float>::twoPi;
+
+                        float baseL = std::sin(pPiL);
+                        float baseR = std::sin(pPiR);
+
+                        float fifth_phL = phL * 1.5f; fifth_phL -= static_cast<int>(fifth_phL);
+                        float fifth_phR = phR * 1.5f; fifth_phR -= static_cast<int>(fifth_phR);
+                        float fifthL = std::sin(fifth_phL * juce::MathConstants<float>::twoPi) * 0.45f;
+                        float fifthR = std::sin(fifth_phR * juce::MathConstants<float>::twoPi) * 0.45f;
+
+                        float oct_phL = phL * 2.0f; oct_phL -= static_cast<int>(oct_phL);
+                        float oct_phR = phR * 2.0f; oct_phR -= static_cast<int>(oct_phR);
+                        float octL = std::sin(oct_phL * juce::MathConstants<float>::twoPi) * 0.35f;
+                        float octR = std::sin(oct_phR * juce::MathConstants<float>::twoPi) * 0.35f;
+
+                        float shimmerAmt = std::min(1.0f, timeRatio * 2.5f);
+                        float shimL = std::sin(pPiL * 4.0f) * 0.20f * shimmerAmt;
+                        float shimR = std::sin(pPiR * 4.0f) * 0.20f * shimmerAmt;
+
+                        sampleL += (baseL + fifthL + octL + shimL) * noteWeights[n];
+                        sampleR += (baseR + fifthR + octR + shimR) * noteWeights[n];
+
+                        phases[n] += incs[n]; if (phases[n] >= 1.0f) phases[n] -= 1.0f;
+                    }
+                    sampleL *= norm * 0.5f;
+                    sampleR *= norm * 0.5f;
+                    break;
+                }
+                case 4: // Harmonic Series
+                {
+                    for (size_t n = 0; n < noteCount; ++n) {
+                        float phL = phases[n];
+                        float phR = phases[n] + getPhaseOffset(n, 1, spreadAmt); phR -= static_cast<int>(phR);
+                        float pPiL = phL * juce::MathConstants<float>::twoPi;
+                        float pPiR = phR * juce::MathConstants<float>::twoPi;
+
+                        float valL = 0.0f, valR = 0.0f;
+                        for (int h = 1; h <= 8; ++h) {
+                            float hf = static_cast<float>(h);
+                            float harmonicDecay = std::exp(-(hf * hf) * timeRatio * 3.0f);
+                            float amplitude = 1.0f / hf * harmonicDecay;
+                            valL += std::sin(pPiL * hf) * amplitude;
+                            valR += std::sin(pPiR * hf) * amplitude;
+                        }
+
+                        sampleL += valL * noteWeights[n];
+                        sampleR += valR * noteWeights[n];
+
+                        phases[n] += incs[n]; if (phases[n] >= 1.0f) phases[n] -= 1.0f;
+                    }
+                    sampleL *= norm * 0.6f;
+                    sampleR *= norm * 0.6f;
+                    break;
+                }
+                case 5: // Metallic Bar
+                {
+                    static const float barModes[6] = { 1.0f, 2.756f, 5.404f, 8.933f, 13.34f, 18.64f };
+                    static const float barAmps[6]  = { 1.0f, 0.62f,  0.40f,  0.26f,  0.16f,  0.10f  };
+                    const float metalScale = 1.0f + metalAmt * 1.5f;
+
+                    for (size_t n = 0; n < noteCount; ++n) {
+                        float phL = phases[n];
+                        float phR = phases[n] + getPhaseOffset(n, 1, spreadAmt); phR -= static_cast<int>(phR);
+                        float pPiL = phL * juce::MathConstants<float>::twoPi;
+                        float pPiR = phR * juce::MathConstants<float>::twoPi;
+
+                        float vL = 0.0f, vR = 0.0f;
+                        for (int m = 0; m < 6; ++m) {
+                            const float md = std::exp(-timeRatio * (1.2f + (float)m * 2.4f));
+                            const float a = barAmps[m] * md * ((m > 0) ? metalScale : 1.0f);
+                            vL += std::sin(pPiL * barModes[m]) * a;
+                            vR += std::sin(pPiR * barModes[m]) * a;
+                        }
+                        sampleL += vL * noteWeights[n];
+                        sampleR += vR * noteWeights[n];
+                        phases[n] += incs[n]; if (phases[n] >= 1.0f) phases[n] -= 1.0f;
+                    }
+                    sampleL *= norm * 0.62f;
+                    sampleR *= norm * 0.62f;
+                    break;
+                }
+                case 6: // Glass Shimmer
+                {
+                    const float sizzleBoost = 1.0f + sizzleAmt * 1.8f;
+                    for (size_t n = 0; n < noteCount; ++n) {
+                        float phL = phases[n];
+                        float phR = phases[n] + getPhaseOffset(n, 1, spreadAmt); phR -= static_cast<int>(phR);
+                        float pPiL = phL * juce::MathConstants<float>::twoPi;
+                        float pPiR = phR * juce::MathConstants<float>::twoPi;
+
+                        const float baseAmp = std::exp(-timeRatio * 5.0f);
+                        const float riseAmp = (1.0f - std::exp(-timeRatio * 6.0f)) * std::exp(-timeRatio * 1.4f);
+
+                        float vL = std::sin(pPiL) * baseAmp;
+                        float vR = std::sin(pPiR) * baseAmp;
+
+                        vL += (std::sin(pPiL * 2.0f) * 0.55f
+                             + std::sin(pPiL * 3.0f) * 0.34f
+                             + std::sin(pPiL * 4.0f) * 0.42f
+                             + std::sin(pPiL * 6.0f) * 0.22f
+                             + std::sin(pPiL * 8.0f) * 0.16f * sizzleBoost) * riseAmp;
+                        vR += (std::sin(pPiR * 2.0f) * 0.55f
+                             + std::sin(pPiR * 3.0f) * 0.34f
+                             + std::sin(pPiR * 4.0f) * 0.42f
+                             + std::sin(pPiR * 6.0f) * 0.22f
+                             + std::sin(pPiR * 8.0f) * 0.16f * sizzleBoost) * riseAmp;
+
+                        sampleL += vL * noteWeights[n];
+                        sampleR += vR * noteWeights[n];
+                        phases[n] += incs[n]; if (phases[n] >= 1.0f) phases[n] -= 1.0f;
+                    }
+                    sampleL *= norm * 0.58f;
+                    sampleR *= norm * 0.58f;
+                    break;
+                }
+                case 7: // Ring Sparkle
+                {
+                    for (size_t n = 0; n < noteCount; ++n) {
+                        float phL = phases[n];
+                        float phR = phases[n] + getPhaseOffset(n, 1, spreadAmt); phR -= static_cast<int>(phR);
+                        float pPiL = phL * juce::MathConstants<float>::twoPi;
+                        float pPiR = phR * juce::MathConstants<float>::twoPi;
+
+                        const float carL = std::sin(pPiL) + std::sin(pPiL * 2.0f) * 0.5f;
+                        const float carR = std::sin(pPiR) + std::sin(pPiR * 2.0f) * 0.5f;
+                        const float modL = std::sin(pPiL * (3.7f + metalAmt * 1.5f));
+                        const float modR = std::sin(pPiR * (3.7f + metalAmt * 1.5f));
+
+                        const float ringAmt = std::min(1.0f, timeRatio * 3.0f) * std::exp(-timeRatio * 2.0f);
+                        const float dryAmt = std::exp(-timeRatio * 4.0f);
+
+                        sampleL += (carL * dryAmt + (carL * modL) * ringAmt * 1.3f) * noteWeights[n];
+                        sampleR += (carR * dryAmt + (carR * modR) * ringAmt * 1.3f) * noteWeights[n];
+
+                        phases[n] += incs[n]; if (phases[n] >= 1.0f) phases[n] -= 1.0f;
+                    }
+                    sampleL *= norm * 0.6f;
+                    sampleR *= norm * 0.6f;
+                    break;
+                }
+                case 8: // Liquid Bubble (気泡・液体ランダムポッピング変調)
+                {
+                    float bubbleSpeed = 40.0f + waterAmt * 60.0f;
+                    float bubbleDepth = 0.08f + waterAmt * 0.25f;
+                    float popPhase = std::fmod(static_cast<float>(i) * (bubbleSpeed / static_cast<float>(sr)), 1.0f);
+                    float popEnv = (popPhase < 0.2f) ? (popPhase * 5.0f) : std::exp(-(popPhase - 0.2f) * 8.0f);
+
+                    for (size_t n = 0; n < noteCount; ++n) {
+                        float phL = phases[n];
+                        float phR = phases[n] + getPhaseOffset(n, 1, spreadAmt); phR -= static_cast<int>(phR);
+                        float pPiL = (phL + popEnv * bubbleDepth * ((n % 2 == 0) ? 1.0f : -1.0f)) * juce::MathConstants<float>::twoPi;
+                        float pPiR = (phR + popEnv * bubbleDepth * ((n % 2 == 1) ? 1.0f : -1.0f)) * juce::MathConstants<float>::twoPi;
+
+                        float sL = std::sin(pPiL) + std::sin(pPiL * 2.5f) * 0.4f * popEnv;
+                        float sR = std::sin(pPiR) + std::sin(pPiR * 2.5f) * 0.4f * popEnv;
+
+                        sampleL += sL * noteWeights[n];
+                        sampleR += sR * noteWeights[n];
+                        phases[n] += incs[n]; if (phases[n] >= 1.0f) phases[n] -= 1.0f;
+                    }
+                    sampleL *= norm * 0.65f;
+                    sampleR *= norm * 0.65f;
+                    break;
+                }
+                case 9: // Slime Squelch (粘性流体・下方フォルマントスウィープ)
+                {
+                    float sweep = std::exp(-timeRatio * (3.5f + waterAmt * 4.0f));
+                    for (size_t n = 0; n < noteCount; ++n) {
+                        float phL = phases[n];
+                        float phR = phases[n] + getPhaseOffset(n, 1, spreadAmt); phR -= static_cast<int>(phR);
+                        float pPiL = phL * juce::MathConstants<float>::twoPi;
+                        float pPiR = phR * juce::MathConstants<float>::twoPi;
+
+                        float f1L = std::sin(pPiL * (1.0f + sweep * 2.0f));
+                        float f1R = std::sin(pPiR * (1.0f + sweep * 2.0f));
+                        float f2L = std::sin(pPiL * (2.2f + sweep * 3.5f)) * 0.6f;
+                        float f2R = std::sin(pPiR * (2.2f + sweep * 3.5f)) * 0.6f;
+
+                        sampleL += (f1L + f2L) * noteWeights[n];
+                        sampleR += (f1R + f2R) * noteWeights[n];
+                        phases[n] += incs[n]; if (phases[n] >= 1.0f) phases[n] -= 1.0f;
+                    }
+                    sampleL *= norm * 0.68f;
+                    sampleR *= norm * 0.68f;
+                    break;
+                }
+                case 10: // Crystal Prism (プリズム分散・超高域ガラス反射)
+                {
+                    static const float prismRatios[5] = { 1.0f, 3.14f, 5.82f, 8.41f, 11.75f };
+                    float sizzleMul = 1.0f + sizzleAmt * 2.0f;
+                    for (size_t n = 0; n < noteCount; ++n) {
+                        float phL = phases[n];
+                        float phR = phases[n] + getPhaseOffset(n, 1, spreadAmt); phR -= static_cast<int>(phR);
+                        float pPiL = phL * juce::MathConstants<float>::twoPi;
+                        float pPiR = phR * juce::MathConstants<float>::twoPi;
+
+                        float vL = 0.0f, vR = 0.0f;
+                        for (int k = 0; k < 5; ++k) {
+                            float amp = (1.0f / (1.0f + k * 0.8f)) * std::exp(-timeRatio * (1.5f + k * 1.8f));
+                            if (k >= 2) amp *= sizzleMul;
+                            vL += std::sin(pPiL * prismRatios[k]) * amp;
+                            vR += std::sin(pPiR * prismRatios[k]) * amp;
+                        }
+                        sampleL += vL * noteWeights[n];
+                        sampleR += vR * noteWeights[n];
+                        phases[n] += incs[n]; if (phases[n] >= 1.0f) phases[n] -= 1.0f;
+                    }
+                    sampleL *= norm * 0.55f;
+                    sampleR *= norm * 0.55f;
+                    break;
+                }
+                case 11: // Metallic Ring (ベッセル関数モード比ベル共振)
+                {
+                    static const float bellModes[6] = { 1.0f, 1.593f, 2.135f, 2.917f, 3.598f, 4.25f };
+                    float mDepth = 1.0f + metalAmt * 1.6f;
+                    for (size_t n = 0; n < noteCount; ++n) {
+                        float phL = phases[n];
+                        float phR = phases[n] + getPhaseOffset(n, 1, spreadAmt); phR -= static_cast<int>(phR);
+                        float pPiL = phL * juce::MathConstants<float>::twoPi;
+                        float pPiR = phR * juce::MathConstants<float>::twoPi;
+
+                        float vL = 0.0f, vR = 0.0f;
+                        for (int m = 0; m < 6; ++m) {
+                            float dec = std::exp(-timeRatio * (1.0f + (float)m * 2.0f));
+                            float amp = (m == 0 ? 1.0f : (0.5f / (float)m)) * dec * (m > 0 ? mDepth : 1.0f);
+                            vL += std::sin(pPiL * bellModes[m]) * amp;
+                            vR += std::sin(pPiR * bellModes[m]) * amp;
+                        }
+                        sampleL += vL * noteWeights[n];
+                        sampleR += vR * noteWeights[n];
+                        phases[n] += incs[n]; if (phases[n] >= 1.0f) phases[n] -= 1.0f;
+                    }
+                    sampleL *= norm * 0.58f;
+                    sampleR *= norm * 0.58f;
+                    break;
+                }
+                case 12: // Vocal Mouth (母音フォルマントモーフィング A-E-O)
+                {
+                    float morph = std::fmod(timeRatio * 3.0f, 1.0f);
+                    float f1Mul = 1.8f + 1.2f * std::sin(morph * juce::MathConstants<float>::twoPi);
+                    float f2Mul = 3.5f + 1.5f * std::cos(morph * juce::MathConstants<float>::twoPi);
+                    for (size_t n = 0; n < noteCount; ++n) {
+                        float phL = phases[n];
+                        float phR = phases[n] + getPhaseOffset(n, 1, spreadAmt); phR -= static_cast<int>(phR);
+                        float pPiL = phL * juce::MathConstants<float>::twoPi;
+                        float pPiR = phR * juce::MathConstants<float>::twoPi;
+
+                        float sL = std::sin(pPiL) + std::sin(pPiL * f1Mul) * 0.7f + std::sin(pPiL * f2Mul) * 0.4f;
+                        float sR = std::sin(pPiR) + std::sin(pPiR * f1Mul) * 0.7f + std::sin(pPiR * f2Mul) * 0.4f;
+
+                        sampleL += sL * noteWeights[n];
+                        sampleR += sR * noteWeights[n];
+                        phases[n] += incs[n]; if (phases[n] >= 1.0f) phases[n] -= 1.0f;
+                    }
+                    sampleL *= norm * 0.62f;
+                    sampleR *= norm * 0.62f;
+                    break;
+                }
+                case 13: // Hyper Disperser (チャープ分散群遅延)
+                {
+                    float chirp = 1.0f + (1.0f - timeRatio) * (1.0f - timeRatio) * 4.0f;
+                    for (size_t n = 0; n < noteCount; ++n) {
+                        float phL = phases[n];
+                        float phR = phases[n] + getPhaseOffset(n, 1, spreadAmt); phR -= static_cast<int>(phR);
+                        float pPiL = phL * chirp * juce::MathConstants<float>::twoPi;
+                        float pPiR = phR * chirp * juce::MathConstants<float>::twoPi;
+
+                        sampleL += std::sin(pPiL) * noteWeights[n];
+                        sampleR += std::sin(pPiR) * noteWeights[n];
+                        phases[n] += incs[n]; if (phases[n] >= 1.0f) phases[n] -= 1.0f;
+                    }
+                    sampleL *= norm * 0.60f;
+                    sampleR *= norm * 0.60f;
+                    break;
+                }
+                case 14: // Space Reverb IR (高密度空間ディフュージョン)
+                {
+                    float decayEnv = std::exp(-timeRatio * 2.8f);
+                    for (size_t n = 0; n < noteCount; ++n) {
+                        float phL = phases[n];
+                        float phR = phases[n] + getPhaseOffset(n, 1, spreadAmt); phR -= static_cast<int>(phR);
+                        float pPiL = phL * juce::MathConstants<float>::twoPi;
+                        float pPiR = phR * juce::MathConstants<float>::twoPi;
+
+                        float sL = std::sin(pPiL) + std::sin(pPiL * 1.5f) * 0.4f + std::sin(pPiL * 2.01f) * 0.3f;
+                        float sR = std::sin(pPiR) + std::sin(pPiR * 1.51f) * 0.4f + std::sin(pPiR * 1.99f) * 0.3f;
+
+                        sampleL += sL * decayEnv * noteWeights[n];
+                        sampleR += sR * decayEnv * noteWeights[n];
+                        phases[n] += incs[n]; if (phases[n] >= 1.0f) phases[n] -= 1.0f;
+                    }
+                    sampleL *= norm * 0.52f;
+                    sampleR *= norm * 0.52f;
+                    break;
+                }
+                case 15: // Sub Resonator (サブオクターブ調波・ウォーム共振)
+                {
+                    for (size_t n = 0; n < noteCount; ++n) {
+                        float phL = phases[n];
+                        float phR = phases[n] + getPhaseOffset(n, 1, spreadAmt); phR -= static_cast<int>(phR);
+                        float pPiL = phL * juce::MathConstants<float>::twoPi;
+                        float pPiR = phR * juce::MathConstants<float>::twoPi;
+
+                        float subPhL = phL * 0.5f; subPhL -= static_cast<int>(subPhL);
+                        float subPhR = phR * 0.5f; subPhR -= static_cast<int>(subPhR);
+                        float subL = std::sin(subPhL * juce::MathConstants<float>::twoPi) * 0.8f;
+                        float subR = std::sin(subPhR * juce::MathConstants<float>::twoPi) * 0.8f;
+
+                        float fundamentalL = std::sin(pPiL);
+                        float fundamentalR = std::sin(pPiR);
+
+                        sampleL += (subL + fundamentalL) * noteWeights[n];
+                        sampleR += (subR + fundamentalR) * noteWeights[n];
+                        phases[n] += incs[n]; if (phases[n] >= 1.0f) phases[n] -= 1.0f;
+                    }
+                    sampleL *= norm * 0.70f;
+                    sampleR *= norm * 0.70f;
+                    break;
+                }
+                case 16: // Granular Cloud (微小粒子グレイン群・ランダムジッター)
+                {
+                    float jitterL = (randGen.nextFloat() - 0.5f) * 0.15f;
+                    float jitterR = (randGen.nextFloat() - 0.5f) * 0.15f;
+                    for (size_t n = 0; n < noteCount; ++n) {
+                        float phL = phases[n] + jitterL; phL -= static_cast<int>(phL);
+                        float phR = phases[n] + getPhaseOffset(n, 1, spreadAmt) + jitterR; phR -= static_cast<int>(phR);
+                        float pPiL = phL * juce::MathConstants<float>::twoPi;
+                        float pPiR = phR * juce::MathConstants<float>::twoPi;
+
+                        sampleL += (std::sin(pPiL) + std::sin(pPiL * 2.0f) * 0.4f) * noteWeights[n];
+                        sampleR += (std::sin(pPiR) + std::sin(pPiR * 2.0f) * 0.4f) * noteWeights[n];
+                        phases[n] += incs[n]; if (phases[n] >= 1.0f) phases[n] -= 1.0f;
+                    }
+                    sampleL *= norm * 0.58f;
+                    sampleR *= norm * 0.58f;
+                    break;
+                }
+                case 17: // Comb Multi-tap (分数遅延コムフィルタ列)
+                {
+                    for (size_t n = 0; n < noteCount; ++n) {
+                        float phL = phases[n];
+                        float phR = phases[n] + getPhaseOffset(n, 1, spreadAmt); phR -= static_cast<int>(phR);
+                        float pPiL = phL * juce::MathConstants<float>::twoPi;
+                        float pPiR = phR * juce::MathConstants<float>::twoPi;
+
+                        float cL = std::sin(pPiL) + std::sin(pPiL * 1.333f) * 0.45f + std::sin(pPiL * 1.666f) * 0.35f;
+                        float cR = std::sin(pPiR) + std::sin(pPiR * 1.333f) * 0.45f + std::sin(pPiR * 1.666f) * 0.35f;
+
+                        sampleL += cL * noteWeights[n];
+                        sampleR += cR * noteWeights[n];
+                        phases[n] += incs[n]; if (phases[n] >= 1.0f) phases[n] -= 1.0f;
+                    }
+                    sampleL *= norm * 0.55f;
+                    sampleR *= norm * 0.55f;
+                    break;
+                }
+                case 18: // Noise Shaper (レゾナントカラーノイズ)
+                {
+                    float noiseL = randGen.nextFloat() * 2.0f - 1.0f;
+                    float noiseR = randGen.nextFloat() * 2.0f - 1.0f;
+                    for (size_t n = 0; n < noteCount; ++n) {
+                        float phL = phases[n];
+                        float phR = phases[n] + getPhaseOffset(n, 1, spreadAmt); phR -= static_cast<int>(phR);
+                        float pPiL = phL * juce::MathConstants<float>::twoPi;
+                        float pPiR = phR * juce::MathConstants<float>::twoPi;
+
+                        float sL = std::sin(pPiL) * (1.0f + noiseL * 0.35f);
+                        float sR = std::sin(pPiR) * (1.0f + noiseR * 0.35f);
+
+                        sampleL += sL * noteWeights[n];
+                        sampleR += sR * noteWeights[n];
+                        phases[n] += incs[n]; if (phases[n] >= 1.0f) phases[n] -= 1.0f;
+                    }
+                    sampleL *= norm * 0.50f;
+                    sampleR *= norm * 0.50f;
+                    break;
+                }
+                case 19: // Ether Breeze (低速回転フェーズ・アンビエンス)
+                {
+                    float breezePhase = std::sin(timeRatio * juce::MathConstants<float>::twoPi * 1.5f);
+                    for (size_t n = 0; n < noteCount; ++n) {
+                        float phL = phases[n] + breezePhase * 0.05f; phL -= static_cast<int>(phL);
+                        float phR = phases[n] + getPhaseOffset(n, 1, spreadAmt) - breezePhase * 0.05f; phR -= static_cast<int>(phR);
+                        float pPiL = phL * juce::MathConstants<float>::twoPi;
+                        float pPiR = phR * juce::MathConstants<float>::twoPi;
+
+                        sampleL += (std::sin(pPiL) + std::sin(pPiL * 2.0f) * 0.5f) * noteWeights[n];
+                        sampleR += (std::sin(pPiR) + std::sin(pPiR * 2.0f) * 0.5f) * noteWeights[n];
+                        phases[n] += incs[n]; if (phases[n] >= 1.0f) phases[n] -= 1.0f;
+                    }
+                    sampleL *= norm * 0.60f;
+                    sampleR *= norm * 0.60f;
+                    break;
+                }
+                case 20: // Cyber Chime (FM比 1:3.56 未来派デジタルベル)
+                {
+                    float chimeDecay = std::exp(-timeRatio * 4.0f);
+                    for (size_t n = 0; n < noteCount; ++n) {
+                        float phL = phases[n];
+                        float phR = phases[n] + getPhaseOffset(n, 1, spreadAmt); phR -= static_cast<int>(phR);
+                        float pPiL = phL * juce::MathConstants<float>::twoPi;
+                        float pPiR = phR * juce::MathConstants<float>::twoPi;
+
+                        float modL = std::sin(pPiL * 3.56f) * chimeDecay * 1.8f;
+                        float modR = std::sin(pPiR * 3.56f) * chimeDecay * 1.8f;
+
+                        float cL = std::sin(pPiL + modL);
+                        float cR = std::sin(pPiR + modR);
+
+                        sampleL += cL * noteWeights[n];
+                        sampleR += cR * noteWeights[n];
+                        phases[n] += incs[n]; if (phases[n] >= 1.0f) phases[n] -= 1.0f;
+                    }
+                    sampleL *= norm * 0.56f;
+                    sampleR *= norm * 0.56f;
+                    break;
+                }
+            }
+
+            float clippedL = std::tanh(sampleL * 4.0f);
+            float clippedR = std::tanh(sampleR * 4.0f);
+
+            float atkFade = (i < (int)atkSamples) ? (static_cast<float>(i) / atkSamples) : 1.0f;
+            float baseDec = std::max(0.0f, 1.0f - (static_cast<float>(i - (int)atkSamples) / decSamples));
+            float decFade = (i < (int)atkSamples) ? 1.0f : ((baseDec * baseDec) * (baseDec * baseDec));
+
+            outL[i] = clippedL * atkFade * decFade * 0.025f;
+            outR[i] = clippedR * atkFade * decFade * 0.025f;
+        }
+
+        // TILT シェルビングイコライザー
+        if (std::abs(tiltAmt) > 0.01f)
+        {
+            const float cutoffHz = 900.0f;
+            const float a = std::exp(-2.0f * juce::MathConstants<float>::pi * cutoffHz / (float)sr);
+            float lpL = 0.0f, lpR = 0.0f;
+            const float t = juce::jlimit(-1.0f, 1.0f, tiltAmt);
+            const float hiGain = 1.0f + juce::jmax(0.0f, t) * 2.2f;
+            const float loGain = 1.0f + juce::jmax(0.0f, -t) * 1.6f;
+            const float hiCut  = 1.0f - juce::jmax(0.0f, -t) * 0.55f;
+            const float loCut  = 1.0f - juce::jmax(0.0f, t) * 0.45f;
+
+            for (int i = 0; i < numSamples; ++i)
+            {
+                lpL = a * lpL + (1.0f - a) * outL[i];
+                lpR = a * lpR + (1.0f - a) * outR[i];
+                const float hiL = outL[i] - lpL;
+                const float hiR = outR[i] - lpR;
+                outL[i] = lpL * loGain * loCut + hiL * hiGain * hiCut;
+                outR[i] = lpR * loGain * loCut + hiR * hiGain * hiCut;
+            }
+        }
+
+        // Parseval ハイブリッド正規化 & モデル別トリム
+        float sumSqL = 0.0f, sumSqR = 0.0f;
+        float peakVal = 0.0f;
+        for (int i = 0; i < numSamples; ++i) {
+            float aL = std::abs(outL[i]);
+            float aR = std::abs(outR[i]);
+            sumSqL += outL[i] * outL[i];
+            sumSqR += outR[i] * outR[i];
+            if (aL > peakVal) peakVal = aL;
+            if (aR > peakVal) peakVal = aR;
+        }
+
+        float rms = std::sqrt(std::max(sumSqL, sumSqR) / static_cast<float>(numSamples));
+        if (rms > 1.0e-5f) {
+            const float kTargetRms = 0.045f * kAllModelTrims[safeModel];
+            float scale = kTargetRms / rms;
+            if (peakVal * scale > 0.95f) {
+                scale = 0.95f / peakVal;
+            }
+            for (int i = 0; i < numSamples; ++i) {
+                outL[i] *= scale;
+                outR[i] *= scale;
+            }
+        }
+
+        return tempIR;
     }
 };

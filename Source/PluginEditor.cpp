@@ -50,7 +50,7 @@ WavetableAudioProcessorEditor::WavetableAudioProcessorEditor(WavetableAudioProce
       matrixPanel(p.getAPVTS()),
       fxPanel(p.getAPVTS()),
       colorPanel(p),
-      dynPanel(p.getAPVTS()),
+      dynPanel(p, p.getAPVTS()),
       configPanel(p.getAPVTS()),
       browser(p.getAPVTS()),
       presetBrowser(juce::File::getSpecialLocation(juce::File::userDocumentsDirectory)
@@ -570,7 +570,7 @@ void WavetableAudioProcessorEditor::paint(juce::Graphics& g)
 
     g.setColour(WTColors::textDim);
     g.setFont(juce::Font(juce::FontOptions(11.0f)));
-    g.drawText("OTODESK  |  Polyphonic Wavetable Synthesizer V1.1.0B005", 22, 40, 520, 14,
+    g.drawText("OTODESK  |  Polyphonic Wavetable Synthesizer V1.1.0B006", 22, 40, 520, 14,
                juce::Justification::centredLeft);
 
     // 現在のウェーブテーブル名

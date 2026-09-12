@@ -20,6 +20,7 @@
 #include "ValueKnob.h"
 #include "GlowToggle.h"
 #include "ModDestSelector.h" // ★ Ver2.6: MATRIX の宛先ツリー
+#include "OttVisualizerComponent.h"
 
 // ==========================================
 // MAIN : WAVETABLE / MORPH / SUB / PERFORMANCE
@@ -416,15 +417,21 @@ private:
     ValueKnob mixK, irVolK, preHpK, postHpK, atkK, decK;
     juce::Label mixL, irVolL, preHpL, postHpL, atkL, decL;
 
-    // ★ Ver2.0: IR の音色整形
+    // ★ Ver2.0 & Ver2.7: IR の音色整形 & 物理音響
     ValueKnob tiltK, spreadK;
     juce::Label tiltL, spreadL;
+    ValueKnob waterK, sizzleK, metalK, cleanUpK;
+    juce::Label waterL, sizzleL, metalL, cleanUpL;
 
     // ★ Ver2.0: MASTER VOL は MAIN タブの GAIN に一本化したため削除
     juce::ComboBox arpWaveC, arpModeC, arpPitchC;
     juce::Label arpWaveL, arpModeL, arpPitchL;
     ValueKnob arpSpeedK, arpLevelK;
     juce::Label arpSpeedL, arpLevelL;
+    ValueKnob strumK, flourishK;
+    juce::Label strumL, flourishL;
+    std::unique_ptr<GlowToggle> arpSync;
+    juce::ComboBox arpBeatC; juce::Label arpBeatL;
 };
 
 // ==========================================
@@ -433,12 +440,17 @@ private:
 class DynPanel : public WTPanel
 {
 public:
-    explicit DynPanel(juce::AudioProcessorValueTreeState& vts);
+    DynPanel(WavetableAudioProcessor& p, juce::AudioProcessorValueTreeState& vts);
 
     void paint(juce::Graphics& g) override;
     void resized() override;
 
 private:
+    void panelTimerTick() override;
+
+    WavetableAudioProcessor& processor;
+    OttVisualizerComponent ottVisualizer;
+
     // OTT グローバル
     ValueKnob ottDepthK, ottTimeK, ottUpK, ottDownK, ottGateK, ottGainK;
     juce::Label ottDepthL, ottTimeL, ottUpL, ottDownL, ottGateL, ottGainL;
@@ -457,6 +469,10 @@ private:
     // Soothe
     ValueKnob sootheDepthK, sootheSelK, sootheShpK, sootheFocK;
     juce::Label sootheDepthL, sootheSelL, sootheShpL, sootheFocL;
+
+    // Soothe 16-band reduction curve
+    std::array<float, SootheResonance::kNumBands> smoothedSootheRed {};
+    bool sootheActive = false;
 
     // ★ Ver2.0: プリセットと個別 ON/OFF（COLOR とは独立して動作する）
     juce::TextButton ottPresetBtn { "PRESET" };

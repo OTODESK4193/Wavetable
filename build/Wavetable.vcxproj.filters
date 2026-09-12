@@ -13,6 +13,9 @@
     <ClCompile Include="D:\VST_Project\Wavetable\Source\GUI\DotScope.cpp">
       <Filter>Source Files</Filter>
     </ClCompile>
+    <ClCompile Include="D:\VST_Project\Wavetable\Source\GUI\OttVisualizerComponent.cpp">
+      <Filter>Source Files</Filter>
+    </ClCompile>
     <ClCompile Include="D:\VST_Project\Wavetable\Source\GUI\Panels.cpp">
       <Filter>Source Files</Filter>
     </ClCompile>
@@ -175,6 +178,9 @@
       <Filter>Header Files</Filter>
     </ClInclude>
     <ClInclude Include="D:\VST_Project\Wavetable\Source\GUI\DynVisual.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
+    <ClInclude Include="D:\VST_Project\Wavetable\Source\GUI\OttVisualizerComponent.h">
       <Filter>Header Files</Filter>
     </ClInclude>
     <ClInclude Include="D:\VST_Project\Wavetable\Source\GUI\FxPresets.h">

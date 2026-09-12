@@ -76,6 +76,8 @@ WavetableAudioProcessor::WavetableAudioProcessor()
     pColorPreHp = apvts.getRawParameterValue("color_pre_hp"); pColorPostHp = apvts.getRawParameterValue("color_post_hp");
     pColorAtk = apvts.getRawParameterValue("color_atk"); pColorDec = apvts.getRawParameterValue("color_dec");
     pColorTilt = apvts.getRawParameterValue("color_tilt"); pColorSpread = apvts.getRawParameterValue("color_spread");
+    pColorWater = apvts.getRawParameterValue("color_water"); pColorSizzle = apvts.getRawParameterValue("color_sizzle");
+    pColorMetal = apvts.getRawParameterValue("color_metal"); pColorCleanUp = apvts.getRawParameterValue("color_clean_up");
 
     pOttDepth = apvts.getRawParameterValue("ott_depth"); pOttTime = apvts.getRawParameterValue("ott_time");
     pOttUp = apvts.getRawParameterValue("ott_up"); pOttDown = apvts.getRawParameterValue("ott_down"); pOttGain = apvts.getRawParameterValue("ott_gain");
@@ -96,6 +98,8 @@ WavetableAudioProcessor::WavetableAudioProcessor()
 
     pArpWave = apvts.getRawParameterValue("arp_wave"); pArpMode = apvts.getRawParameterValue("arp_mode");
     pArpSpeed = apvts.getRawParameterValue("arp_speed"); pArpPitch = apvts.getRawParameterValue("arp_pitch"); pArpLevel = apvts.getRawParameterValue("arp_level");
+    pArpStrum = apvts.getRawParameterValue("arp_strum"); pArpFlourish = apvts.getRawParameterValue("arp_flourish");
+    pArpSync = apvts.getRawParameterValue("arp_sync"); pArpBeat = apvts.getRawParameterValue("arp_beat");
 
     pLimitOn = apvts.getRawParameterValue("limit_on");
     pLimitCeil = apvts.getRawParameterValue("limit_ceil");
@@ -401,10 +405,14 @@ juce::AudioProcessorValueTreeState::ParameterLayout WavetableAudioProcessor::cre
     params.push_back(std::make_unique<juce::AudioParameterFloat>("f_b_rel", "Flt B Rel", attRange, 0.3f));
 
     params.push_back(std::make_unique<juce::AudioParameterBool>("color_on", "Color On", false));
-    // ★ Ver2.0: 5=Metallic Bar / 6=Glass Shimmer / 7=Ring Sparkle を追加
-    params.push_back(std::make_unique<juce::AudioParameterInt>("color_type", "IR Type", 0, 7, 0));
+    // ★ Ver2.0 & Ver2.7: 0..20 (Colors 物理音響モデル 21種)
+    params.push_back(std::make_unique<juce::AudioParameterInt>("color_type", "IR Type", 0, 20, 0));
     params.push_back(std::make_unique<juce::AudioParameterFloat>("color_tilt", "IR Tilt", -1.0f, 1.0f, 0.0f));
     params.push_back(std::make_unique<juce::AudioParameterFloat>("color_spread", "IR Spread", 0.0f, 2.0f, 1.0f));
+    params.push_back(std::make_unique<juce::AudioParameterFloat>("color_water", "IR Water", 0.0f, 1.0f, 0.0f));
+    params.push_back(std::make_unique<juce::AudioParameterFloat>("color_sizzle", "IR Sizzle", 0.0f, 1.0f, 0.0f));
+    params.push_back(std::make_unique<juce::AudioParameterFloat>("color_metal", "IR Metal", 0.0f, 1.0f, 0.0f));
+    params.push_back(std::make_unique<juce::AudioParameterFloat>("color_clean_up", "IR Clean Up", 0.0f, 1.0f, 0.0f));
     params.push_back(std::make_unique<juce::AudioParameterFloat>("color_mix", "Color Mix", 0.0f, 1.0f, 0.5f));
     params.push_back(std::make_unique<juce::AudioParameterFloat>("color_ir_vol", "IR Vol", -24.0f, 24.0f, 0.0f));
     params.push_back(std::make_unique<juce::AudioParameterFloat>("color_pre_hp", "Pre HPF", 20.0f, 2000.0f, 150.0f));
@@ -449,10 +457,16 @@ juce::AudioProcessorValueTreeState::ParameterLayout WavetableAudioProcessor::cre
 
     auto speedRange = juce::NormalisableRange<float>(1.0f, 100.0f, 0.1f, 0.3f);
     params.push_back(std::make_unique<juce::AudioParameterInt>("arp_wave", "Arp Wave", 0, 4, 2));
-    params.push_back(std::make_unique<juce::AudioParameterInt>("arp_mode", "Arp Mode", 0, 3, 0));
+    // ★ Ver2.7: 0..9 (Up, Down, UpDown, Random, Spiral, Converge, Diverge, RandomWalk, Strum, Flourish)
+    params.push_back(std::make_unique<juce::AudioParameterInt>("arp_mode", "Arp Mode", 0, 9, 0));
     params.push_back(std::make_unique<juce::AudioParameterFloat>("arp_speed", "Arp Speed", speedRange, 20.0f));
     params.push_back(std::make_unique<juce::AudioParameterInt>("arp_pitch", "Arp Pitch", 0, 2, 1));
     params.push_back(std::make_unique<juce::AudioParameterFloat>("arp_level", "Arp Level", 0.0f, 1.0f, 0.0f));
+    params.push_back(std::make_unique<juce::AudioParameterFloat>("arp_strum", "Arp Strum", 0.0f, 1.0f, 0.0f));
+    params.push_back(std::make_unique<juce::AudioParameterFloat>("arp_flourish", "Arp Flourish", 0.0f, 1.0f, 0.0f));
+    params.push_back(std::make_unique<juce::AudioParameterBool>("arp_sync", "Arp Tempo Sync", false));
+    params.push_back(std::make_unique<juce::AudioParameterChoice>("arp_beat", "Arp Beat",
+        juce::StringArray{ "1/32", "1/16T", "1/16", "1/16D", "1/8", "1/8D", "1/4", "1/2", "1/1" }, 2));
 
     for (int i = 1; i <= 3; ++i) {
         juce::String pfx = "mod" + juce::String(i) + "_";
@@ -658,10 +672,14 @@ void WavetableAudioProcessor::setStateInformation(const void* data, int sizeInBy
             float dec = pColorDec->load(std::memory_order_relaxed);
             int type = (int)pColorType->load(std::memory_order_relaxed);
 
-            // ★ Ver2.0: 生成前に音色整形パラメータを反映
+            // ★ Ver2.0 & Ver2.7: 生成前に音色整形・物理パラメータを反映
             colorEngine.setToneShaping(pColorTilt->load(std::memory_order_relaxed),
                                        pColorSpread->load(std::memory_order_relaxed));
-            colorEngine.finishLearningAndGenerate(atk, dec, type);
+            colorEngine.setPhysicalAcoustics(pColorWater ? pColorWater->load(std::memory_order_relaxed) : 0.0f,
+                                             pColorSizzle ? pColorSizzle->load(std::memory_order_relaxed) : 0.0f,
+                                             pColorMetal ? pColorMetal->load(std::memory_order_relaxed) : 0.0f,
+                                             pColorCleanUp ? pColorCleanUp->load(std::memory_order_relaxed) : 0.0f);
+            colorEngine.finishLearningAndGenerate(atk, dec, type, isNonRealtime());
         }
         else {
             colorEngine.setLearnedNotes({});
@@ -1287,9 +1305,18 @@ void WavetableAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, juc
                                   advance(smColorPostHp, pColorPostHp->load()),
                                   advance(smColorMix, pColorMix->load()),
                                   advance(smColorIrVol, pColorIrVol->load()));
+        colorEngine.setPhysicalAcoustics(pColorWater ? pColorWater->load() : 0.0f,
+                                         pColorSizzle ? pColorSizzle->load() : 0.0f,
+                                         pColorMetal ? pColorMetal->load() : 0.0f,
+                                         pColorCleanUp ? pColorCleanUp->load() : 0.0f);
         colorEngine.processIR(buffer);
 
+        colorEngine.setBpm(currentBpm);
         colorEngine.setArpParameters((int)pArpWave->load(), (int)pArpMode->load(), pArpSpeed->load(), (int)pArpPitch->load(), pArpLevel->load());
+        colorEngine.setArpExtraControls(pArpStrum ? pArpStrum->load() : 0.0f,
+                                        pArpFlourish ? pArpFlourish->load() : 0.0f,
+                                        pArpSync ? (pArpSync->load() > 0.5f) : false,
+                                        pArpBeat ? (int)pArpBeat->load() : 2);
 
         // ★ ヒープ確保を排除: 事前確保済みバッファを再利用（try_lock でロック待ちも回避）
         if (midiNotesMutex.try_lock()) {
@@ -1298,7 +1325,6 @@ void WavetableAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, juc
         }
         if ((int)arpEnvScratch.size() < numSamples) arpEnvScratch.assign((size_t)numSamples, 1.0f);
         colorEngine.processArp(buffer, arpNotesScratch, arpEnvScratch.data());
-
     }
     else {
         // OFF 中もスムーザーをターゲットへ追従させ、ON にした瞬間の飛びを防ぐ

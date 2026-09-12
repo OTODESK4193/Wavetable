@@ -324,6 +324,8 @@ private:
     std::atomic<float>* pColorPreHp = nullptr; std::atomic<float>* pColorPostHp = nullptr;
     std::atomic<float>* pColorAtk = nullptr; std::atomic<float>* pColorDec = nullptr;
     std::atomic<float>* pColorTilt = nullptr; std::atomic<float>* pColorSpread = nullptr; // ★Ver2.0
+    std::atomic<float>* pColorWater = nullptr; std::atomic<float>* pColorSizzle = nullptr; // ★Ver2.7 (B006)
+    std::atomic<float>* pColorMetal = nullptr; std::atomic<float>* pColorCleanUp = nullptr;
     std::atomic<float>* pOttDepth = nullptr; std::atomic<float>* pOttTime = nullptr;
     std::atomic<float>* pOttUp = nullptr; std::atomic<float>* pOttDown = nullptr;
     std::atomic<float>* pOttGain = nullptr;
@@ -338,6 +340,8 @@ private:
     std::atomic<float>* pArpWave = nullptr; std::atomic<float>* pArpMode = nullptr;
     std::atomic<float>* pArpSpeed = nullptr; std::atomic<float>* pArpPitch = nullptr;
     std::atomic<float>* pArpLevel = nullptr;
+    std::atomic<float>* pArpStrum = nullptr; std::atomic<float>* pArpFlourish = nullptr; // ★Ver2.7 (B006)
+    std::atomic<float>* pArpSync = nullptr; std::atomic<float>* pArpBeat = nullptr;
 
     std::atomic<float>* pLimitOn = nullptr;
     std::atomic<float>* pLimitCeil = nullptr;

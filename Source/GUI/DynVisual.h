@@ -157,11 +157,11 @@ private:
     }
 
     // ------------------------------------------
-    // SOOTHE: 12 バンドのスペクトルと抑制量
+    // SOOTHE: 16 バンドのスペクトルと抑制量
     // ------------------------------------------
     void drawSoothe(juce::Graphics& g, juce::Rectangle<float> r)
     {
-        drawTitle(g, r, "SOOTHE   /   12-BAND", WTColors::accentColor);
+        drawTitle(g, r, "SOOTHE   /   16-BAND", WTColors::accentColor);
 
         auto plot = r.withTrimmedTop(18.0f).withTrimmedBottom(14.0f);
 
