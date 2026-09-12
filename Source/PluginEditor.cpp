@@ -58,6 +58,23 @@ WavetableAudioProcessorEditor::WavetableAudioProcessorEditor(WavetableAudioProce
       presetBrowser(juce::File::getSpecialLocation(juce::File::userDocumentsDirectory)
                         .getChildFile("WavetablePresets"))
 {
+    // Content Component の設定 (SPECTRA8 準拠: アスペクト比固定スケーリング 75%〜200%)
+    addAndMakeVisible(content);
+    content.onPaint = [this](juce::Graphics& g) { paintContent(g); };
+    content.onLayout = [this] { layoutContent(); };
+
+    constrainer.setFixedAspectRatio((double)kBaseW / (double)kBaseH);
+    constrainer.setSizeLimits(
+        static_cast<int>(kBaseW * 0.75), static_cast<int>(kBaseH * 0.75),
+        static_cast<int>(kBaseW * 2.00), static_cast<int>(kBaseH * 2.00));
+    setConstrainer(&constrainer);
+    setResizable(true, true);
+
+    const int savedW = audioProcessor.getSavedEditorWidth();
+    const int savedH = audioProcessor.getSavedEditorHeight();
+    setSize(juce::jlimit(static_cast<int>(kBaseW * 0.75), static_cast<int>(kBaseW * 2.00), savedW),
+            juce::jlimit(static_cast<int>(kBaseH * 0.75), static_cast<int>(kBaseH * 2.00), savedH));
+
     // --- カラーテーマの初期反映（LookAndFeel を貼る前に確定させる） ---
     lastThemeIndex = (int)audioProcessor.getAPVTS().getRawParameterValue("colorTheme")->load();
     WTColors::setTheme(lastThemeIndex);
@@ -69,7 +86,7 @@ WavetableAudioProcessorEditor::WavetableAudioProcessorEditor(WavetableAudioProce
     {
         b->setColour(juce::TextButton::buttonColourId, WTColors::knobTrack);
         b->setColour(juce::TextButton::textColourOffId, WTColors::text);
-        addAndMakeVisible(*b);
+        content.addAndMakeVisible(*b);
     }
 
     presetBrowseBtn.setButtonText(audioProcessor.lastSelectedPresetName.isEmpty()
@@ -80,9 +97,9 @@ WavetableAudioProcessorEditor::WavetableAudioProcessorEditor(WavetableAudioProce
     nextWaveBtn.onClick     = [this] { browser.selectNext(); };
     rndWaveBtn.onClick      = [this] { browser.selectRandom(); };
 
-    addAndMakeVisible(scope);
-    addChildComponent(filterCurve); // ★Ver2.0 (FILTER タブでのみ表示)
-    addChildComponent(dynVisual);   // ★Ver2.0 (DYN タブでのみ表示)
+    content.addAndMakeVisible(scope);
+    content.addChildComponent(filterCurve); // ★Ver2.0 (FILTER タブでのみ表示)
+    content.addChildComponent(dynVisual);   // ★Ver2.0 (DYN タブでのみ表示)
 
     // --- タブ ---
     for (int i = 0; i < kNumTabs; ++i)
@@ -90,21 +107,29 @@ WavetableAudioProcessorEditor::WavetableAudioProcessorEditor(WavetableAudioProce
         auto& b = tabButtons[(size_t)i];
         b.setButtonText(kTabNames[i]);
         b.onClick = [this, i] { setActiveTab((Tab)i); };
-        addAndMakeVisible(b);
+        content.addAndMakeVisible(b);
     }
 
-    addAndMakeVisible(mainPanel);
+    content.addAndMakeVisible(mainPanel);
     for (auto* c : std::initializer_list<juce::Component*>{
              &filterPanel, &lfoPanel, &msegPanel, &envPanel,
              &matrixPanel, &fxPanel, &arpPanel, &colorPanel, &dynPanel, &configPanel })
-        addChildComponent(*c);
+        content.addChildComponent(*c);
 
     arpPanel.setStepGetter([this] { return audioProcessor.getArpCurrentStep(); });
+
+    // スケーリング切り替えコールバック (Config パネルから呼出)
+    configPanel.onScaleRequested = [this](float scale)
+    {
+        const int newW = juce::roundToInt((float)kBaseW * scale);
+        const int newH = juce::roundToInt((float)kBaseH * scale);
+        setSize(newW, newH);
+    };
 
     setActiveTab(Tab::Main);
 
     // --- ウェーブテーブル・ブラウザ ---
-    addChildComponent(browser);
+    content.addChildComponent(browser);
     browser.setVisible(false);
     browser.onCloseRequested = [this]
     {
@@ -126,7 +151,7 @@ WavetableAudioProcessorEditor::WavetableAudioProcessorEditor(WavetableAudioProce
     };
 
     // --- プリセット・ブラウザ ---
-    addChildComponent(presetBrowser);
+    content.addChildComponent(presetBrowser);
     presetBrowser.setVisible(false);
 
     juce::Array<PresetBrowser::FactoryItem> factoryItems;
@@ -213,7 +238,7 @@ WavetableAudioProcessorEditor::WavetableAudioProcessorEditor(WavetableAudioProce
     themeBanner.setColour(juce::Label::textColourId, juce::Colours::white);
     themeBanner.setColour(juce::Label::outlineColourId, WTColors::mint.withAlpha(0.9f));
     themeBanner.setInterceptsMouseClicks(false, false);
-    addChildComponent(themeBanner);
+    content.addChildComponent(themeBanner);
 
     // 各パネルはメンバ初期化時（テーマ確定前）に構築されているため、ここで色を貼り直す
     applyTheme(lastThemeIndex, false);
@@ -232,7 +257,6 @@ WavetableAudioProcessorEditor::WavetableAudioProcessorEditor(WavetableAudioProce
     }
 
     startTimerHz(60);
-    setSize(1180, 800);
 }
 
 WavetableAudioProcessorEditor::~WavetableAudioProcessorEditor()
@@ -364,7 +388,7 @@ void WavetableAudioProcessorEditor::setActiveTab(Tab t)
     dynVisual.setVisible(showDyn);
     scope.setOutputVisible(!showCurve && !showDyn);
 
-    repaint(0, kTabY, getWidth(), kTabH + 8);
+    content.repaint(0, kTabY, kBaseW, kTabH + 8);
 }
 
 // ==============================================================================
@@ -440,7 +464,7 @@ void WavetableAudioProcessorEditor::timerCallback()
         if (wtName != lastWtName)
         {
             lastWtName = wtName;
-            repaint(540, 34, getWidth() - 560, 24);
+            content.repaint(540, 34, kBaseW - 560, 24);
         }
     }
 
@@ -453,7 +477,7 @@ void WavetableAudioProcessorEditor::timerCallback()
     }
 
     // --- 変調マトリクスの深度を集計（BassSynth と同一ロジック） ---
-    constexpr int kNumDests = 30; // ★Ver2.1: +FltA Vowel(27) / FltB Vowel(28) / FLT Mix(29)
+    constexpr int kNumDests = BassSynthVoice::kNumDests;
     float modMin[kNumDests] = { 0.0f };
     float modMax[kNumDests] = { 0.0f };
 
@@ -565,7 +589,10 @@ void WavetableAudioProcessorEditor::timerCallback()
 void WavetableAudioProcessorEditor::paint(juce::Graphics& g)
 {
     g.fillAll(WTColors::bg);
+}
 
+void WavetableAudioProcessorEditor::paintContent(juce::Graphics& g)
+{
     // --- ヘッダー ---
     g.setFont(juce::Font(juce::FontOptions(26.0f, juce::Font::bold)));
     juce::ColourGradient titleGrad(WTColors::mint, 20.0f, 20.0f,
@@ -576,13 +603,13 @@ void WavetableAudioProcessorEditor::paint(juce::Graphics& g)
 
     g.setColour(WTColors::textDim);
     g.setFont(juce::Font(juce::FontOptions(11.0f)));
-    g.drawText("OTODESK  |  Polyphonic Wavetable Synthesizer V1.1.0B014", 22, 40, 520, 14,
+    g.drawText("OTODESK  |  Polyphonic Wavetable Synthesizer V1.1.0B015", 22, 40, 520, 14,
                juce::Justification::centredLeft);
 
     // 現在のウェーブテーブル名
     g.setFont(juce::Font(juce::FontOptions(11.0f, juce::Font::bold)));
     g.setColour(WTColors::text.withAlpha(0.85f));
-    g.drawText("WT:  " + currentWavetableName(), 560, 40, getWidth() - 580, 16,
+    g.drawText("WT:  " + currentWavetableName(), 560, 40, kBaseW - 580, 16,
                juce::Justification::centredRight);
 
     // --- アクティブタブのアンダーライン ---
@@ -595,7 +622,15 @@ void WavetableAudioProcessorEditor::paint(juce::Graphics& g)
 // ==============================================================================
 void WavetableAudioProcessorEditor::resized()
 {
-    const int w = getWidth();
+    const float scale = juce::jmax(0.25f, (float)getWidth() / (float)kBaseW);
+    content.setTransform(juce::AffineTransform::scale(scale));
+    content.setBounds(0, 0, kBaseW, kBaseH);
+    audioProcessor.setSavedEditorSize(getWidth(), getHeight());
+}
+
+void WavetableAudioProcessorEditor::layoutContent()
+{
+    const int w = kBaseW;
 
     presetBrowseBtn.setBounds(560, 8, 300, 24);
     wtBrowseBtn    .setBounds(w - 300, 8, 104, 24);
@@ -612,7 +647,7 @@ void WavetableAudioProcessorEditor::resized()
     for (int i = 0; i < kNumTabs; ++i)
         tabButtons[(size_t)i].setBounds(20 + i * kTabStep, kTabY, kTabW, kTabH);
 
-    const auto panelBounds = juce::Rectangle<int>(0, kPanelY, w, getHeight() - kPanelY);
+    const auto panelBounds = juce::Rectangle<int>(0, kPanelY, w, kBaseH - kPanelY);
     mainPanel  .setBounds(panelBounds);
     filterPanel.setBounds(panelBounds);
     lfoPanel   .setBounds(panelBounds);

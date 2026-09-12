@@ -100,6 +100,15 @@ public:
     float getLiveModEnvValue(int i) const noexcept { return voiceManager.getLiveModEnvValue(i); }
     int   getLiveModEnvStage(int i) const noexcept { return voiceManager.getLiveModEnvStage(i); }
 
+    // ★ GUI スケーリング (SPECTRA8 準拠)
+    int getSavedEditorWidth() const noexcept { return savedEditorWidth; }
+    int getSavedEditorHeight() const noexcept { return savedEditorHeight; }
+    void setSavedEditorSize(int w, int h) noexcept
+    {
+        savedEditorWidth = w;
+        savedEditorHeight = h;
+    }
+
     // ★ Ver2.0: getActiveMidiNotes() は未使用かつ
     //   「オーディオスレッドが握るロックを GUI から奪う + vector のコピー」で
     //   リアルタイム性を損なうため削除した。Arp へは processBlock 内で
@@ -402,6 +411,10 @@ private:
     std::array<std::atomic<float>*, kNumMatrixSlots> pMatrixBip; // ★Ver2.0 レーン毎の極性
 
     juce::SmoothedValue<float> smoothedGain;
+
+    // ★ GUI スケーリング (SPECTRA8 準拠)
+    int savedEditorWidth{ 1180 };
+    int savedEditorHeight{ 800 };
 
     float lastOscFreq = -1.0f;
     int lastModeA = -1, lastModeB = -1, lastModeC = -1;

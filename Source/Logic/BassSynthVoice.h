@@ -113,8 +113,8 @@ struct VoiceParams {
 class BassSynthVoice
 {
 public:
-    // 変調宛先の総数 (0=None .. 29=FLT Mix(B))
-    static constexpr int kNumDests = 30;
+    // 変調宛先の総数 (0=None .. 47)
+    static constexpr int kNumDests = 48;
     // 変調ソースの総数 (0=None, 1-3=ModEnv, 4-6=LFO, 7-8=MSEG, 9=Vel, 10=Vel>n, 11=Trig.Ran)
     static constexpr int kNumSources = 12;
     // tempEnvBuffer で使用するレーン数
@@ -865,9 +865,13 @@ public:
                 oscillator.setMorphA(currentModeA, aA, sA);
                 oscillator.setMorphB(currentModeB, aB, sB);
                 oscillator.setMorphC(currentModeC, aC, sC);
+                if (destMods[46] != 0.0f || destMods[47] != 0.0f) {
+                    oscillator.setUnisonDetune(juce::jlimit(0.0f, 1.0f, smoothedDetune.getCurrentValue() + destMods[46]));
+                    oscillator.setStereoWidth(juce::jlimit(0.0f, 1.0f, smoothedWidth.getCurrentValue() + destMods[47]));
+                }
             }
             oscillator.setWavetableLevel(smoothedWtLevel.getNextValue());
-            oscillator.setSubVolume(smoothedSubVol.getNextValue());
+            oscillator.setSubVolume(juce::jlimit(0.0f, 1.0f, smoothedSubVol.getNextValue() + destMods[45]));
 
             // ピッチとグライド
             if (glideCoef > 0.0f) {
@@ -938,7 +942,8 @@ public:
                 float sL = oL, sR = oR, bL = subL, bR = subR;
                 if (dstOsc) shaper.processStereo(sL, sR, modDrive, modShpAmt, modRate, modBits, sL, sR);
                 if (dstSub) subShaper.processStereo(bL, bR, modDrive, modShpAmt, modRate, modBits, bL, bR);
-                filterAndMix(i, sL, sR, bL, bR, aVal, fValA, fValB,
+                const float gainMod = juce::jlimit(0.0f, 4.0f, 1.0f + destMods[13]);
+                filterAndMix(i, sL, sR, bL, bR, aVal * gainMod, fValA, fValB,
                              destMods[9], destMods[10], destMods[11], destMods[12],
                              modFormantA, combMixA, modFormantB, combMixB,
                              envAmtA, envAmtB, destMods[29]);
@@ -946,7 +951,7 @@ public:
             }
             else {
                 // ---- 分割パス: スペクトル系はブロック全体が揃ってから FFT する ----
-                env[0][i]  = aVal;
+                env[0][i]  = aVal * juce::jlimit(0.0f, 4.0f, 1.0f + destMods[13]);
                 env[1][i]  = fValA;
                 env[2][i]  = fValB;
                 env[3][i]  = destMods[9];

@@ -1275,26 +1275,31 @@ juce::StringArray MatrixPanel::destNames()
 {
     return { "None", "WT: Position", "WT: FM Amt", "WT: MorphA Amt", "WT: MorphA Shf",
              "WT: MorphB Amt", "WT: MorphB Shf", "WT: MorphC Amt", "WT: MorphC Shf",
-             "FLT A: Cutoff", "FLT A: Reso", "FLT B: Cutoff", "FLT B: Reso", "PRF: Gain (無効)",  // ★ Ver2.6: 13 は欠番（未配線）
+             "FLT A: Cutoff", "FLT A: Reso", "FLT B: Cutoff", "FLT B: Reso", "PRF: Gain",
              "WT: Pitch", "DIST: Drive", "DIST: Shaper Amt", "DIST: Rate", "DIST: Bits",
              "COLOR: Mix", "LFO 1: Rate", "LFO 2: Rate", "LFO 3: Rate",
              "PRF: M.Pitch", "WT: P.Decay", "WT: P.Time", "WT: FM Ratio",
-             "FLT A: Vowel", "FLT B: Vowel",   // ★Ver2.0 (27, 28)
-             "FLT: Mix (B)" };                 // ★Ver2.1 (29)
+             "FLT A: Vowel", "FLT B: Vowel",
+             "FLT: Mix (B)",
+             // ★ Ver2.8: 新規拡張変調宛先 (30..47)
+             "ARP: Gate", "ARP: Swing", "ARP: Euclid Hits", "ARP: Rate Free",
+             "CHO: Mix", "CHO: Depth", "DLY: Mix", "DLY: Feedback",
+             "REV: Mix", "REV: Size", "REV: Decay",
+             "AMP: Drive", "AMP: Mix",
+             "OTT: Depth", "SOOTHE: Depth",
+             "SUB: Vol", "OSC: Detune", "OSC: Width" };
 }
 
 // ==========================================================================
-// ★ Ver2.6: DESTINATION を系統別のツリー（サブメニュー）で選ぶ
+// ★ Ver2.8: DESTINATION を系統別のツリー（サブメニュー）で選ぶ
 //
-//   宛先が 30 個あり、従来の 1 列 ComboBox では目的の項目を探すのが大変だった。
 //   PicoSampler の ModDestSelector と同じ方式で、クリックすると
-//     OSC / MORPH / FILTER / DIST / COLOR / LFO / MASTER
+//     OSC / MORPH / FILTER / DIST / COLOR / LFO / MASTER / ARP / FX / DYNAMICS
 //   に分類されたツリーが開くようにする。
 //
 //   ★ itemID は「宛先番号 + 1」。0 は PopupMenu の
 //     「何も選ばずに閉じた」を表す予約値なので使えないため。
-//   ★ パラメータの番号（0..29）は一切変えていないので、
-//     既存プリセットとの互換性は完全に保たれる。
+//   ★ 既存パラメータ番号（0..29）は完全不変で、既存プリセットとの互換性は完全に保たれる。
 // ==========================================================================
 juce::PopupMenu MatrixPanel::buildDestMenu(int currentDest) const
 {
@@ -1314,7 +1319,7 @@ juce::PopupMenu MatrixPanel::buildDestMenu(int currentDest) const
     add(menu, 0); // None
     menu.addSeparator();
 
-    {   // ---- OSC（音程・FM 系）----
+    {   // ---- OSC（音程・FM・基本オシレータ系）----
         juce::PopupMenu sub;
         add(sub, 1);   // WT: Position
         add(sub, 14);  // WT: Pitch
@@ -1323,6 +1328,10 @@ juce::PopupMenu MatrixPanel::buildDestMenu(int currentDest) const
         sub.addSeparator();
         add(sub, 2);   // WT: FM Amt
         add(sub, 26);  // WT: FM Ratio
+        sub.addSeparator();
+        add(sub, 46);  // OSC: Detune
+        add(sub, 47);  // OSC: Width
+        add(sub, 45);  // SUB: Vol
         menu.addSubMenu("OSC", sub);
     }
     {   // ---- MORPH（A/B/C を更に入れ子にする）----
@@ -1372,13 +1381,53 @@ juce::PopupMenu MatrixPanel::buildDestMenu(int currentDest) const
         menu.addSubMenu("LFO", sub);
     }
     {   // ---- MASTER / PERFORMANCE ----
-        //  ★ Ver2.6: 宛先 13「PRF: Gain」はメニューから外した。
-        //    destMods[13] はどこからも読まれておらず、選んでも音がまったく
-        //    変わらない（リング表示だけ動くので余計に紛らわしい状態だった）。
-        //    宛先番号を詰めると既存プリセットが壊れるため、番号 13 は欠番のまま残す。
         juce::PopupMenu sub;
         add(sub, 23); // PRF: M.Pitch
+        add(sub, 13); // PRF: Gain (復活)
         menu.addSubMenu("MASTER", sub);
+    }
+    {   // ---- ARP（新機能アルペジエイター）----
+        juce::PopupMenu sub;
+        add(sub, 30); // ARP: Gate
+        add(sub, 31); // ARP: Swing
+        add(sub, 32); // ARP: Euclid Hits
+        add(sub, 33); // ARP: Rate Free
+        menu.addSubMenu("ARP", sub);
+    }
+    {   // ---- FX（空間・エフェクト系）----
+        juce::PopupMenu sub;
+        {
+            juce::PopupMenu s2;
+            add(s2, 34); // CHO: Mix
+            add(s2, 35); // CHO: Depth
+            sub.addSubMenu("Chorus", s2);
+        }
+        {
+            juce::PopupMenu s2;
+            add(s2, 36); // DLY: Mix
+            add(s2, 37); // DLY: Feedback
+            sub.addSubMenu("Delay", s2);
+        }
+        {
+            juce::PopupMenu s2;
+            add(s2, 38); // REV: Mix
+            add(s2, 39); // REV: Size
+            add(s2, 40); // REV: Decay
+            sub.addSubMenu("Reverb", s2);
+        }
+        {
+            juce::PopupMenu s2;
+            add(s2, 41); // AMP: Drive
+            add(s2, 42); // AMP: Mix
+            sub.addSubMenu("Amp", s2);
+        }
+        menu.addSubMenu("FX", sub);
+    }
+    {   // ---- DYNAMICS（OTT / Soothe）----
+        juce::PopupMenu sub;
+        add(sub, 43); // OTT: Depth
+        add(sub, 44); // SOOTHE: Depth
+        menu.addSubMenu("DYNAMICS", sub);
     }
 
     return menu;
@@ -2236,6 +2285,24 @@ ConfigPanel::ConfigPanel(juce::AudioProcessorValueTreeState& vts) : WTPanel(vts)
     addAndMakeVisible(scaleSelector);
 
     addCombo(themeC, themeL, "COLOR THEME", WTColors::getThemeNames(), "colorTheme");
+
+    // ★ GUI スケーリングボタン
+    scaleLabel.setText("GUI SCALE", juce::dontSendNotification);
+    scaleLabel.setFont(juce::Font(juce::FontOptions(10.0f, juce::Font::bold)));
+    scaleLabel.setColour(juce::Label::textColourId, WTColors::textDim);
+    scaleLabel.setJustificationType(juce::Justification::centred);
+    addAndMakeVisible(scaleLabel);
+
+    const float scaleValues[5] = { 0.75f, 1.00f, 1.25f, 1.50f, 2.00f };
+    for (size_t i = 0; i < 5; ++i)
+    {
+        auto& btn = scaleButtons[i];
+        btn.setColour(juce::TextButton::buttonColourId, WTColors::knobTrack);
+        btn.setColour(juce::TextButton::textColourOffId, WTColors::text);
+        const float s = scaleValues[i];
+        btn.onClick = [this, s] { if (onScaleRequested) onScaleRequested(s); };
+        addAndMakeVisible(btn);
+    }
 }
 
 // ★ Ver2.0: 選択中の Key + Scale の構成音を表示する
@@ -2281,7 +2348,7 @@ void ConfigPanel::paint(juce::Graphics& g)
     drawSection(g, "PITCH BEND", 490, 6, 190, WTColors::accentMaster);
     drawSection(g, "OVERSAMPLING", 700, 6, 180, WTColors::accentMaster);
     drawSection(g, "MASTER PITCH  /  SCALE QUANTIZE", 20, 132, 620, WTColors::accentMaster);
-    drawSection(g, "APPEARANCE", 700, 132, 400, WTColors::accentMaster);
+    drawSection(g, "APPEARANCE & SCALE", 700, 132, 440, WTColors::accentMaster);
 
     // ★ Ver2.0: 選択中スケールの構成音
     g.setColour(WTColors::textDim.withAlpha(0.8f));
@@ -2438,7 +2505,12 @@ void ConfigPanel::resized()
     scaleTypeL.setBounds(282, 134, 220, 16);
     scaleSelector.setBounds(282, 152, 220, 22);
 
-    placeCombo(themeL, themeC, 700, 152, 200);
+    placeCombo(themeL, themeC, 700, 152, 190);
+
+    scaleLabel.setBounds(910, 134, 230, 16);
+    const int btnW = 42, btnH = 22, gap = 4;
+    for (int i = 0; i < 5; ++i)
+        scaleButtons[(size_t)i].setBounds(910 + i * (btnW + gap), 152, btnW, btnH);
 }
 
 void ConfigPanel::applyModRings(const float* mn, const float* mx, const float* lv)

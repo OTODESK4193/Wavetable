@@ -490,6 +490,9 @@ public:
     void resized() override;
     void applyModRings(const float* minD, const float* maxD, const float* live);
 
+    // ★ GUI スケーリング (SPECTRA8 準拠)
+    std::function<void(float scale)> onScaleRequested;
+
 private:
     void drawSignalFlow(juce::Graphics& g, juce::Rectangle<int> area) const; // ★ Ver2.2c
 
@@ -509,6 +512,15 @@ private:
     juce::String scaleNotesText;
     int lastScaleKey = -1, lastScaleType = -1;
     int lastFlowBits = -1; // ★ Ver2.2e フロー図の再描画判定
-
     juce::ComboBox themeC; juce::Label themeL;
+
+    // ★ GUI スケーリング (SPECTRA8 準拠)
+    std::array<juce::TextButton, 5> scaleButtons {
+        juce::TextButton{ "75%" },
+        juce::TextButton{ "100%" },
+        juce::TextButton{ "125%" },
+        juce::TextButton{ "150%" },
+        juce::TextButton{ "200%" }
+    };
+    juce::Label scaleLabel;
 };

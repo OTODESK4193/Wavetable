@@ -45,6 +45,24 @@ private:
 
     WavetableAudioProcessor& audioProcessor;
 
+    // ---- リサイズ対応 (SPECTRA8 準拠: アスペクト比固定スケーリング) ----
+    static constexpr int kBaseW = 1180;
+    static constexpr int kBaseH = 800;
+
+    struct ContentComponent : public juce::Component
+    {
+        std::function<void(juce::Graphics&)> onPaint;
+        std::function<void()> onLayout;
+        void paint(juce::Graphics& g) override { if (onPaint) onPaint(g); }
+        void resized() override { if (onLayout) onLayout(); }
+    };
+
+    ContentComponent content;
+    juce::ComponentBoundsConstrainer constrainer;
+
+    void paintContent(juce::Graphics& g);
+    void layoutContent();
+
     ArcDialLookAndFeel lnf;
 
     // --- ヘッダー ---

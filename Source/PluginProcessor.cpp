@@ -599,7 +599,7 @@ juce::AudioProcessorValueTreeState::ParameterLayout WavetableAudioProcessor::cre
         juce::String sIdx = juce::String(i);
         juce::String nm = "Slot " + juce::String(i + 1) + " ";
         params.push_back(std::make_unique<juce::AudioParameterInt>("matrix_src_" + sIdx, nm + "Src", 0, 11, 0));
-        params.push_back(std::make_unique<juce::AudioParameterInt>("matrix_dest_" + sIdx, nm + "Dest", 0, 29, 0));
+        params.push_back(std::make_unique<juce::AudioParameterInt>("matrix_dest_" + sIdx, nm + "Dest", 0, 47, 0));
         params.push_back(std::make_unique<juce::AudioParameterFloat>("matrix_amt_" + sIdx, nm + "Amt", -1.0f, 1.0f, 0.0f));
         params.push_back(std::make_unique<juce::AudioParameterBool>("matrix_bip_" + sIdx, nm + "Bipolar", true));
     }
@@ -663,6 +663,9 @@ void WavetableAudioProcessor::getStateInformation(juce::MemoryBlock& destData)
         xml->setAttribute("ColorChord", serializeChord(colorEngine.getLearnedNotes()));
         xml->setAttribute("mseg0_data", serializeMsegState(msegStates[0]));
         xml->setAttribute("mseg1_data", serializeMsegState(msegStates[1]));
+
+        xml->setAttribute("editorWidth", savedEditorWidth);
+        xml->setAttribute("editorHeight", savedEditorHeight);
 
         // ★ 変更：プリセットの「名前」を保存する
         xml->setAttribute("SelectedPresetName", lastSelectedPresetName);
@@ -765,6 +768,12 @@ void WavetableAudioProcessor::setStateInformation(const void* data, int sizeInBy
 
         // ★ 変更：プリセットの「名前」を復元する
         lastSelectedPresetName = xmlState->getStringAttribute("SelectedPresetName", "Init");
+
+        // ★ GUI スケーリングサイズ復元
+        if (xmlState->hasAttribute("editorWidth"))
+            savedEditorWidth = xmlState->getIntAttribute("editorWidth", 1180);
+        if (xmlState->hasAttribute("editorHeight"))
+            savedEditorHeight = xmlState->getIntAttribute("editorHeight", 800);
 
         presetLoadedFlag.store(true);
     }
@@ -1290,13 +1299,18 @@ void WavetableAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, juc
         arpParams.sync = pMainArpSync ? (pMainArpSync->load(std::memory_order_relaxed) > 0.5f) : true;
         arpParams.pattern = pMainArpPattern ? juce::jlimit(0, 24, (int)pMainArpPattern->load(std::memory_order_relaxed)) : 0;
         arpParams.rateSync = pMainArpBeat ? juce::jlimit(0, 12, (int)pMainArpBeat->load(std::memory_order_relaxed)) : 9;
-        arpParams.rateFreeHz = pMainArpRateFree ? pMainArpRateFree->load(std::memory_order_relaxed) : 8.0f;
+        const float modArpGate = voiceManager.getLiveDestMod(30);
+        const float modArpSwing = voiceManager.getLiveDestMod(31);
+        const float modArpHits = voiceManager.getLiveDestMod(32);
+        const float modArpRate = voiceManager.getLiveDestMod(33);
+
+        arpParams.rateFreeHz = pMainArpRateFree ? juce::jlimit(1.0f, 30.0f, pMainArpRateFree->load(std::memory_order_relaxed) + modArpRate * 15.0f) : 8.0f;
         arpParams.octaves = pMainArpOctaves ? juce::jlimit(1, 4, (int)pMainArpOctaves->load(std::memory_order_relaxed)) : 1;
         arpParams.offset = pMainArpOffset ? juce::jlimit(-12, 12, (int)pMainArpOffset->load(std::memory_order_relaxed)) : 0;
         arpParams.repeat = pMainArpRepeat ? juce::jlimit(1, 4, (int)pMainArpRepeat->load(std::memory_order_relaxed)) : 1;
         arpParams.accent = pMainArpAccent ? pMainArpAccent->load(std::memory_order_relaxed) : 0.0f;
-        arpParams.swing = pMainArpSwing ? pMainArpSwing->load(std::memory_order_relaxed) : 0.0f;
-        arpParams.gatePct = pMainArpGate ? pMainArpGate->load(std::memory_order_relaxed) : 0.8f;
+        arpParams.swing = pMainArpSwing ? juce::jlimit(0.0f, 0.75f, pMainArpSwing->load(std::memory_order_relaxed) + modArpSwing) : 0.0f;
+        arpParams.gatePct = pMainArpGate ? juce::jlimit(0.05f, 1.0f, pMainArpGate->load(std::memory_order_relaxed) + modArpGate) : 0.8f;
         arpParams.scaleEnable = pScaleOn ? (pScaleOn->load(std::memory_order_relaxed) > 0.5f) : false;
         arpParams.key = pScaleKey ? juce::jlimit(0, 11, (int)pScaleKey->load(std::memory_order_relaxed)) : 0;
         arpParams.scale = pScaleType ? juce::jlimit(0, 81, (int)pScaleType->load(std::memory_order_relaxed)) : 0;
@@ -1306,7 +1320,7 @@ void WavetableAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, juc
 
         arpParams.euclidEnable = pMainArpEuclidOn ? (pMainArpEuclidOn->load(std::memory_order_relaxed) > 0.5f) : false;
         arpParams.euclidSteps = pMainArpEuclidSteps ? juce::jlimit(1, 16, (int)pMainArpEuclidSteps->load(std::memory_order_relaxed)) : 16;
-        arpParams.euclidHits = pMainArpEuclidHits ? juce::jlimit(1, 16, (int)pMainArpEuclidHits->load(std::memory_order_relaxed)) : 4;
+        arpParams.euclidHits = pMainArpEuclidHits ? juce::jlimit(1, 16, (int)std::round(pMainArpEuclidHits->load(std::memory_order_relaxed) + modArpHits * 8.0f)) : 4;
         arpParams.euclidOffset = pMainArpEuclidOffset ? juce::jlimit(0, 15, (int)pMainArpEuclidOffset->load(std::memory_order_relaxed)) : 0;
 
         arpParams.humanizeVel = pMainArpHumanVel ? pMainArpHumanVel->load(std::memory_order_relaxed) : 0.0f;
@@ -1448,6 +1462,8 @@ void WavetableAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, juc
 
     // グローバルエフェクト
     if (pColorOn->load() > 0.5f) {
+        colorEngine.setToneShaping(pColorTilt ? pColorTilt->load(std::memory_order_relaxed) : 0.0f,
+                                   pColorSpread ? pColorSpread->load(std::memory_order_relaxed) : 1.0f);
         colorEngine.setParameters(advance(smColorPreHp, pColorPreHp->load()),
                                   advance(smColorPostHp, pColorPostHp->load()),
                                   advance(smColorMix, pColorMix->load()),
@@ -1491,7 +1507,7 @@ void WavetableAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, juc
         if (ottOn)
         {
             OttMultiband::Params op;
-            op.depth       = pOttDepth->load();
+            op.depth       = juce::jlimit(0.0f, 1.0f, pOttDepth->load() + voiceManager.getLiveDestMod(43));
             op.time        = pOttTime->load();
             op.masterUp    = pOttUp->load();
             op.masterDown  = pOttDown->load();
@@ -1508,7 +1524,8 @@ void WavetableAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, juc
         }
 
         // Soothe は OFF のとき depth=0 を渡してフィルタバンクごと停止させる
-        colorEngine.setSootheParameters(sootheOn ? pSootheDepth->load() : 0.0f,
+        const float liveSthDepth = juce::jlimit(0.0f, 1.0f, pSootheDepth->load() + voiceManager.getLiveDestMod(44));
+        colorEngine.setSootheParameters(sootheOn ? liveSthDepth : 0.0f,
                                         pSootheSelectivity->load(),
                                         pSootheSharpness->load(),
                                         pSootheFocus->load());
@@ -1527,31 +1544,31 @@ void WavetableAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, juc
         }
     }
 
-    // スムーザーを一括 advance（OFF時も現在値に追従してON時のポップノイズを防止）
-    const float choMixVal   = advance(smChoMix, pChoMix->load());
-    const float choDepthVal = advance(smChoDepth, pChoDepth->load());
+    // スムーザーを一括 advance + ModMatrix 変調を適用（OFF時も現在値に追従してON時のポップノイズを防止）
+    const float choMixVal   = juce::jlimit(0.0f, 1.0f, advance(smChoMix, pChoMix->load()) + voiceManager.getLiveDestMod(34));
+    const float choDepthVal = juce::jlimit(0.0f, 1.0f, advance(smChoDepth, pChoDepth->load()) + voiceManager.getLiveDestMod(35));
     const float choSpeedVal = advance(smChoSpeed, pChoSpeed->load());
     const float choWidthVal = advance(smChoWidth, pChoWidth ? pChoWidth->load() : 1.0f);
     const float choToneVal  = advance(smChoTone, pChoTone ? pChoTone->load() : 0.5f);
 
     const float dlyTimeVal  = advance(smDlyTime, pDlyTime->load());
-    const float dlyFbVal    = advance(smDlyFb, pDlyFb->load());
-    const float dlyMixVal   = advance(smDlyMix, pDlyMix->load());
+    const float dlyFbVal    = juce::jlimit(0.0f, 0.95f, advance(smDlyFb, pDlyFb->load()) + voiceManager.getLiveDestMod(37));
+    const float dlyMixVal   = juce::jlimit(0.0f, 1.0f, advance(smDlyMix, pDlyMix->load()) + voiceManager.getLiveDestMod(36));
     const float dlyDampVal  = advance(smDlyDamp, pDlyDamp->load());
     const float dlyDuckVal  = advance(smDlyDuck, pDlyDuck ? pDlyDuck->load() : 0.5f);
     const int   dlySyncVal  = pDlySync ? (int)pDlySync->load() : 0;
     const bool  dlyPingVal  = pDlyPing->load() > 0.5f;
 
-    const float revMixVal   = advance(smRevMix, pRevMix->load());
-    const float revSizeVal  = advance(smRevSize, pRevSize->load());
+    const float revMixVal   = juce::jlimit(0.0f, 1.0f, advance(smRevMix, pRevMix->load()) + voiceManager.getLiveDestMod(38));
+    const float revSizeVal  = juce::jlimit(0.0f, 1.0f, advance(smRevSize, pRevSize->load()) + voiceManager.getLiveDestMod(39));
     const float revWidthVal = advance(smRevWidth, pRevWidth->load());
-    const float revDecayVal = advance(smRevDecay, pRevDecay->load());
+    const float revDecayVal = juce::jlimit(0.0f, 1.0f, advance(smRevDecay, pRevDecay->load()) + voiceManager.getLiveDestMod(40));
     const float revDampVal  = advance(smRevDamp, pRevDamp ? pRevDamp->load() : 0.3f);
     const float revPreVal   = advance(smRevPreDelay, pRevPreDelay ? pRevPreDelay->load() : 0.01f);
 
     const int   ampTypeVal  = (int)pAmpType->load();
-    const float ampDriveVal = advance(smAmpDrive, pAmpDrive->load());
-    const float ampMixVal   = advance(smAmpMix, pAmpMix->load());
+    const float ampDriveVal = juce::jlimit(0.0f, 1.0f, advance(smAmpDrive, pAmpDrive->load()) + voiceManager.getLiveDestMod(41));
+    const float ampMixVal   = juce::jlimit(0.0f, 1.0f, advance(smAmpMix, pAmpMix->load()) + voiceManager.getLiveDestMod(42));
     const float ampToneVal  = advance(smAmpTone, pAmpTone ? pAmpTone->load() : 0.5f);
     const float ampPresVal  = advance(smAmpPresence, pAmpPresence ? pAmpPresence->load() : 0.5f);
 
