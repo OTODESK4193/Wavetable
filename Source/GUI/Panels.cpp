@@ -2226,11 +2226,14 @@ ConfigPanel::ConfigPanel(juce::AudioProcessorValueTreeState& vts) : WTPanel(vts)
     addCombo(scaleKeyC, scaleKeyL, "KEY",
              { "C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B" }, "scale_key");
 
-    {
-        juce::StringArray scaleNames;
-        for (const auto& s : ScaleQuantizer::getScales()) scaleNames.add(s.name);
-        addCombo(scaleTypeC, scaleTypeL, "SCALE", scaleNames, "scale_type");
-    }
+    scaleTypeL.setText("SCALE", juce::dontSendNotification);
+    scaleTypeL.setFont(juce::Font(juce::FontOptions(10.0f, juce::Font::bold)));
+    scaleTypeL.setColour(juce::Label::textColourId, WTColors::textDim);
+    scaleTypeL.setJustificationType(juce::Justification::centred);
+    addAndMakeVisible(scaleTypeL);
+
+    scaleSelector.bindTo(apvts, "scale_type");
+    addAndMakeVisible(scaleSelector);
 
     addCombo(themeC, themeL, "COLOR THEME", WTColors::getThemeNames(), "colorTheme");
 }
@@ -2432,7 +2435,8 @@ void ConfigPanel::resized()
     // ★ Ver2.0: スケール量子化
     scaleOn->setBounds(20, 158, 150, 26);
     placeCombo(scaleKeyL,  scaleKeyC,  186, 152, 80);
-    placeCombo(scaleTypeL, scaleTypeC, 282, 152, 220);
+    scaleTypeL.setBounds(282, 134, 220, 16);
+    scaleSelector.setBounds(282, 152, 220, 22);
 
     placeCombo(themeL, themeC, 700, 152, 200);
 }

@@ -386,6 +386,8 @@ if %errorlevel% neq 0 goto :VCEnd</Command>
     <ClInclude Include="D:\VST_Project\Wavetable\Source\DSP\SimpleReverb.h" />
     <ClInclude Include="D:\VST_Project\Wavetable\Source\DSP\AmpSim.h" />
     <ClInclude Include="D:\VST_Project\Wavetable\Source\DSP\DynamicsEngine.h" />
+    <ClInclude Include="D:\VST_Project\Wavetable\Source\DSP\Arpeggiator.h" />
+    <ClCompile Include="D:\VST_Project\Wavetable\Source\DSP\Arpeggiator.cpp" />
     <ClInclude Include="D:\VST_Project\Wavetable\Source\Logic\BassSynthVoice.h" />
     <ClInclude Include="D:\VST_Project\Wavetable\Source\Logic\PolyVoiceManager.h" />
     <ClInclude Include="D:\VST_Project\Wavetable\Source\Logic\MonoVoiceManager.h" />
@@ -410,6 +412,9 @@ if %errorlevel% neq 0 goto :VCEnd</Command>
     <ClInclude Include="D:\VST_Project\Wavetable\Source\GUI\FxPresets.h" />
     <ClInclude Include="D:\VST_Project\Wavetable\Source\GUI\Panels.h" />
     <ClCompile Include="D:\VST_Project\Wavetable\Source\GUI\Panels.cpp" />
+    <ClInclude Include="D:\VST_Project\Wavetable\Source\GUI\ScaleSelector.h" />
+    <ClInclude Include="D:\VST_Project\Wavetable\Source\GUI\ArpPanel.h" />
+    <ClCompile Include="D:\VST_Project\Wavetable\Source\GUI\ArpPanel.cpp" />
     <ClInclude Include="D:\VST_Project\Wavetable\Source\UI\WavetableBrowser.h" />
     <ClInclude Include="D:\VST_Project\Wavetable\Source\UI\PresetBrowser.h" />
     <ClInclude Include="D:\VST_Project\Wavetable\build\Wavetable_artefacts\JuceLibraryCode\JuceHeader.h" />

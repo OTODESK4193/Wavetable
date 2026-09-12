@@ -142,6 +142,34 @@ WavetableAudioProcessor::WavetableAudioProcessor()
     pMaxVoices = apvts.getRawParameterValue("max_voices");
     pColorTheme = apvts.getRawParameterValue("colorTheme");
 
+    // ★ 新設: 最強アルペジエイター (Advanced Arpeggiator)
+    pMainArpOn = apvts.getRawParameterValue("arp_on");
+    pMainArpLatch = apvts.getRawParameterValue("arp_latch");
+    pMainArpSync = apvts.getRawParameterValue("arp_sync");
+    pMainArpPattern = apvts.getRawParameterValue("arp_pattern");
+    pMainArpBeat = apvts.getRawParameterValue("arp_beat");
+    pMainArpRateFree = apvts.getRawParameterValue("arp_rate_free");
+    pMainArpGate = apvts.getRawParameterValue("arp_gate");
+    pMainArpSwing = apvts.getRawParameterValue("arp_swing");
+    pMainArpOctaves = apvts.getRawParameterValue("arp_octaves");
+    pMainArpOffset = apvts.getRawParameterValue("arp_offset");
+    pMainArpRepeat = apvts.getRawParameterValue("arp_repeat");
+    pMainArpAccent = apvts.getRawParameterValue("arp_accent");
+    pMainArpEuclidOn = apvts.getRawParameterValue("arp_euclid_on");
+    pMainArpEuclidSteps = apvts.getRawParameterValue("arp_euclid_steps");
+    pMainArpEuclidHits = apvts.getRawParameterValue("arp_euclid_hits");
+    pMainArpEuclidOffset = apvts.getRawParameterValue("arp_euclid_offset");
+    pMainArpHumanVel = apvts.getRawParameterValue("arp_human_vel");
+    pMainArpHumanTime = apvts.getRawParameterValue("arp_human_time");
+    pMainArpStepOn = apvts.getRawParameterValue("arp_step_on");
+    for (int i = 0; i < 16; ++i) {
+        juce::String sIdx = juce::String(i);
+        pMainArpStepVel[(size_t)i] = apvts.getRawParameterValue("arp_step_vel_" + sIdx);
+        pMainArpStepGate[(size_t)i] = apvts.getRawParameterValue("arp_step_gate_" + sIdx);
+        pMainArpStepAct[(size_t)i] = apvts.getRawParameterValue("arp_step_act_" + sIdx);
+        pMainArpStepTie[(size_t)i] = apvts.getRawParameterValue("arp_step_tie_" + sIdx);
+    }
+
     for (int i = 0; i < kNumMatrixSlots; ++i) {
         const juce::String si = juce::String(i);
         pMatrixSrc[i]  = apvts.getRawParameterValue("matrix_src_" + si);
@@ -581,6 +609,39 @@ juce::AudioProcessorValueTreeState::ParameterLayout WavetableAudioProcessor::cre
     // ★ 表示専用: カラーテーマ（オーディオ処理には一切関与しない）
     params.push_back(std::make_unique<juce::AudioParameterInt>("colorTheme", "Color Theme", 0, 9, 0));
 
+    // ==========================================================================
+    // ★ 新設: 最強アルペジエイター (Advanced Arpeggiator)
+    // ==========================================================================
+    params.push_back(std::make_unique<juce::AudioParameterBool>("arp_on", "Arp On", false));
+    params.push_back(std::make_unique<juce::AudioParameterBool>("arp_latch", "Arp Latch", false));
+    params.push_back(std::make_unique<juce::AudioParameterBool>("arp_sync", "Arp Sync", true));
+    params.push_back(std::make_unique<juce::AudioParameterInt>("arp_pattern", "Arp Pattern", 0, 12, 0));
+    params.push_back(std::make_unique<juce::AudioParameterInt>("arp_beat", "Arp Beat", 0, 12, 6)); // 1/16
+    params.push_back(std::make_unique<juce::AudioParameterFloat>("arp_rate_free", "Arp Rate Free", 1.0f, 30.0f, 8.0f));
+    params.push_back(std::make_unique<juce::AudioParameterFloat>("arp_gate", "Arp Gate", 0.1f, 1.0f, 0.8f));
+    params.push_back(std::make_unique<juce::AudioParameterFloat>("arp_swing", "Arp Swing", 0.0f, 0.75f, 0.0f));
+    params.push_back(std::make_unique<juce::AudioParameterInt>("arp_octaves", "Arp Octaves", 1, 4, 1));
+    params.push_back(std::make_unique<juce::AudioParameterInt>("arp_offset", "Arp Offset", -12, 12, 0));
+    params.push_back(std::make_unique<juce::AudioParameterInt>("arp_repeat", "Arp Repeat", 1, 4, 1));
+    params.push_back(std::make_unique<juce::AudioParameterFloat>("arp_accent", "Arp Accent", -1.0f, 1.0f, 0.0f));
+
+    params.push_back(std::make_unique<juce::AudioParameterBool>("arp_euclid_on", "Arp Euclid On", false));
+    params.push_back(std::make_unique<juce::AudioParameterInt>("arp_euclid_steps", "Arp Euclid Steps", 1, 16, 16));
+    params.push_back(std::make_unique<juce::AudioParameterInt>("arp_euclid_hits", "Arp Euclid Hits", 1, 16, 4));
+    params.push_back(std::make_unique<juce::AudioParameterInt>("arp_euclid_offset", "Arp Euclid Offset", 0, 15, 0));
+
+    params.push_back(std::make_unique<juce::AudioParameterFloat>("arp_human_vel", "Arp Human Vel", 0.0f, 1.0f, 0.0f));
+    params.push_back(std::make_unique<juce::AudioParameterFloat>("arp_human_time", "Arp Human Time", 0.0f, 1.0f, 0.0f));
+
+    params.push_back(std::make_unique<juce::AudioParameterBool>("arp_step_on", "Arp Step On", false));
+    for (int i = 0; i < 16; ++i) {
+        juce::String sIdx = juce::String(i);
+        params.push_back(std::make_unique<juce::AudioParameterFloat>("arp_step_vel_" + sIdx, "Arp Step " + sIdx + " Vel", 0.0f, 1.0f, 1.0f));
+        params.push_back(std::make_unique<juce::AudioParameterFloat>("arp_step_gate_" + sIdx, "Arp Step " + sIdx + " Gate", 0.1f, 1.0f, 1.0f));
+        params.push_back(std::make_unique<juce::AudioParameterBool>("arp_step_act_" + sIdx, "Arp Step " + sIdx + " Act", true));
+        params.push_back(std::make_unique<juce::AudioParameterBool>("arp_step_tie_" + sIdx, "Arp Step " + sIdx + " Tie", false));
+    }
+
     return { params.begin(), params.end() };
 }
 
@@ -854,6 +915,7 @@ void WavetableAudioProcessor::prepareToPlay(double sampleRate, int samplesPerBlo
     voiceManager.setGlobalModClocks(globalLfos.data(), globalMsegs.data());
     colorEngine.prepare(sampleRate, samplesPerBlock);
     masterLimiter.prepare(sampleRate);
+    arpeggiator.prepare(sampleRate);
 
     // ★④ FX 準備
     fxChorus.prepare(sampleRate);
@@ -1211,6 +1273,50 @@ void WavetableAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, juc
                 BassSynthVoice::setPreviewPositionOverride(-1.0f);
             }
         }
+    }
+
+    // ==========================================================================
+    // ★ 最強アルペジエイター: MIDIメッセージのインターセプト
+    // ==========================================================================
+    if (pMainArpOn != nullptr)
+    {
+        Arpeggiator::Params arpParams;
+        arpParams.enable = pMainArpOn->load(std::memory_order_relaxed) > 0.5f;
+        arpParams.latch = pMainArpLatch ? (pMainArpLatch->load(std::memory_order_relaxed) > 0.5f) : false;
+        arpParams.sync = pMainArpSync ? (pMainArpSync->load(std::memory_order_relaxed) > 0.5f) : true;
+        arpParams.pattern = pMainArpPattern ? juce::jlimit(0, 12, (int)pMainArpPattern->load(std::memory_order_relaxed)) : 0;
+        arpParams.rateSync = pMainArpBeat ? juce::jlimit(0, 12, (int)pMainArpBeat->load(std::memory_order_relaxed)) : 6;
+        arpParams.rateFreeHz = pMainArpRateFree ? pMainArpRateFree->load(std::memory_order_relaxed) : 8.0f;
+        arpParams.octaves = pMainArpOctaves ? juce::jlimit(1, 4, (int)pMainArpOctaves->load(std::memory_order_relaxed)) : 1;
+        arpParams.offset = pMainArpOffset ? juce::jlimit(-12, 12, (int)pMainArpOffset->load(std::memory_order_relaxed)) : 0;
+        arpParams.repeat = pMainArpRepeat ? juce::jlimit(1, 4, (int)pMainArpRepeat->load(std::memory_order_relaxed)) : 1;
+        arpParams.accent = pMainArpAccent ? pMainArpAccent->load(std::memory_order_relaxed) : 0.0f;
+        arpParams.swing = pMainArpSwing ? pMainArpSwing->load(std::memory_order_relaxed) : 0.0f;
+        arpParams.gatePct = pMainArpGate ? pMainArpGate->load(std::memory_order_relaxed) : 0.8f;
+        arpParams.key = pScaleKey ? juce::jlimit(0, 11, (int)pScaleKey->load(std::memory_order_relaxed)) : 0;
+        arpParams.scale = pScaleType ? juce::jlimit(0, 81, (int)pScaleType->load(std::memory_order_relaxed)) : 0;
+        arpParams.bpm = currentBpm;
+
+        arpParams.euclidEnable = pMainArpEuclidOn ? (pMainArpEuclidOn->load(std::memory_order_relaxed) > 0.5f) : false;
+        arpParams.euclidSteps = pMainArpEuclidSteps ? juce::jlimit(1, 16, (int)pMainArpEuclidSteps->load(std::memory_order_relaxed)) : 16;
+        arpParams.euclidHits = pMainArpEuclidHits ? juce::jlimit(1, 16, (int)pMainArpEuclidHits->load(std::memory_order_relaxed)) : 4;
+        arpParams.euclidOffset = pMainArpEuclidOffset ? juce::jlimit(0, 15, (int)pMainArpEuclidOffset->load(std::memory_order_relaxed)) : 0;
+
+        arpParams.humanizeVel = pMainArpHumanVel ? pMainArpHumanVel->load(std::memory_order_relaxed) : 0.0f;
+        arpParams.humanizeTime = pMainArpHumanTime ? pMainArpHumanTime->load(std::memory_order_relaxed) : 0.0f;
+
+        arpParams.stepSeqEnable = pMainArpStepOn ? (pMainArpStepOn->load(std::memory_order_relaxed) > 0.5f) : false;
+        for (int i = 0; i < 16; ++i)
+        {
+            auto& sc = arpParams.steps[(size_t)i];
+            sc.active = pMainArpStepAct[(size_t)i] ? (pMainArpStepAct[(size_t)i]->load(std::memory_order_relaxed) > 0.5f) : true;
+            sc.tie = pMainArpStepTie[(size_t)i] ? (pMainArpStepTie[(size_t)i]->load(std::memory_order_relaxed) > 0.5f) : false;
+            sc.velocity = pMainArpStepVel[(size_t)i] ? pMainArpStepVel[(size_t)i]->load(std::memory_order_relaxed) : 1.0f;
+            sc.gateScale = pMainArpStepGate[(size_t)i] ? pMainArpStepGate[(size_t)i]->load(std::memory_order_relaxed) : 1.0f;
+            sc.ratchet = 1;
+        }
+
+        arpeggiator.process(midiMessages, buffer.getNumSamples(), arpParams);
     }
 
     for (const auto metadata : midiMessages) {

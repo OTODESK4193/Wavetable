@@ -30,8 +30,8 @@ public:
 
 private:
     // ★ Ver2.2c: 信号の流れ (… -> COLOR -> DYN -> FX -> Gain) に合わせてタブを並べ替えた
-    enum class Tab { Main, Filter, Lfo, Mseg, Env, Matrix, Color, Dyn, Fx, Config };
-    static constexpr int kNumTabs = 10;
+    enum class Tab { Main, Filter, Lfo, Mseg, Env, Matrix, Color, Dyn, Fx, Arp, Config };
+    static constexpr int kNumTabs = 11;
 
     void timerCallback() override;
     void setActiveTab(Tab t);
@@ -71,6 +71,7 @@ private:
     EnvPanel    envPanel;
     MatrixPanel matrixPanel;
     FxPanel     fxPanel;
+    ArpPanel    arpPanel; // ★新設 ARP パネル
     ColorPanel  colorPanel;
     DynPanel    dynPanel;   // ★Ver2.0
     ConfigPanel configPanel;

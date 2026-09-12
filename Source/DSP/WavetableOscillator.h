@@ -103,6 +103,8 @@ public:
     // ★ Ver2.5: サンプルレートは increments に直接効くので、ここで全テーブルを作り直す
     void prepare(double sr) {
         sampleRate = std::max(1.0, sr);
+        // ★ DCブロッキング係数をSR連動化 (10Hzカットオフ: 96k/192kでの低域減衰を防止)
+        dcFilterCoeff = (float)std::exp(-2.0 * juce::MathConstants<double>::pi * 10.0 / sampleRate);
         prepareDrift();
         lastCalcFreq = -1.0f;
         lastPitchDecayTimeMs = -1.0f;  // ★ Ver2.5: exp キャッシュも無効化
@@ -418,16 +420,28 @@ public:
     void setDriftAmount(float amt) { driftAmount = amt; }
     // ★候補A: 値が変化したときだけ、しかも該当系統のみ前計算する（出力は従来と完全に同一）
     void setMorphA(int mode, float amt, float shift) {
+        if (!std::isfinite(amt)) amt = 0.0f;
+        if (!std::isfinite(shift)) shift = 0.0f;
+        amt = juce::jlimit(-1.0f, 1.0f, amt);
+        shift = juce::jlimit(-1.0f, 1.0f, shift);
         if (mode == morphAMode && amt == morphAAmount && shift == morphAShift) return;
         morphAMode = mode; morphAAmount = amt; morphAShift = shift;
         precomputeWarp(warpA, morphAMode, morphAAmount, morphAShift);
     }
     void setMorphB(int mode, float amt, float shift) {
+        if (!std::isfinite(amt)) amt = 0.0f;
+        if (!std::isfinite(shift)) shift = 0.0f;
+        amt = juce::jlimit(-1.0f, 1.0f, amt);
+        shift = juce::jlimit(-1.0f, 1.0f, shift);
         if (mode == morphBMode && amt == morphBAmount && shift == morphBShift) return;
         morphBMode = mode; morphBAmount = amt; morphBShift = shift;
         precomputeWarp(warpB, morphBMode, morphBAmount, morphBShift);
     }
     void setMorphC(int mode, float amt, float shift) {
+        if (!std::isfinite(amt)) amt = 0.0f;
+        if (!std::isfinite(shift)) shift = 0.0f;
+        amt = juce::jlimit(-1.0f, 1.0f, amt);
+        shift = juce::jlimit(-1.0f, 1.0f, shift);
         if (mode == morphCMode && amt == morphCAmount && shift == morphCShift) return;
         morphCMode = mode; morphCAmount = amt; morphCShift = shift;
         precomputeWarp(warpC, morphCMode, morphCAmount, morphCShift);
@@ -968,10 +982,10 @@ public:
             finalR += outR_simd.get((size_t)i) * wtLevel;
         }
         
-        float nextL = finalL - dcFilterL_x1 + 0.999f * dcFilterL_y1;
+        float nextL = finalL - dcFilterL_x1 + dcFilterCoeff * dcFilterL_y1;
         dcFilterL_x1 = finalL; dcFilterL_y1 = nextL;
         
-        float nextR = finalR - dcFilterR_x1 + 0.999f * dcFilterR_y1;
+        float nextR = finalR - dcFilterR_x1 + dcFilterCoeff * dcFilterR_y1;
         dcFilterR_x1 = finalR; dcFilterR_y1 = nextR;
         
         outL = nextL; outR = nextR;
@@ -1033,6 +1047,7 @@ public:
 
 private:
     double sampleRate = 44100.0;
+    float dcFilterCoeff = 0.99857f; // ★ 10Hz HPF (SR連動)
     float baseFreq = 440.0f, detuneAmount = 0.0f, stereoWidth = 1.0f, wtPosition = 0.0f, fmAmount = 0.0f, driftAmount = 0.0f;
     float lastCalcFreq = -1.0f; // ★候補B: recalculate済みの周波数を記録（センチネル -1 で初回/SR変更時に必ず計算）
     int unisonCount = 1, fmWaveform = 0;
@@ -1442,7 +1457,7 @@ private:
             if (x1Ptr != nullptr) {
                 float x1 = *x1Ptr;
                 float delta = x - x1;
-                if (std::abs(delta) > 1.0e-4f) {
+                if (std::abs(delta) > 1.0e-3f) {
                     outVal = (triangleAntiderivative(x) - triangleAntiderivative(x1)) / delta;
                 } else {
                     float mid = 0.5f * (x + x1);
@@ -1470,7 +1485,7 @@ private:
                 if (x1Ptr != nullptr) {
                     float x1 = *x1Ptr;
                     float delta = dr - x1;
-                    if (std::abs(delta) > 1.0e-4f) {
+                    if (std::abs(delta) > 1.0e-3f) {
                         outVal = (tanhAntiderivative(dr) - tanhAntiderivative(x1)) / delta;
                     } else {
                         float mid = 0.5f * (dr + x1);

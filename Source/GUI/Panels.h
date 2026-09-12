@@ -20,6 +20,8 @@
 #include "ValueKnob.h"
 #include "GlowToggle.h"
 #include "ModDestSelector.h" // ★ Ver2.6: MATRIX の宛先ツリー
+#include "ScaleSelector.h"   // ★ ツリー型スケールセレクター
+#include "ArpPanel.h"        // ★ ARP パネル
 
 // ==========================================
 // MAIN : WAVETABLE / MORPH / SUB / PERFORMANCE
@@ -501,7 +503,8 @@ private:
     // ★ Ver2.0: Master Pitch のスケール量子化 (LIFT-X 移植)
     void panelTimerTick() override; // 構成音表示の更新
     std::unique_ptr<GlowToggle> scaleOn;
-    juce::ComboBox scaleKeyC, scaleTypeC;
+    juce::ComboBox scaleKeyC;
+    ScaleSelector scaleSelector;
     juce::Label scaleKeyL, scaleTypeL;
     juce::String scaleNotesText;
     int lastScaleKey = -1, lastScaleType = -1;

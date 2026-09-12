@@ -1,0 +1,81 @@
+// ==============================================================================
+// Source/GUI/ArpPanel.h
+//
+// ARP パネル : 最強アルペジエイター UI
+// - 左: BASIC CONTROLS & PATTERN (13パターン, Sync, Gate, Swing, Octaves, Repeat, Accent)
+// - 中央: EUCLIDEAN RHYTHM & SCALE (Euclid Generator, Humanize, ScaleSelector)
+// - 右: 16-STEP SEQUENCER (Velocity / Gate / Tie / Rest バーグラフエディタ)
+// ==============================================================================
+#pragma once
+
+#include <JuceHeader.h>
+#include <array>
+#include <memory>
+
+#include "../PluginProcessor.h"
+#include "../DSP/Arpeggiator.h"
+#include "PanelBase.h"
+#include "ColorPalette.h"
+#include "ValueKnob.h"
+#include "GlowToggle.h"
+#include "ScaleSelector.h"
+
+class ArpPanel : public WTPanel
+{
+public:
+    explicit ArpPanel(juce::AudioProcessorValueTreeState& vts);
+    ~ArpPanel() override { clearAttachments(); }
+
+    void paint(juce::Graphics& g) override;
+    void resized() override;
+    void panelTimerTick() override;
+
+private:
+    void drawEuclideanCircle(juce::Graphics& g, juce::Rectangle<float> area) const;
+    void drawStepSequencer(juce::Graphics& g, juce::Rectangle<float> area);
+
+    void mouseDown(const juce::MouseEvent& e) override;
+    void mouseDrag(const juce::MouseEvent& e) override;
+
+    juce::AudioProcessorValueTreeState& vtsRef;
+
+    // --- 左セクション: BASIC CONTROLS ---
+    GlowToggle arpOn { "ARP ON" }, arpLatch { "LATCH" }, arpSync { "SYNC" };
+    juce::ComboBox patternC, beatC;
+    juce::Label patternL, beatL;
+
+    ValueKnob rateHzK, gateK, swingK, octavesK, offsetK, repeatK, accentK;
+    juce::Label rateHzL, gateL, swingL, octavesL, offsetL, repeatL, accentL;
+
+    // --- 中央セクション: EUCLIDEAN & SCALE ---
+    GlowToggle euclidOn { "EUCLID" };
+    ValueKnob euclidStepsK, euclidHitsK, euclidOffsetK;
+    juce::Label euclidStepsL, euclidHitsL, euclidOffsetL;
+
+    ValueKnob humanVelK, humanTimeK;
+    juce::Label humanVelL, humanTimeL;
+
+    juce::ComboBox scaleKeyC;
+    juce::Label scaleKeyL, scaleTypeL;
+    ScaleSelector scaleSelector;
+    juce::String scaleNotesText;
+
+    // --- 右セクション: 16-STEP SEQUENCER ---
+    GlowToggle stepSeqOn { "STEP SEQ" };
+    juce::Rectangle<int> stepSeqBounds;
+    int hoveredStep = -1;
+    bool isEditingVelocity = true; // true: 上半分ドラッグでベロシティ, false: 下半分でゲート
+
+    std::array<std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment>, 16> stepVelAtts;
+    std::array<std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment>, 16> stepGateAtts;
+    std::array<std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment>, 16> stepActiveAtts;
+    std::array<std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment>, 16> stepTieAtts;
+
+    // 非表示スライダー/トグル（バーグラフUIとAPVTSを双方向バインドするためのバックエンド）
+    std::array<juce::Slider, 16> dummyVelSliders;
+    std::array<juce::Slider, 16> dummyGateSliders;
+    std::array<juce::ToggleButton, 16> dummyActiveBtns;
+    std::array<juce::ToggleButton, 16> dummyTieBtns;
+
+    JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(ArpPanel)
+};

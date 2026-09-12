@@ -15,8 +15,8 @@ namespace
     constexpr int kTabStep = 100;
     constexpr int kPanelY  = 350;
 
-    // ★ Ver2.2c: 実際の信号順に合わせた並び
-    const char* kTabNames[] = { "MAIN", "FILTER", "LFO", "MSEG", "ENV", "MATRIX", "COLOR", "DYN", "FX", "CONFIG" };
+    // ★ Ver2.2c: 実際の信号順に合わせた並び (新設 ARP タブ追加)
+    const char* kTabNames[] = { "MAIN", "FILTER", "LFO", "MSEG", "ENV", "MATRIX", "COLOR", "DYN", "FX", "ARP", "CONFIG" };
 
     juce::Colour tabAccent(int i)
     {
@@ -28,9 +28,10 @@ namespace
             case 3: return WTColors::accentMod;
             case 4: return WTColors::accentEnv;
             case 5: return WTColors::accentMod;
-            case 6: return WTColors::accentFx;
-            case 7: return WTColors::accentColor;
+            case 6: return WTColors::accentColor;
+            case 7: return WTColors::accentFx;
             case 8: return WTColors::accentFx;
+            case 9: return WTColors::accentOsc; // ★ ARP
             default: return WTColors::accentMaster;
         }
     }
@@ -49,6 +50,7 @@ WavetableAudioProcessorEditor::WavetableAudioProcessorEditor(WavetableAudioProce
       envPanel(p.getAPVTS()),
       matrixPanel(p.getAPVTS()),
       fxPanel(p.getAPVTS()),
+      arpPanel(p.getAPVTS()), // ★新設 ARP パネル
       colorPanel(p),
       dynPanel(p, p.getAPVTS()),
       configPanel(p.getAPVTS()),
@@ -94,7 +96,7 @@ WavetableAudioProcessorEditor::WavetableAudioProcessorEditor(WavetableAudioProce
     addAndMakeVisible(mainPanel);
     for (auto* c : std::initializer_list<juce::Component*>{
              &filterPanel, &lfoPanel, &msegPanel, &envPanel,
-             &matrixPanel, &fxPanel, &colorPanel, &dynPanel, &configPanel })
+             &matrixPanel, &fxPanel, &arpPanel, &colorPanel, &dynPanel, &configPanel })
         addChildComponent(*c);
 
     setActiveTab(Tab::Main);
@@ -345,6 +347,7 @@ void WavetableAudioProcessorEditor::setActiveTab(Tab t)
     envPanel   .setVisible(t == Tab::Env);
     matrixPanel.setVisible(t == Tab::Matrix);
     fxPanel    .setVisible(t == Tab::Fx);
+    arpPanel   .setVisible(t == Tab::Arp);
     colorPanel .setVisible(t == Tab::Color);
     dynPanel   .setVisible(t == Tab::Dyn);
     configPanel.setVisible(t == Tab::Config);
@@ -570,7 +573,7 @@ void WavetableAudioProcessorEditor::paint(juce::Graphics& g)
 
     g.setColour(WTColors::textDim);
     g.setFont(juce::Font(juce::FontOptions(11.0f)));
-    g.drawText("OTODESK  |  Polyphonic Wavetable Synthesizer V1.1.0B010", 22, 40, 520, 14,
+    g.drawText("OTODESK  |  Polyphonic Wavetable Synthesizer V1.1.0B011", 22, 40, 520, 14,
                juce::Justification::centredLeft);
 
     // 現在のウェーブテーブル名
@@ -614,6 +617,7 @@ void WavetableAudioProcessorEditor::resized()
     envPanel   .setBounds(panelBounds);
     matrixPanel.setBounds(panelBounds);
     fxPanel    .setBounds(panelBounds);
+    arpPanel   .setBounds(panelBounds); // ★新設 ARP パネル
     colorPanel .setBounds(panelBounds);
     dynPanel   .setBounds(panelBounds);
     configPanel.setBounds(panelBounds);

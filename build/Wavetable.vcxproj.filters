@@ -7,6 +7,9 @@
     <ClCompile Include="D:\VST_Project\Wavetable\Source\PluginEditor.cpp">
       <Filter>Source Files</Filter>
     </ClCompile>
+    <ClCompile Include="D:\VST_Project\Wavetable\Source\DSP\Arpeggiator.cpp">
+      <Filter>Source Files</Filter>
+    </ClCompile>
     <ClCompile Include="D:\VST_Project\Wavetable\Source\GUI\ArcDial.cpp">
       <Filter>Source Files</Filter>
     </ClCompile>
@@ -14,6 +17,9 @@
       <Filter>Source Files</Filter>
     </ClCompile>
     <ClCompile Include="D:\VST_Project\Wavetable\Source\GUI\Panels.cpp">
+      <Filter>Source Files</Filter>
+    </ClCompile>
+    <ClCompile Include="D:\VST_Project\Wavetable\Source\GUI\ArpPanel.cpp">
       <Filter>Source Files</Filter>
     </ClCompile>
     <ClCompile Include="C:\JUCE\modules\juce_audio_processors\juce_audio_processors.cpp">
@@ -120,6 +126,9 @@
     <ClInclude Include="D:\VST_Project\Wavetable\Source\DSP\DynamicsEngine.h">
       <Filter>Header Files</Filter>
     </ClInclude>
+    <ClInclude Include="D:\VST_Project\Wavetable\Source\DSP\Arpeggiator.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
     <ClInclude Include="D:\VST_Project\Wavetable\Source\Logic\BassSynthVoice.h">
       <Filter>Header Files</Filter>
     </ClInclude>
@@ -181,6 +190,12 @@
       <Filter>Header Files</Filter>
     </ClInclude>
     <ClInclude Include="D:\VST_Project\Wavetable\Source\GUI\Panels.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
+    <ClInclude Include="D:\VST_Project\Wavetable\Source\GUI\ScaleSelector.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
+    <ClInclude Include="D:\VST_Project\Wavetable\Source\GUI\ArpPanel.h">
       <Filter>Header Files</Filter>
     </ClInclude>
     <ClInclude Include="D:\VST_Project\Wavetable\Source\UI\WavetableBrowser.h">

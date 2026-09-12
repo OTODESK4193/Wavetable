@@ -23,6 +23,7 @@
 namespace ScaleQuantizer
 {
     static constexpr int kMaxDegrees = 12;
+    static constexpr int kNumScales  = 82;
 
     struct ScaleDef
     {
@@ -36,9 +37,9 @@ namespace ScaleQuantizer
     // 順序を変えると既存プリセット/セッションのスケール指定がズレるため、
     // 追加は必ず末尾に行うこと。
     // ------------------------------------------------------------
-    inline const std::array<ScaleDef, 70>& getScales()
+    inline const std::array<ScaleDef, kNumScales>& getScales()
     {
-        static const std::array<ScaleDef, 70> scales = { {
+        static const std::array<ScaleDef, kNumScales> scales = { {
             // ---- 基本 (Granular 互換) ----
             { "Chromatic",         12, { 0,1,2,3,4,5,6,7,8,9,10,11 } },
             { "Major (Ionian)",     7, { 0,2,4,5,7,9,11 } },
@@ -116,6 +117,22 @@ namespace ScaleQuantizer
             { "Minor 9th",          5, { 0,2,3,7,10 } },
             { "Major 9th",          5, { 0,2,4,7,11 } },
             { "Octaves Only",       1, { 0 } },
+            // ---- 【新規】ジャズ・派生 ----
+            { "Bebop Minor",        8, { 0,2,3,4,5,7,9,10 } },    // 70
+            { "Bebop Dorian",       8, { 0,2,3,4,5,7,9,11 } },    // 71
+            // ---- 【新規】民族音階 ----
+            { "Romanian Minor",     7, { 0,2,3,6,7,9,10 } },      // 72
+            { "Byzantine",          7, { 0,1,4,5,7,8,11 } },      // 73
+            { "Slendro (Java)",     5, { 0,2,5,7,9 } },           // 74
+            // ---- 【新規】メシアン・移調の限られた旋法 ----
+            { "Messiaen Mode 3",    9, { 0,2,3,4,6,7,8,10,11 } }, // 75
+            { "Messiaen Mode 4",    8, { 0,1,2,5,6,7,8,11 } },    // 76
+            { "Messiaen Mode 6",    8, { 0,2,4,5,6,8,10,11 } },   // 77
+            // ---- 【新規】拡張コードトーン ----
+            { "Major 6th",          4, { 0,4,7,9 } },             // 78
+            { "Minor 6th",          4, { 0,3,7,9 } },             // 79
+            { "Major Add9",         4, { 0,2,4,7 } },             // 80
+            { "Minor Add9",         4, { 0,2,3,7 } },             // 81
         } };
         return scales;
     }
@@ -127,6 +144,67 @@ namespace ScaleQuantizer
         const auto& s = getScales();
         if (idx < 0 || idx >= (int)s.size()) return "Chromatic";
         return s[(size_t)idx].name;
+    }
+
+    // ------------------------------------------------------------
+    // ツリー方式（カテゴリ別階層メニュー）構築ヘルパー
+    // ------------------------------------------------------------
+    inline juce::PopupMenu buildScaleMenu(int currentScaleIndex)
+    {
+        juce::PopupMenu rootMenu;
+        const auto& s = getScales();
+
+        auto addItems = [&](juce::PopupMenu& m, const std::vector<int>& indices)
+        {
+            for (int idx : indices)
+            {
+                if (idx >= 0 && idx < (int)s.size())
+                    m.addItem(idx + 1, s[(size_t)idx].name, true, idx == currentScaleIndex);
+            }
+        };
+
+        // 1. Basic / Western
+        juce::PopupMenu basicMenu;
+        addItems(basicMenu, { 0, 1, 2, 3, 4, 9, 10, 19, 20 });
+        rootMenu.addSubMenu("Basic / Western", basicMenu);
+
+        // 2. Church Modes
+        juce::PopupMenu churchMenu;
+        addItems(churchMenu, { 1, 5, 8, 6, 7, 2, 16 });
+        rootMenu.addSubMenu("Church Modes", churchMenu);
+
+        // 3. Jazz & Modern
+        juce::PopupMenu jazzMenu;
+        addItems(jazzMenu, { 17, 18, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 57, 58, 59, 60, 70, 71 });
+        rootMenu.addSubMenu("Jazz & Modern", jazzMenu);
+
+        // 4. World & Ethnic
+        juce::PopupMenu worldMenu;
+        // ヨーロッパ・中東
+        juce::PopupMenu midEastMenu;
+        addItems(midEastMenu, { 31, 32, 33, 34, 36, 37, 39, 72, 73 });
+        worldMenu.addSubMenu("Europe & Mid-East", midEastMenu);
+        // インド
+        juce::PopupMenu indMenu;
+        addItems(indMenu, { 40, 41, 42, 43 });
+        worldMenu.addSubMenu("Indian Ragas", indMenu);
+        // 日本・アジア
+        juce::PopupMenu asiaMenu;
+        addItems(asiaMenu, { 44, 45, 46, 47, 48, 49, 50, 51, 52, 53, 74 });
+        worldMenu.addSubMenu("Japanese & Asian", asiaMenu);
+        rootMenu.addSubMenu("World & Ethnic", worldMenu);
+
+        // 5. Synthetic & Exotic
+        juce::PopupMenu synthMenu;
+        addItems(synthMenu, { 11, 35, 38, 54, 55, 56, 75, 76, 77 });
+        rootMenu.addSubMenu("Synthetic & Exotic", synthMenu);
+
+        // 6. Chord Tones & Arpeggios
+        juce::PopupMenu chordMenu;
+        addItems(chordMenu, { 61, 62, 63, 14, 64, 65, 66, 15, 67, 68, 78, 79, 80, 81, 13, 12, 69 });
+        rootMenu.addSubMenu("Chord Tones & Arps", chordMenu);
+
+        return rootMenu;
     }
 
     // ルート名 (0..11)

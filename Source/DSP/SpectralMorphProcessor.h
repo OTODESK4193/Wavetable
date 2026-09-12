@@ -638,8 +638,24 @@ private:
                 {
                     const int k0 = (int)src;
                     const float f = src - (float)k0;
-                    tempWS[k * 2]     = ws[k0 * 2]     * (1.0f - f) + ws[(k0 + 1) * 2]     * f;
-                    tempWS[k * 2 + 1] = ws[k0 * 2 + 1] * (1.0f - f) + ws[(k0 + 1) * 2 + 1] * f;
+                    const int dom = (f < 0.5f) ? k0 : (k0 + 1);
+                    const float re0 = ws[k0 * 2],     im0 = ws[k0 * 2 + 1];
+                    const float re1 = ws[(k0 + 1) * 2], im1 = ws[(k0 + 1) * 2 + 1];
+                    const float mag0 = std::sqrt(re0 * re0 + im0 * im0);
+                    const float mag1 = std::sqrt(re1 * re1 + im1 * im1);
+                    const float interpMag = mag0 * (1.0f - f) + mag1 * f;
+                    const float domMag = (dom == k0) ? mag0 : mag1;
+                    if (domMag > 1.0e-7f)
+                    {
+                        const float sc = interpMag / domMag;
+                        tempWS[k * 2]     = ws[dom * 2]     * sc;
+                        tempWS[k * 2 + 1] = ws[dom * 2 + 1] * sc;
+                    }
+                    else
+                    {
+                        tempWS[k * 2]     = 0.0f;
+                        tempWS[k * 2 + 1] = 0.0f;
+                    }
                 }
             }
         }
@@ -667,8 +683,24 @@ private:
             {
                 const int k0 = (int)src;
                 const float f = src - (float)k0;
-                tempWS[k * 2]     = ws[k0 * 2]     * (1.0f - f) + ws[(k0 + 1) * 2]     * f;
-                tempWS[k * 2 + 1] = ws[k0 * 2 + 1] * (1.0f - f) + ws[(k0 + 1) * 2 + 1] * f;
+                const int dom = (f < 0.5f) ? k0 : (k0 + 1);
+                const float re0 = ws[k0 * 2],     im0 = ws[k0 * 2 + 1];
+                const float re1 = ws[(k0 + 1) * 2], im1 = ws[(k0 + 1) * 2 + 1];
+                const float mag0 = std::sqrt(re0 * re0 + im0 * im0);
+                const float mag1 = std::sqrt(re1 * re1 + im1 * im1);
+                const float interpMag = mag0 * (1.0f - f) + mag1 * f;
+                const float domMag = (dom == k0) ? mag0 : mag1;
+                if (domMag > 1.0e-7f)
+                {
+                    const float sc = interpMag / domMag;
+                    tempWS[k * 2]     = ws[dom * 2]     * sc;
+                    tempWS[k * 2 + 1] = ws[dom * 2 + 1] * sc;
+                }
+                else
+                {
+                    tempWS[k * 2]     = 0.0f;
+                    tempWS[k * 2 + 1] = 0.0f;
+                }
             }
             else
             {

@@ -61,6 +61,8 @@ target_sources(Wavetable PRIVATE
     Source/DSP/SimpleReverb.h
     Source/DSP/AmpSim.h
     Source/DSP/DynamicsEngine.h
+    Source/DSP/Arpeggiator.h
+    Source/DSP/Arpeggiator.cpp
 
     # Logic Group
     Source/Logic/BassSynthVoice.h
@@ -89,6 +91,9 @@ target_sources(Wavetable PRIVATE
     Source/GUI/FxPresets.h
     Source/GUI/Panels.h
     Source/GUI/Panels.cpp
+    Source/GUI/ScaleSelector.h
+    Source/GUI/ArpPanel.h
+    Source/GUI/ArpPanel.cpp
 
     # UI Group (ブラウザ類)
     Source/UI/WavetableBrowser.h

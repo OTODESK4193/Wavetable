@@ -17,6 +17,7 @@
 #include "DSP/StereoDelay.h"     // ★④FX
 #include "DSP/SimpleReverb.h"    // ★④FX
 #include "DSP/AmpSim.h"          // ★Ver2.0 FX: AMP 1/2/3 (LiquidDream 由来)
+#include "DSP/Arpeggiator.h"     // ★新設 最強アルペジエイター
 #include "Logic/PolyVoiceManager.h"
 
 // ★ Ver2.5: AsyncUpdater を継承。ウェーブテーブルの生成（数MBの確保 + FFT）を
@@ -346,6 +347,29 @@ private:
     std::atomic<float>* pArpCresc = nullptr;
     std::atomic<float>* pArpRange = nullptr;
     std::atomic<float>* pArpSync = nullptr; std::atomic<float>* pArpBeat = nullptr;
+
+    // ★ 新設: 最強アルペジエイター (Advanced Poly/Mono Arpeggiator)
+    Arpeggiator arpeggiator;
+    std::atomic<float>* pMainArpOn = nullptr;
+    std::atomic<float>* pMainArpLatch = nullptr;
+    std::atomic<float>* pMainArpSync = nullptr;
+    std::atomic<float>* pMainArpPattern = nullptr;
+    std::atomic<float>* pMainArpBeat = nullptr;
+    std::atomic<float>* pMainArpRateFree = nullptr;
+    std::atomic<float>* pMainArpGate = nullptr;
+    std::atomic<float>* pMainArpSwing = nullptr;
+    std::atomic<float>* pMainArpOctaves = nullptr;
+    std::atomic<float>* pMainArpOffset = nullptr;
+    std::atomic<float>* pMainArpRepeat = nullptr;
+    std::atomic<float>* pMainArpAccent = nullptr;
+    std::atomic<float>* pMainArpEuclidOn = nullptr;
+    std::atomic<float>* pMainArpEuclidSteps = nullptr;
+    std::atomic<float>* pMainArpEuclidHits = nullptr;
+    std::atomic<float>* pMainArpEuclidOffset = nullptr;
+    std::atomic<float>* pMainArpHumanVel = nullptr;
+    std::atomic<float>* pMainArpHumanTime = nullptr;
+    std::atomic<float>* pMainArpStepOn = nullptr;
+    std::array<std::atomic<float>*, 16> pMainArpStepVel {}, pMainArpStepGate {}, pMainArpStepAct {}, pMainArpStepTie {};
 
     std::atomic<float>* pLimitOn = nullptr;
     std::atomic<float>* pLimitCeil = nullptr;
