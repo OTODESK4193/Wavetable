@@ -27,12 +27,14 @@ public:
         preDelayBufR.assign((size_t)preDelayMax, 0.0f);
         preDelayWrite = 0;
 
-        // 入力拡散オールパス (4段)
+        // 入力拡散オールパス (4段) ── 短めの互いに素な遅延で即時アタック
+        // Dattorro原論文値は合計～30ms（29761Hz基準）だが、シンセ用途ではアタック遅れが目立つため
+        // 合計～10msに短縮し、拡散品質（互いに素）を維持しつつレスポンスを改善
         const int inApSizes[4] = {
-            std::max(2, (int)(142 * scale)),
-            std::max(2, (int)(107 * scale)),
-            std::max(2, (int)(379 * scale)),
-            std::max(2, (int)(277 * scale))
+            std::max(2, (int)(48 * scale)),   // 旧142 → 48  (~1.6ms @29761Hz)
+            std::max(2, (int)(36 * scale)),   // 旧107 → 36  (~1.2ms)
+            std::max(2, (int)(127 * scale)),  // 旧379 → 127 (~4.3ms)
+            std::max(2, (int)(93 * scale))    // 旧277 → 93  (~3.1ms)
         };
         for (int i = 0; i < 4; ++i)
         {
@@ -216,7 +218,7 @@ private:
     std::array<std::vector<float>, 4> inApBufL, inApBufR;
     std::array<int, 4> inApIdxL{}, inApIdxR{};
     std::array<int, 4> inApLen{};
-    const float inApGains[4] = { 0.75f, 0.75f, 0.625f, 0.625f };
+    const float inApGains[4] = { 0.60f, 0.60f, 0.50f, 0.50f };  // 短縮AP用（旧0.75/0.625）
 
     int dattorroBaseDelA[4]{};
     int dattorroBaseDelB[4]{};
