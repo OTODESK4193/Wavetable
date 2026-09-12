@@ -1944,8 +1944,9 @@ ColorPanel::ColorPanel(WavetableAudioProcessor& p)
     addKnob(arpSpeedK,   arpSpeedL,   "SPEED (Hz)", "arp_speed",    master);
     addKnob(arpLevelK,   arpLevelL,   "LEVEL",      "arp_level",    master);
     addKnob(strumK,      strumL,      "STRUM",      "arp_strum",    master);
-    addKnob(flourishK,   flourishL,   "FLOURISH",   "arp_flourish", master);
-    addKnob(crescK,      crescL,      "CRESC",      "arp_cresc",    master);
+    addKnob(flourishK, flourishL, "FLOURISH", "arp_flourish", master);
+    addKnob(crescK,    crescL,    "CRESC",    "arp_cresc",    master);
+    addKnob(rangeK,    rangeL,    "RANGE",    "arp_range",    master);
 
     auto regenIR = [this]
     {
@@ -2017,7 +2018,8 @@ void ColorPanel::resized()
     placeKnob(arpLevelK,   arpLevelL,   ax, ay); ax += kw;
     placeKnob(strumK,      strumL,      ax, ay); ax += kw;
     placeKnob(flourishK,   flourishL,   ax, ay); ax += kw;
-    placeKnob(crescK,      crescL,      ax, ay);
+    placeKnob(crescK,      crescL,      ax, ay); ax += kw;
+    placeKnob(rangeK,      rangeL,      ax, ay);
 }
 
 // ==========================================================================

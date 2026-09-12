@@ -195,10 +195,91 @@ public:
         currentBeatIdx = std::clamp(beat, 0, 9);
     }
 
-    // クレッシェンド / デクレッシェンド (-1.0: デクレッシェンド, 0.0: フラット, +1.0: クレッシェンド)
-    void setCrescendo(float cresc) noexcept
+    // クレッシェンド / デクレッシェンド & ダイナミックレンジ幅
+    void setCrescendo(float cresc, float range) noexcept
     {
         crescAmt = std::clamp(cresc, -1.0f, 1.0f);
+        rangeAmt = std::clamp(range, 0.0f, 1.0f);
+    }
+
+    int getCycleSteps(int patternMode, int noteCount) const noexcept
+    {
+        int N = std::max(1, noteCount);
+        switch (static_cast<PatternMode>(patternMode))
+        {
+            case PatternMode::Up:
+            case PatternMode::Down:
+                return std::max(2, N);
+            case PatternMode::UpDown:
+                return std::max(2, 2 * N - 2);
+            case PatternMode::Spiral:
+            case PatternMode::Converge:
+            case PatternMode::Diverge:
+            case PatternMode::RandomWalk:
+            case PatternMode::Random:
+            case PatternMode::ChiptuneCrash:
+                return std::max(4, N * 2);
+            default:
+                return std::max(2, N);
+        }
+    }
+
+    float computeCrescGain(float progressNorm) const noexcept
+    {
+        if (std::abs(crescAmt) < 0.005f || rangeAmt < 0.005f) return 1.0f;
+
+        float p = std::clamp(progressNorm, 0.0f, 1.0f);
+        float maxDbRange = 48.0f * rangeAmt; // 最大 48dB の巨大ダイナミックレンジ
+
+        float dbGain = 0.0f;
+        if (crescAmt >= 0.0f)
+        {
+            // クレッシェンド: 最初が極小音、最後が +6dB
+            float startDb = -maxDbRange * crescAmt;
+            float endDb   = 6.0f * crescAmt * rangeAmt;
+            dbGain = startDb * (1.0f - p) + endDb * p;
+        }
+        else
+        {
+            // デクレッシェンド: 最初が +6dB、最後が極小音
+            float absC = -crescAmt;
+            float startDb = 6.0f * absC * rangeAmt;
+            float endDb   = -maxDbRange * absC;
+            dbGain = startDb * (1.0f - p) + endDb * p;
+        }
+        return std::clamp(std::pow(10.0f, dbGain / 20.0f), 0.001f, 2.5f);
+    }
+
+    // ノートオン時のクリーンリセット (クリック・DCオフセット・突発ノイズ根絶)
+    void resetOnNoteOn() noexcept
+    {
+        stepSampleCounter = samplesPerStep; // 最初のサンプルで即ステップ 0 発火
+        stepElapsedSamples = 0;
+        stepCounter = 0;
+        currentStepIndex = 0;
+        movingUp = true;
+        randomWalkState = 0;
+        oscPhase = 0.0f;
+        currentSnapEnv = 0.0f;
+        pitchFlourishSemi = 0.0f;
+
+        // フィルター・DCブロッカー・SSAE状態変数を完全初期化
+        for (auto& s : cleanHpStateL) s = 0.0f;
+        for (auto& s : cleanHpStateR) s = 0.0f;
+        for (auto& s : shelfStateL)   s = 0.0f;
+        for (auto& s : shelfStateR)   s = 0.0f;
+        for (auto& s : hpExcStateL)   s = 0.0f;
+        for (auto& s : hpExcStateR)   s = 0.0f;
+        dcL = 0.0f; dcR = 0.0f;
+        prevExcL = 0.0f; prevExcR = 0.0f;
+        dryHpState = 0.0f; envFast = 0.0f; envSlow = 0.0f;
+
+        for (auto& sv : strumVoices) {
+            sv.active = false;
+            sv.phase = 0.0f;
+            sv.env = 0.0f;
+            sv.delayLeft = 0;
+        }
     }
 
     void setBpm(double bpm) noexcept
@@ -237,7 +318,14 @@ public:
     void process(juce::AudioBuffer<float>& buffer, const std::vector<int>& activeNotes,
                  const float* mainAmpEnvBuffer, double currentBpm = 120.0) noexcept
     {
-        if (targetLevel <= 0.001f || activeNotes.empty()) {
+        bool isNotesActive = (!activeNotes.empty() && targetLevel > 0.001f);
+        if (!wasActive && isNotesActive)
+        {
+            resetOnNoteOn();
+        }
+        wasActive = isNotesActive;
+
+        if (!isNotesActive) {
             currentLevel = 0.0f; return;
         }
 
@@ -338,12 +426,11 @@ public:
             currentLevel = currentLevel * 0.999f + targetLevel * 0.001f;
             float mainEnv = (mainAmpEnvBuffer != nullptr) ? mainAmpEnvBuffer[i] : 1.0f;
 
-            // クレッシェンド / デクレッシェンド係数 (中央0.0 = 均一)
-            float crescGain = 1.0f;
-            if (std::abs(crescAmt) > 0.01f && snap.count > 1) {
-                float stepNorm = static_cast<float>(safeIdx) / static_cast<float>(snap.count - 1);
-                crescGain = std::clamp(1.0f + crescAmt * (2.0f * stepNorm - 1.0f) * 0.9f, 0.10f, 2.0f);
-            }
+            // クレッシェンド / デクレッシェンド (最初から最後の音まで対数dBで滑らかに変化)
+            int cycleSteps = getCycleSteps(currentMode, snap.count);
+            int stepInCycle = stepCounter % cycleSteps;
+            float progress = (cycleSteps > 1) ? (static_cast<float>(stepInCycle) / static_cast<float>(cycleSteps - 1)) : 0.0f;
+            float crescGain = computeCrescGain(progress);
             float voiceAmp = currentSnapEnv * gate * currentLevel * 0.85f * mainEnv * crescGain;
 
             float drySigL = rawSample * voiceAmp * pingPongL;
@@ -422,6 +509,8 @@ private:
     float strumAmt = 0.0f;
     float flourishAmt = 0.0f;
     float crescAmt = 0.0f;
+    float rangeAmt = 0.50f;
+    bool wasActive = false;
     bool isSync = false;
     int currentBeatIdx = 3;
 
@@ -584,11 +673,10 @@ private:
                 sv.env *= decayFactor;
                 if (sv.env < 0.001f) sv.active = false;
 
-                // Strum クレッシェンド / デクレッシェンド
-                if (std::abs(crescAmt) > 0.01f && voiceCount > 1) {
+                // Strum クレッシェンド / デクレッシェンド (最初から最後の弦まで対数dBで滑らかに変化)
+                if (voiceCount > 1) {
                     float vNorm = static_cast<float>(v) / static_cast<float>(voiceCount - 1);
-                    float strumCresc = std::clamp(1.0f + crescAmt * (2.0f * vNorm - 1.0f) * 0.9f, 0.10f, 2.0f);
-                    sig *= strumCresc;
+                    sig *= computeCrescGain(vNorm);
                 }
 
                 float pan = 0.5f + (v - voiceCount / 2.0f) * (0.5f / (float)voiceCount);
@@ -807,9 +895,9 @@ public:
         sparkleArp.setExtraControls(strum, flourish, tempoSync, beatDiv);
     }
 
-    void setSparkleCrescendo(float cresc) noexcept
+    void setSparkleCrescendo(float cresc, float range) noexcept
     {
-        sparkleArp.setCrescendo(cresc);
+        sparkleArp.setCrescendo(cresc, range);
     }
 
     void setBpm(double bpm) noexcept

@@ -100,6 +100,7 @@ WavetableAudioProcessor::WavetableAudioProcessor()
     pArpSpeed = apvts.getRawParameterValue("arp_speed"); pArpPitch = apvts.getRawParameterValue("arp_pitch"); pArpLevel = apvts.getRawParameterValue("arp_level");
     pArpStrum = apvts.getRawParameterValue("arp_strum"); pArpFlourish = apvts.getRawParameterValue("arp_flourish");
     pArpCresc = apvts.getRawParameterValue("arp_cresc");
+    pArpRange = apvts.getRawParameterValue("arp_range");
     pArpSync = apvts.getRawParameterValue("arp_sync"); pArpBeat = apvts.getRawParameterValue("arp_beat");
 
     pLimitOn = apvts.getRawParameterValue("limit_on");
@@ -466,6 +467,7 @@ juce::AudioProcessorValueTreeState::ParameterLayout WavetableAudioProcessor::cre
     params.push_back(std::make_unique<juce::AudioParameterFloat>("arp_strum", "Arp Strum", 0.0f, 1.0f, 0.0f));
     params.push_back(std::make_unique<juce::AudioParameterFloat>("arp_flourish", "Arp Flourish", 0.0f, 1.0f, 0.0f));
     params.push_back(std::make_unique<juce::AudioParameterFloat>("arp_cresc", "Arp Crescendo", -1.0f, 1.0f, 0.0f));
+    params.push_back(std::make_unique<juce::AudioParameterFloat>("arp_range", "Arp Dynamic Range", 0.0f, 1.0f, 0.5f));
     params.push_back(std::make_unique<juce::AudioParameterBool>("arp_sync", "Arp Tempo Sync", false));
     params.push_back(std::make_unique<juce::AudioParameterChoice>("arp_beat", "Arp Beat",
         juce::StringArray{ "1/32", "1/16T", "1/16", "1/16D", "1/8", "1/8D", "1/4", "1/2", "1/1" }, 2));
@@ -1319,7 +1321,8 @@ void WavetableAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, juc
                                         pArpFlourish ? pArpFlourish->load() : 0.0f,
                                         pArpSync ? (pArpSync->load() > 0.5f) : false,
                                         pArpBeat ? (int)pArpBeat->load() : 2);
-        colorEngine.setSparkleCrescendo(pArpCresc ? pArpCresc->load() : 0.0f);
+        colorEngine.setSparkleCrescendo(pArpCresc ? pArpCresc->load() : 0.0f,
+                                        pArpRange ? pArpRange->load() : 0.5f);
 
         // ★ ヒープ確保を排除: 事前確保済みバッファを再利用（try_lock でロック待ちも回避）
         if (midiNotesMutex.try_lock()) {
