@@ -341,6 +341,7 @@ private:
     std::atomic<float>* pArpSpeed = nullptr; std::atomic<float>* pArpPitch = nullptr;
     std::atomic<float>* pArpLevel = nullptr;
     std::atomic<float>* pArpStrum = nullptr; std::atomic<float>* pArpFlourish = nullptr; // ★Ver2.7 (B006)
+    std::atomic<float>* pArpCresc = nullptr;
     std::atomic<float>* pArpSync = nullptr; std::atomic<float>* pArpBeat = nullptr;
 
     std::atomic<float>* pLimitOn = nullptr;

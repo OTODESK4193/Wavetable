@@ -175,12 +175,12 @@ public:
         for (auto& v : strumVoices) v.active = false;
     }
 
-    // 既存互換シグネチャ
+    // 既存互換シグネチャ (-2 Oct .. +4 Oct: octIdx 0..6, default 4 = +2 Oct)
     void setParameters(int wave, int mode, float speedHz, int octIdx, float level) noexcept
     {
         currentWave = std::clamp(wave, 0, 4);
         currentMode = std::clamp(mode, 0, 9);
-        currentOctave = (octIdx + 2) * 12;
+        currentOctave = (octIdx - 2) * 12;
         targetLevel = std::max(0.0f, level);
         speedHz_ = std::max(0.5f, speedHz);
         samplesPerStep = (int)(sampleRate / std::max(1.0, static_cast<double>(speedHz_)));
@@ -193,6 +193,12 @@ public:
         flourishAmt = std::clamp(flourish, 0.0f, 1.0f);
         isSync = sync;
         currentBeatIdx = std::clamp(beat, 0, 9);
+    }
+
+    // クレッシェンド / デクレッシェンド (-1.0: デクレッシェンド, 0.0: フラット, +1.0: クレッシェンド)
+    void setCrescendo(float cresc) noexcept
+    {
+        crescAmt = std::clamp(cresc, -1.0f, 1.0f);
     }
 
     void setBpm(double bpm) noexcept
@@ -331,7 +337,14 @@ public:
 
             currentLevel = currentLevel * 0.999f + targetLevel * 0.001f;
             float mainEnv = (mainAmpEnvBuffer != nullptr) ? mainAmpEnvBuffer[i] : 1.0f;
-            float voiceAmp = currentSnapEnv * gate * currentLevel * 0.85f * mainEnv;
+
+            // クレッシェンド / デクレッシェンド係数 (中央0.0 = 均一)
+            float crescGain = 1.0f;
+            if (std::abs(crescAmt) > 0.01f && snap.count > 1) {
+                float stepNorm = static_cast<float>(safeIdx) / static_cast<float>(snap.count - 1);
+                crescGain = std::clamp(1.0f + crescAmt * (2.0f * stepNorm - 1.0f) * 0.9f, 0.10f, 2.0f);
+            }
+            float voiceAmp = currentSnapEnv * gate * currentLevel * 0.85f * mainEnv * crescGain;
 
             float drySigL = rawSample * voiceAmp * pingPongL;
             float drySigR = rawSample * voiceAmp * pingPongR;
@@ -408,6 +421,7 @@ private:
 
     float strumAmt = 0.0f;
     float flourishAmt = 0.0f;
+    float crescAmt = 0.0f;
     bool isSync = false;
     int currentBeatIdx = 3;
 
@@ -569,6 +583,13 @@ private:
                 float sig = sample * sv.env;
                 sv.env *= decayFactor;
                 if (sv.env < 0.001f) sv.active = false;
+
+                // Strum クレッシェンド / デクレッシェンド
+                if (std::abs(crescAmt) > 0.01f && voiceCount > 1) {
+                    float vNorm = static_cast<float>(v) / static_cast<float>(voiceCount - 1);
+                    float strumCresc = std::clamp(1.0f + crescAmt * (2.0f * vNorm - 1.0f) * 0.9f, 0.10f, 2.0f);
+                    sig *= strumCresc;
+                }
 
                 float pan = 0.5f + (v - voiceCount / 2.0f) * (0.5f / (float)voiceCount);
                 sumSigL += sig * (1.0f - pan);
@@ -784,6 +805,11 @@ public:
     void setArpExtraControls(float strum, float flourish, bool tempoSync, int beatDiv) noexcept
     {
         sparkleArp.setExtraControls(strum, flourish, tempoSync, beatDiv);
+    }
+
+    void setSparkleCrescendo(float cresc) noexcept
+    {
+        sparkleArp.setCrescendo(cresc);
     }
 
     void setBpm(double bpm) noexcept

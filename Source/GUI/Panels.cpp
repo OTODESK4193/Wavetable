@@ -1935,7 +1935,7 @@ ColorPanel::ColorPanel(WavetableAudioProcessor& p)
     addCombo(arpModeC,  arpModeL,  "MODE",
              { "Up", "Down", "Up/Down", "Random", "Spiral", "Converge", "Diverge", "Random Walk", "Strum", "Flourish" },
              "arp_mode");
-    addCombo(arpPitchC, arpPitchL, "OCTAVE",   { "+2 Oct", "+3 Oct", "+4 Oct" }, "arp_pitch");
+    addCombo(arpPitchC, arpPitchL, "OCTAVE",   { "-2 Oct", "-1 Oct", "0 Oct", "+1 Oct", "+2 Oct", "+3 Oct", "+4 Oct" }, "arp_pitch");
     addCombo(arpBeatC,  arpBeatL,  "BEAT",     { "1/32", "1/16T", "1/16", "1/16D", "1/8", "1/8D", "1/4", "1/2", "1/1" }, "arp_beat");
 
     arpSync = std::make_unique<GlowToggle>("BPM SYNC");
@@ -1945,6 +1945,7 @@ ColorPanel::ColorPanel(WavetableAudioProcessor& p)
     addKnob(arpLevelK,   arpLevelL,   "LEVEL",      "arp_level",    master);
     addKnob(strumK,      strumL,      "STRUM",      "arp_strum",    master);
     addKnob(flourishK,   flourishL,   "FLOURISH",   "arp_flourish", master);
+    addKnob(crescK,      crescL,      "CRESC",      "arp_cresc",    master);
 
     auto regenIR = [this]
     {
@@ -1982,9 +1983,9 @@ void ColorPanel::paint(juce::Graphics& g)
 
 void ColorPanel::resized()
 {
-    colorOn->setBounds(500, 28, 100, 26);
-    learnButton.setBounds(20, 28, 250, 28);
-    chordLabel.setBounds(280, 28, 210, 28);
+    learnButton.setBounds(20, 28, 240, 28);
+    chordLabel.setBounds(270, 28, 440, 28);
+    colorOn->setBounds(720, 28, 110, 26);
 
     placeCombo(typeL, typeC, 20, 68, 140);
 
@@ -2015,7 +2016,8 @@ void ColorPanel::resized()
     placeKnob(arpSpeedK,   arpSpeedL,   ax, ay); ax += kw;
     placeKnob(arpLevelK,   arpLevelL,   ax, ay); ax += kw;
     placeKnob(strumK,      strumL,      ax, ay); ax += kw;
-    placeKnob(flourishK,   flourishL,   ax, ay);
+    placeKnob(flourishK,   flourishL,   ax, ay); ax += kw;
+    placeKnob(crescK,      crescL,      ax, ay);
 }
 
 // ==========================================================================

@@ -427,8 +427,8 @@ private:
     juce::Label arpWaveL, arpModeL, arpPitchL;
     ValueKnob arpSpeedK, arpLevelK;
     juce::Label arpSpeedL, arpLevelL;
-    ValueKnob strumK, flourishK;
-    juce::Label strumL, flourishL;
+    ValueKnob strumK, flourishK, crescK;
+    juce::Label strumL, flourishL, crescL;
     std::unique_ptr<GlowToggle> arpSync;
     juce::ComboBox arpBeatC; juce::Label arpBeatL;
 };

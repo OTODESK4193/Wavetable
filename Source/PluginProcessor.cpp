@@ -99,6 +99,7 @@ WavetableAudioProcessor::WavetableAudioProcessor()
     pArpWave = apvts.getRawParameterValue("arp_wave"); pArpMode = apvts.getRawParameterValue("arp_mode");
     pArpSpeed = apvts.getRawParameterValue("arp_speed"); pArpPitch = apvts.getRawParameterValue("arp_pitch"); pArpLevel = apvts.getRawParameterValue("arp_level");
     pArpStrum = apvts.getRawParameterValue("arp_strum"); pArpFlourish = apvts.getRawParameterValue("arp_flourish");
+    pArpCresc = apvts.getRawParameterValue("arp_cresc");
     pArpSync = apvts.getRawParameterValue("arp_sync"); pArpBeat = apvts.getRawParameterValue("arp_beat");
 
     pLimitOn = apvts.getRawParameterValue("limit_on");
@@ -460,10 +461,11 @@ juce::AudioProcessorValueTreeState::ParameterLayout WavetableAudioProcessor::cre
     // ★ Ver2.7: 0..9 (Up, Down, UpDown, Random, Spiral, Converge, Diverge, RandomWalk, Strum, Flourish)
     params.push_back(std::make_unique<juce::AudioParameterInt>("arp_mode", "Arp Mode", 0, 9, 0));
     params.push_back(std::make_unique<juce::AudioParameterFloat>("arp_speed", "Arp Speed", speedRange, 20.0f));
-    params.push_back(std::make_unique<juce::AudioParameterInt>("arp_pitch", "Arp Pitch", 0, 2, 1));
+    params.push_back(std::make_unique<juce::AudioParameterInt>("arp_pitch", "Arp Pitch", 0, 6, 4));
     params.push_back(std::make_unique<juce::AudioParameterFloat>("arp_level", "Arp Level", 0.0f, 1.0f, 0.0f));
     params.push_back(std::make_unique<juce::AudioParameterFloat>("arp_strum", "Arp Strum", 0.0f, 1.0f, 0.0f));
     params.push_back(std::make_unique<juce::AudioParameterFloat>("arp_flourish", "Arp Flourish", 0.0f, 1.0f, 0.0f));
+    params.push_back(std::make_unique<juce::AudioParameterFloat>("arp_cresc", "Arp Crescendo", -1.0f, 1.0f, 0.0f));
     params.push_back(std::make_unique<juce::AudioParameterBool>("arp_sync", "Arp Tempo Sync", false));
     params.push_back(std::make_unique<juce::AudioParameterChoice>("arp_beat", "Arp Beat",
         juce::StringArray{ "1/32", "1/16T", "1/16", "1/16D", "1/8", "1/8D", "1/4", "1/2", "1/1" }, 2));
@@ -1317,6 +1319,7 @@ void WavetableAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, juc
                                         pArpFlourish ? pArpFlourish->load() : 0.0f,
                                         pArpSync ? (pArpSync->load() > 0.5f) : false,
                                         pArpBeat ? (int)pArpBeat->load() : 2);
+        colorEngine.setSparkleCrescendo(pArpCresc ? pArpCresc->load() : 0.0f);
 
         // ★ ヒープ確保を排除: 事前確保済みバッファを再利用（try_lock でロック待ちも回避）
         if (midiNotesMutex.try_lock()) {
