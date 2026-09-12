@@ -296,12 +296,14 @@ public:
                     }
                     workPtr[0] = 0.0f;
                     fft.performRealOnlyInverseTransform(workPtr);
-                    constexpr float ifftScale = 1.0f / 2048.0f;
+                    float peak = 1e-9f;
+                    for (int i = 0; i < 2048; ++i) peak = std::max(peak, std::abs(workPtr[i]));
+                    const float normalizeScale = (peak > 1e-9f) ? (1.0f / peak) : 1.0f;
                     auto* destPtr = newSet->levels[lvl].getWritePointer(0);
                     for (int i = 0; i < 2048; ++i) {
                         size_t dstIdx = static_cast<size_t>(f) * 2048 + static_cast<size_t>(i);
                         if (dstIdx < static_cast<size_t>(newSet->totalSamples)) {
-                            destPtr[dstIdx] = juce::jlimit(-1.0f, 1.0f, workPtr[i] * ifftScale);
+                            destPtr[dstIdx] = juce::jlimit(-1.0f, 1.0f, workPtr[i] * normalizeScale);
                         }
                     }
                 }

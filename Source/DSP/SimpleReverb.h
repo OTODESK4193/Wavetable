@@ -250,8 +250,9 @@ private:
         if (rIdx < 0) rIdx += size;
 
         float bufOut = buf[(size_t)rIdx];
-        float v = in + bufOut * g;
-        float out = -in * g + v;
+        // 正しい Dattorro 散逸型オールパス: |H(z)| = 1 (ユニタリゲイン)
+        float v = in - bufOut * g;
+        float out = v * g + bufOut;
         buf[(size_t)idx] = v;
 
         idx = (idx + 1) % size;
@@ -270,8 +271,9 @@ private:
         float frac = rPos - (float)i0;
         float bufOut = buf[(size_t)i0] + frac * (buf[(size_t)i1] - buf[(size_t)i0]);
 
-        float v = in + bufOut * g;
-        float out = -in * g + v;
+        // 正しい Dattorro 散逸型オールパス: |H(z)| = 1 (ユニタリゲイン)
+        float v = in - bufOut * g;
+        float out = v * g + bufOut;
         buf[(size_t)idx] = v;
 
         idx = (idx + 1) % size;
