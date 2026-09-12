@@ -221,7 +221,8 @@ private:
 
         // 毎フレーム振り直すとノイズになるため、テーブルは一度だけ作る
         juce::Random rng(0x5EED1234);
-        for (int i = 0; i <= kRandTable; ++i) randTable[(size_t)i] = rng.nextFloat();
+        for (int i = 0; i < kRandTable; ++i) randTable[(size_t)i] = rng.nextFloat();
+        randTable[(size_t)kRandTable] = randTable[0]; // 終端と始端を一致させて完全な円環にし、境界段差ノイズを防止
     }
 
     void processSTFTFrame(int mA, float aA, float sA, int mB, float aB, float sB, int mC, float aC, float sC)

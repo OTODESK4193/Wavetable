@@ -911,6 +911,7 @@ private:
         float sync_pw_recip = 2.0f;
         float sync_pw_inv_recip = 2.0f;
         float asym_pt = 0.5f;
+        float asym_mirror_pos = 0.5f;
         float asym_m_mul1 = 1.0f;
         float asym_m_mul2 = 1.0f;
         float asym_abs_amt = 0.0f;
@@ -996,21 +997,25 @@ private:
             w.sync_pw_inv_recip = 0.5f / (1.0f - w.sync_pw);
         }
         else if (mode == 3) {
-            w.quant_st = 1.0f + std::abs(amt) * 7.0f;
-            // ★ Ver2.0 修正: applyPhaseWarp(mode 3) は sat_shift_half を読むのに
-            //   ここで設定していなかったため、SHIFT ノブが完全に無視されていた。
+            w.quant_abs_amt = std::abs(amt);
+            w.quant_st = 1.0f + w.quant_abs_amt * 7.0f;
             w.sat_shift_half = shift * 0.5f;
         }
         else if (mode == 4) {
-            // ★ Ver2.0 改修: 旧実装は位相を 0..0.5 に畳んでいたため
-            //   ウェーブテーブルの前半しか読まれず、細いオクターブ上の音になっていた。
-            //   ピボットで折り返しつつ 0..1 の全域を使うようにする（前進 -> 後退）。
-            w.asym_pt = std::clamp(0.5f + shift * 0.45f, 0.05f, 0.95f);
-            w.asym_m_mul1 = 1.0f / w.asym_pt;
-            w.asym_m_mul2 = 1.0f / (1.0f - w.asym_pt);
+            // ★ Mode 4: Mirror (Asymmetry) - Mirror Point 方式
+            // 周期境界での位相不連続（クリックノイズ）を完全に解消
             w.asym_abs_amt = std::abs(amt);
-            w.asym_one_minus_amt = 1.0f - w.asym_abs_amt;
             w.asym_amt_neg = (amt < 0.0f);
+            w.asym_pt = std::clamp(0.5f + shift * 0.45f, 0.05f, 0.95f);
+            if (w.asym_amt_neg) {
+                w.asym_mirror_pos = std::clamp(w.asym_pt * w.asym_abs_amt, 0.0001f, 0.9999f);
+                w.asym_m_mul1 = 1.0f / w.asym_mirror_pos;
+                w.asym_m_mul2 = 1.0f / (1.0f - w.asym_mirror_pos);
+            } else {
+                w.asym_mirror_pos = std::clamp(1.0f - (1.0f - w.asym_pt) * w.asym_abs_amt, 0.0001f, 0.9999f);
+                w.asym_m_mul1 = 1.0f / w.asym_mirror_pos;
+                w.asym_m_mul2 = 1.0f / (1.0f - w.asym_mirror_pos);
+            }
         }
         else if (mode == 5) {
             // ★ Ver2.0 差し替え: 旧 "Flip" は SHIFT=0 で厳密に -v（極性反転）となり
@@ -1121,17 +1126,28 @@ private:
         else if (mode == 3) {
             float res = (p + w.sat_shift_half) * w.quant_st;
             res -= std::floor(res);
-            if (res > 0.985f) sOut *= (1.0f - res) / 0.015f; else if (res < 0.015f) sOut *= res / 0.015f;
+            // ★ サイン窓による Windowed Sync: 高音域でも飛び越えなし・クリックゼロ
+            if (w.quant_abs_amt > 0.001f) {
+                float win = fastSineNorm(res * 0.5f);
+                sOut *= ((1.0f - w.quant_abs_amt) + w.quant_abs_amt * win);
+            }
             warped = res - w.sat_shift_half;
-            if (warped >= 1.0f) warped -= 1.0f; else if (warped < 0.0f) warped += 1.0f;
+            warped -= std::floor(warped);
         }
         else if (mode == 4) {
-            // ピボットまで前進、以降は後退（0..1 の全域を使う三角マッピング）
-            float m = (p < w.asym_pt) ? (p * w.asym_m_mul1)
-                                      : (1.0f - (p - w.asym_pt) * w.asym_m_mul2);
-            // Amount が負のときは向きを反転（後退 -> 前進）
-            if (w.asym_amt_neg) m = 1.0f - m;
-            warped = p * w.asym_one_minus_amt + m * w.asym_abs_amt;
+            // ★ Mode 4: Mirror (Asymmetry) - Mirror Point 方式
+            // 境界での位相不連続（クリックノイズ）を完全に解消
+            if (w.asym_abs_amt < 0.001f) return p;
+            if (w.asym_amt_neg) {
+                warped = (p < w.asym_mirror_pos)
+                    ? (1.0f - p * w.asym_m_mul1)
+                    : ((p - w.asym_mirror_pos) * w.asym_m_mul2);
+            } else {
+                warped = (p < w.asym_mirror_pos)
+                    ? (p * w.asym_m_mul1)
+                    : (1.0f - (p - w.asym_mirror_pos) * w.asym_m_mul2);
+            }
+            return warped; // 両端で連続性が保証されているため、フレーム端フェードをスキップして直接返す
         }
 
         if (originalPhase < fadeWidth) {
