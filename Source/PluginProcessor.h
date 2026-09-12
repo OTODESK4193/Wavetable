@@ -210,7 +210,7 @@ private:
     AmpSim           subAmp;
     OttMultiband     subOtt;
     SootheResonance  subSoothe;
-    void processSubBusFx(juce::AudioBuffer<float>& sub, int numSamples);
+    void processSubBusFx(juce::AudioBuffer<float>& sub, int numSamples, double bpm = 120.0);
 
     // ★ Ver2.0: SUB BYPASS FX 用のサブ専用バス（FX チェーンを迂回してマスター直前で合流）
     juce::AudioBuffer<float> subBusBuffer;
@@ -228,8 +228,10 @@ private:
 
     // ★ Ver2.0: FX / マスター系のスムージング（従来は生の atomic 値を直接使用）
     juce::SmoothedValue<float> smChoMix, smChoDepth, smChoSpeed;
-    juce::SmoothedValue<float> smDlyTime, smDlyFb, smDlyMix, smDlyDamp;
-    juce::SmoothedValue<float> smRevMix, smRevSize, smRevWidth, smRevDecay;
+    juce::SmoothedValue<float> smChoWidth, smChoTone;
+    juce::SmoothedValue<float> smDlyTime, smDlyFb, smDlyMix, smDlyDamp, smDlyDuck;
+    juce::SmoothedValue<float> smRevMix, smRevSize, smRevWidth, smRevDecay, smRevDamp, smRevPreDelay;
+    juce::SmoothedValue<float> smAmpDrive, smAmpMix, smAmpTone, smAmpPresence;
     juce::SmoothedValue<float> smLimitCeil;
     juce::SmoothedValue<float> smColorMix, smColorIrVol, smColorPreHp, smColorPostHp;
     std::unique_ptr<juce::dsp::Oversampling<float>> oversampler2x;
@@ -350,9 +352,13 @@ private:
 
     // ★④ FX パラメータ
     std::atomic<float>* pChoOn = nullptr; std::atomic<float>* pChoMix = nullptr; std::atomic<float>* pChoDepth = nullptr; std::atomic<float>* pChoSpeed = nullptr;
+    std::atomic<float>* pChoWidth = nullptr; std::atomic<float>* pChoTone = nullptr;
     std::atomic<float>* pDlyOn = nullptr; std::atomic<float>* pDlyTime = nullptr; std::atomic<float>* pDlyFb = nullptr; std::atomic<float>* pDlyMix = nullptr; std::atomic<float>* pDlyDamp = nullptr; std::atomic<float>* pDlyPing = nullptr;
+    std::atomic<float>* pDlyDuck = nullptr; std::atomic<float>* pDlySync = nullptr;
     std::atomic<float>* pRevOn = nullptr; std::atomic<float>* pRevMix = nullptr; std::atomic<float>* pRevSize = nullptr; std::atomic<float>* pRevWidth = nullptr; std::atomic<float>* pRevDecay = nullptr;
-    std::atomic<float>* pAmpOn = nullptr; std::atomic<float>* pAmpType = nullptr; std::atomic<float>* pAmpDrive = nullptr; std::atomic<float>* pAmpMix = nullptr; // ★Ver2.0
+    std::atomic<float>* pRevDamp = nullptr; std::atomic<float>* pRevPreDelay = nullptr;
+    std::atomic<float>* pAmpOn = nullptr; std::atomic<float>* pAmpType = nullptr; std::atomic<float>* pAmpDrive = nullptr; std::atomic<float>* pAmpMix = nullptr;
+    std::atomic<float>* pAmpTone = nullptr; std::atomic<float>* pAmpPresence = nullptr;
     std::array<std::atomic<float>*, kNumFxSlots> pFxOrd = {}; // ★FXチェーン順
     std::atomic<float>* pMaxVoices = nullptr;
     std::atomic<float>* pColorTheme = nullptr; // ★Ver2.0 (プリセット保存から除外するため保持)

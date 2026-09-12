@@ -51,7 +51,8 @@ public:
 
     void prepare(double sampleRate, int samplesPerBlock)
     {
-        juce::ignoreUnused(sampleRate, samplesPerBlock);
+        juce::ignoreUnused(samplesPerBlock);
+        currentSampleRate = (sampleRate > 1000.0) ? (float)sampleRate : 44100.0f;
         reset();
     }
 
@@ -155,15 +156,19 @@ public:
 
             for (size_t k = 1; k < dnB; ++k)
             {
-                const float g = (dSrc[k] > 1.0e-9f) ? (dMag[k] / dSrc[k]) : 0.0f;
+                const float g = (dSrc[k] > 1.0e-7f) ? juce::jlimit(0.0f, 16.0f, dMag[k] / dSrc[k]) : 0.0f;
                 dWS[k * 2] *= g;
                 dWS[k * 2 + 1] *= g;
             }
 
-            // ★ Ver2.2 Harm Shift も表示に反映させる
-            if (mA == 16) applyHarmShift(dWS.data(), dnB, aA, sA);
-            if (mB == 16) applyHarmShift(dWS.data(), dnB, aB, sB);
-            if (mC == 16) applyHarmShift(dWS.data(), dnB, aC, sC);
+            auto applyComplexModesDisplay = [&](int m, float a, float s) {
+                if (m == 10) applyComplexHarmStretch(dWS.data(), dnB, a, s);
+                else if (m == 16) applyHarmShift(dWS.data(), dnB, a, s);
+                else if (m == 18) applyComplexSpecMirror(dWS.data(), dnB, a, s);
+            };
+            applyComplexModesDisplay(mA, aA, sA);
+            applyComplexModesDisplay(mB, aB, sB);
+            applyComplexModesDisplay(mC, aC, sC);
 
             dFFT.performRealOnlyInverseTransform(dWS.data());
             for (size_t i = 0; i < 512; ++i) buffer[i] = dWS[i];
@@ -186,7 +191,9 @@ private:
     //   ここに来る添字は必ず非負なので値は完全に同一。
     //   STFT フレームごとに 4096 回 + 毎サンプル 1 回発生していた。
     static constexpr int fifoMask = fifoSize - 1;
-    static constexpr float gainCorrection = 0.75f;
+    static constexpr float gainCorrection = 1.0f; // ★ COLA (Constant Overlap-Add) 50% 重なりで完全再構成
+
+    float currentSampleRate = 44100.0f;
 
     // Random Amp 用の固定乱数テーブル（2 の冪）
     static constexpr int kRandTable = 512;
@@ -196,7 +203,7 @@ private:
     std::array<float, kRandTable + 1> randTable{};
 
     std::array<float, fifoSize> inputFifoL, inputFifoR, outputFifoL, outputFifoR;
-    std::array<float, fftSize * 2> fftWorkspaceL, fftWorkspaceR;
+    std::array<float, fftSize * 2> fftWorkspaceL, fftWorkspaceR, tempWS;
 
     // 加工前の振幅（ゲイン算出用）と加工後の振幅
     std::array<float, nBins> magL{}, magR{}, srcL{}, srcR{}, tempMag{};
@@ -253,20 +260,25 @@ private:
         if (isSpectralMode(mB)) { applyMorph(magL.data(), tempMag.data(), 0, mB, aB, sB, nBins); applyMorph(magR.data(), tempMag.data(), 1, mB, aB, sB, nBins); }
         if (isSpectralMode(mC)) { applyMorph(magL.data(), tempMag.data(), 0, mC, aC, sC, nBins); applyMorph(magR.data(), tempMag.data(), 1, mC, aC, sC, nBins); }
 
-        // ★ 複素数へ直接ゲインを掛ける（位相は完全に保存される）
+        // ★ 複素数へ直接ゲインを掛ける（位相は完全に保存される、除算保護クランプ付き）
         for (size_t k = 1; k < nBins; ++k)
         {
-            const float gL = (srcL[k] > 1.0e-9f) ? (magL[k] / srcL[k]) : 0.0f;
-            const float gR = (srcR[k] > 1.0e-9f) ? (magR[k] / srcR[k]) : 0.0f;
+            const float gL = (srcL[k] > 1.0e-7f) ? juce::jlimit(0.0f, 16.0f, magL[k] / srcL[k]) : 0.0f;
+            const float gR = (srcR[k] > 1.0e-7f) ? juce::jlimit(0.0f, 16.0f, magR[k] / srcR[k]) : 0.0f;
             fftWorkspaceL[k * 2] *= gL; fftWorkspaceL[k * 2 + 1] *= gL;
             fftWorkspaceR[k * 2] *= gR; fftWorkspaceR[k * 2 + 1] *= gR;
         }
 
-        // ★ Ver2.2 Harm Shift (16): 倍音の位置そのものを動かすので、
-        //   振幅ゲインではなく複素データへ直接ビンシフトを掛ける。
-        if (mA == 16) { applyHarmShift(fftWorkspaceL.data(), nBins, aA, sA); applyHarmShift(fftWorkspaceR.data(), nBins, aA, sA); }
-        if (mB == 16) { applyHarmShift(fftWorkspaceL.data(), nBins, aB, sB); applyHarmShift(fftWorkspaceR.data(), nBins, aB, sB); }
-        if (mC == 16) { applyHarmShift(fftWorkspaceL.data(), nBins, aC, sC); applyHarmShift(fftWorkspaceR.data(), nBins, aC, sC); }
+        // ★ 複素スペクトル直接転送モード (10: Harm Stretch, 16: Harm Shift, 18: Spec Mirror)
+        //   倍音の移動・折り返しを複素バッファ上で直接行うことでゼロ除算・倍音消滅を根絶
+        auto applyComplexModes = [&](int m, float a, float s) {
+            if (m == 10) { applyComplexHarmStretch(fftWorkspaceL.data(), nBins, a, s); applyComplexHarmStretch(fftWorkspaceR.data(), nBins, a, s); }
+            else if (m == 16) { applyHarmShift(fftWorkspaceL.data(), nBins, a, s); applyHarmShift(fftWorkspaceR.data(), nBins, a, s); }
+            else if (m == 18) { applyComplexSpecMirror(fftWorkspaceL.data(), nBins, a, s); applyComplexSpecMirror(fftWorkspaceR.data(), nBins, a, s); }
+        };
+        applyComplexModes(mA, aA, sA);
+        applyComplexModes(mB, aB, sB);
+        applyComplexModes(mC, aC, sC);
 
         inverseFFT.performRealOnlyInverseTransform(fftWorkspaceL.data());
         inverseFFT.performRealOnlyInverseTransform(fftWorkspaceR.data());
@@ -325,19 +337,23 @@ private:
             const int i1 = i0 + 1;
             const float frac = pos - (float)i0;
 
-            static const float fmts[5][3] = {
-                { 32.0f,  55.0f, 120.0f }, // A
-                { 14.0f, 102.0f, 139.0f }, // I
-                { 14.0f,  41.0f, 116.0f }, // U
-                { 18.0f,  74.0f, 111.0f }, // E
-                { 18.0f,  37.0f, 120.0f }  // O
+            // 各母音の Hz 単位フォルマント周波数 (F1, F2, F3)
+            static const float fmtsHz[5][3] = {
+                {  730.0f, 1090.0f, 2440.0f }, // A
+                {  270.0f, 2290.0f, 3010.0f }, // I
+                {  300.0f,  870.0f, 2240.0f }, // U
+                {  530.0f, 1840.0f, 2480.0f }, // E
+                {  510.0f,  800.0f, 2410.0f }  // O
             };
+            // フォルマント帯域重み (F1: 0dB, F2: -4dB, F3: -10dB)
+            static const float fmtWeights[3] = { 1.0f, 0.63f, 0.31f };
 
-            float curF[3];
+            float curFHz[3];
             for (int j = 0; j < 3; ++j)
-                curF[j] = fmts[seq[i0]][j] * (1.0f - frac) + fmts[seq[i1]][j] * frac;
+                curFHz[j] = fmtsHz[seq[i0]][j] * (1.0f - frac) + fmtsHz[seq[i1]][j] * frac;
 
-            const float scale = (float)nB / 1024.0f;
+            const float sr = (currentSampleRate > 1000.0f) ? currentSampleRate : 44100.0f;
+            const float binPerHz = (float)(nB * 2) / sr;
             const float a = std::abs(amt);
 
             for (size_t k = 1; k < nB; ++k)
@@ -345,86 +361,22 @@ private:
                 float env = 0.001f;
                 for (int j = 0; j < 3; ++j)
                 {
-                    const float target = curF[j] * scale;
-                    const float width = target * 0.15f + 4.0f * scale;
+                    const float target = curFHz[j] * binPerHz;
+                    const float width = std::max(2.0f, target * 0.15f);
                     const float dist = std::abs((float)k - target);
                     const float x2 = (dist * dist) / (width * width);
-                    env += 1.0f / (1.0f + x2 + 0.5f * x2 * x2);
+                    env += (1.0f / (1.0f + x2 + 0.5f * x2 * x2)) * fmtWeights[j];
                 }
                 mag[k] = mag[k] * (1.0f - a) + (mag[k] * env * 4.0f) * a;
             }
         }
         else if (mode == 10)
         {
-            // ------------------------------------------------------------
-            // Harmonic Stretch
-            //   マイナス方向（好評だった線形圧縮）はそのまま維持。
-            //   プラス方向は「線形に広げるだけ」で面白みが無かったため、
-            //   べき乗マッピングによる非整数倍音（ストレッチ弦・ベル系）へ変更。
-            //     src = (nB-1) * (k/(nB-1))^(1 + amt)
-            //   指数 > 1 で高次ほど間隔が開き、金属的な倍音配置になる。
-            // ------------------------------------------------------------
-            if (amt < 0.0f)
-            {
-                const float str = std::exp2(amt);           // 0.5 .. 1.0
-                const float cnt = (shift + 1.0f) * 0.5f * (float)nB;
-                const float inv = 1.0f / str;
-
-                for (size_t k = 1; k < nB; ++k)
-                {
-                    const float src = cnt + ((float)k - cnt) * inv;
-                    if (src < 1.0f || src >= (float)(nB - 1)) { tMag[k] = 0.0f; continue; }
-                    const int   k0 = (int)src;
-                    const float f  = src - (float)k0;
-                    tMag[k] = mag[(size_t)k0] * (1.0f - f) + mag[(size_t)(k0 + 1)] * f;
-                }
-            }
-            else // amt >= 0: 剛性弦の物理モデル（インハーモニシティ）による美しいベル・金属音化
-            {
-                // インハーモニシティ係数 B: amt=0 -> B=0, amt=1 -> B=500 (強力な金属的ストレッチ)
-                const float B = amt * amt * 500.0f;
-                const float top = (float)(nB - 1);
-                
-                // shift は周波数軸のワープカーブ (gamma) を制御:
-                // shift = 0   -> gamma = 1 (標準的な物理インハーモニシティ)
-                // shift > 0   -> gamma > 1 (基音を維持し、高域のみを急激にストレッチ)
-                // shift < 0   -> gamma < 1 (基音から強烈にストレッチさせ音程を破壊)
-                const float gamma = std::exp2(shift);
-                const float invGamma = 1.0f / gamma;
-                const float eps = 1.0e-4f;
-
-                for (size_t k = 1; k < nB; ++k)
-                {
-                    const float t = (float)k / top;
-                    float src_t = t;
-                    if (B > eps)
-                    {
-                        // 1. 周波数軸のワープ（shiftによる効き目の重み付け）
-                        const float t_warp = std::pow(t, gamma);
-                        const float t2 = t_warp * t_warp;
-                        
-                        // 2. 剛性弦のインハーモニシティ物理公式 f_st = f * sqrt(1 + B * f^2) の完全な解析的逆関数
-                        const float inner = 1.0f + 4.0f * B * t2;
-                        const float num = std::sqrt(inner) - 1.0f;
-                        const float u = std::sqrt(num / (2.0f * B));
-                        
-                        // 3. ワープの解除
-                        src_t = std::pow(u, invGamma);
-                    }
-
-                    float src = src_t * top;
-
-                    if (src < 1.0f || src >= top) { tMag[k] = 0.0f; continue; }
-                    const int   k0 = (int)src;
-                    const float f  = src - (float)k0;
-                    tMag[k] = mag[(size_t)k0] * (1.0f - f) + mag[(size_t)(k0 + 1)] * f;
-                }
-            }
-            for (size_t k = 1; k < nB; ++k) mag[k] = tMag[k];
+            // ★ Mode 10: Harm Stretch は複素スペクトル直接転送 (applyComplexHarmStretch) で完全処理
         }
         else if (mode == 11)
         {
-            // Spec Cut
+            // Spec Cut: 対数周波数軸 (20Hz .. 20kHz) マッピング
             float mappedAmt = amt;
             if (mappedAmt < 0.0f) mappedAmt *= 0.08f;
 
@@ -432,11 +384,15 @@ private:
             if (absAmt < 0.001f) return;
 
             const bool isHighCut = (mappedAmt > 0.0f);
-            const float cutBin = isHighCut ? (float)nB * (1.0f - absAmt) : (float)nB * absAmt;
+            const float sr = (currentSampleRate > 1000.0f) ? currentSampleRate : 44100.0f;
+            const float minHz = 20.0f;
+            const float maxHz = sr * 0.48f;
+            const float cutHz = isHighCut ? (maxHz * std::pow(minHz / maxHz, absAmt))
+                                          : (minHz * std::pow(maxHz / minHz, absAmt));
+            const float cutBin = cutHz * ((float)(nB * 2) / sr);
 
             const float reso = std::abs(shift) * 4.0f;
-            float rW = 10.0f * ((float)nB / 1024.0f);
-            if (rW < 2.0f) rW = 2.0f;
+            float rW = std::max(2.0f, cutBin * 0.15f);
 
             for (size_t k = 1; k < nB; ++k)
             {
@@ -576,55 +532,7 @@ private:
         }
         else if (mode == 18)
         {
-            // ------------------------------------------------------------
-            // Spec Mirror : ピボットを中心にスペクトルを折り返す
-            //   低い倍音と高い倍音が入れ替わるため、現実には存在しない音になる。
-            //     AMOUNT : 元のスペクトルとのクロスフェード
-            //     SHIFT  : 折り返しの中心（bin 20..205 ＝ 約 0.5..4.8kHz @48k）
-            //
-            //   ★ 2 点、実装上の工夫がある。
-            //     1) 折り返し範囲の外（src がスペクトル外に出るビン）は
-            //        ゼロにせず「元のまま」にしている。ゼロにすると
-            //        ピボットが高いときに倍音が全部範囲外へ行って
-            //        無音になってしまう（検証で発覚）。
-            //     2) 折り返すと倍音の重心が動いて音量が大きく変わるため、
-            //        振幅の総和を入力に合わせて正規化する（0.25..2.0 倍で制限）。
-            //        SHIFT を動かしても音量が安定する。
-            // ------------------------------------------------------------
-            const float a = juce::jlimit(0.0f, 1.0f, std::abs(amt));
-            if (a < 0.001f) return;
-
-            // ウェーブテーブルの倍音は低域のビンに集まるので、
-            // ピボットは nB の 2% .. 20% に置く
-            const float pivot = (0.02f + (shift + 1.0f) * 0.5f * 0.18f) * (float)nB;
-
-            float sumIn = 0.0f;
-            for (size_t k = 1; k < nB; ++k) sumIn += mag[k];
-
-            for (size_t k = 1; k < nB; ++k)
-            {
-                const float src = 2.0f * pivot - (float)k;
-                if (src >= 1.0f && src < (float)(nB - 1))
-                {
-                    const int   k0 = (int)src;
-                    const float f  = src - (float)k0;
-                    tMag[k] = mag[(size_t)k0] * (1.0f - f) + mag[(size_t)(k0 + 1)] * f;
-                }
-                else
-                {
-                    tMag[k] = mag[k]; // 折り返し範囲の外は素通し
-                }
-            }
-
-            float sumOut = 0.0f;
-            for (size_t k = 1; k < nB; ++k)
-            {
-                tMag[k] = mag[k] * (1.0f - a) + tMag[k] * a;
-                sumOut += tMag[k];
-            }
-
-            const float norm = juce::jlimit(0.25f, 2.0f, sumIn / juce::jmax(1.0e-9f, sumOut));
-            for (size_t k = 1; k < nB; ++k) mag[k] = tMag[k] * norm;
+            // ★ Mode 18: Spec Mirror は複素スペクトル直接転送 (applyComplexSpecMirror) で完全処理
         }
     }
 
@@ -675,6 +583,104 @@ private:
                 if (src < top) { ws[k * 2] = ws[src * 2]; ws[k * 2 + 1] = ws[src * 2 + 1]; }
                 else           { ws[k * 2] = 0.0f;        ws[k * 2 + 1] = 0.0f; }
             }
+        }
+    }
+
+    // ★ 複素スペクトル直接転送による Harmonic Stretch（ゼロ除算・倍音消滅を完全排除）
+    void applyComplexHarmStretch(float* ws, size_t nB, float amt, float shift)
+    {
+        const float a = std::abs(amt);
+        if (a < 0.001f) return;
+
+        for (size_t i = 0; i < nB * 2; ++i) tempWS[i] = 0.0f;
+        const float top = (float)(nB - 1);
+
+        if (amt < 0.0f)
+        {
+            const float str = std::exp2(amt); // 0.5 .. 1.0
+            const float cnt = (shift + 1.0f) * 0.5f * (float)nB;
+            const float inv = 1.0f / str;
+
+            for (size_t k = 1; k < nB; ++k)
+            {
+                const float src = cnt + ((float)k - cnt) * inv;
+                if (src >= 1.0f && src < top)
+                {
+                    const int k0 = (int)src;
+                    const float f = src - (float)k0;
+                    tempWS[k * 2]     = ws[k0 * 2]     * (1.0f - f) + ws[(k0 + 1) * 2]     * f;
+                    tempWS[k * 2 + 1] = ws[k0 * 2 + 1] * (1.0f - f) + ws[(k0 + 1) * 2 + 1] * f;
+                }
+            }
+        }
+        else
+        {
+            const float B = amt * amt * 500.0f;
+            const float gamma = std::exp2(shift);
+            const float invGamma = 1.0f / gamma;
+            const float eps = 1.0e-4f;
+
+            for (size_t k = 1; k < nB; ++k)
+            {
+                const float t = (float)k / top;
+                float src_t = t;
+                if (B > eps)
+                {
+                    const float t_warp = std::pow(t, gamma);
+                    const float t2 = t_warp * t_warp;
+                    const float inner = 1.0f + 4.0f * B * t2;
+                    const float num = std::sqrt(inner) - 1.0f;
+                    const float u = std::sqrt(num / (2.0f * B));
+                    src_t = std::pow(u, invGamma);
+                }
+                const float src = src_t * top;
+                if (src >= 1.0f && src < top)
+                {
+                    const int k0 = (int)src;
+                    const float f = src - (float)k0;
+                    tempWS[k * 2]     = ws[k0 * 2]     * (1.0f - f) + ws[(k0 + 1) * 2]     * f;
+                    tempWS[k * 2 + 1] = ws[k0 * 2 + 1] * (1.0f - f) + ws[(k0 + 1) * 2 + 1] * f;
+                }
+            }
+        }
+
+        for (size_t k = 1; k < nB; ++k)
+        {
+            ws[k * 2]     = ws[k * 2]     * (1.0f - a) + tempWS[k * 2]     * a;
+            ws[k * 2 + 1] = ws[k * 2 + 1] * (1.0f - a) + tempWS[k * 2 + 1] * a;
+        }
+    }
+
+    // ★ 複素スペクトル直接転送による Spec Mirror（ピボット折り返しでの倍音消滅を完全排除）
+    void applyComplexSpecMirror(float* ws, size_t nB, float amt, float shift)
+    {
+        const float a = juce::jlimit(0.0f, 1.0f, std::abs(amt));
+        if (a < 0.001f) return;
+
+        for (size_t i = 0; i < nB * 2; ++i) tempWS[i] = 0.0f;
+        const float pivot = (0.02f + (shift + 1.0f) * 0.5f * 0.18f) * (float)nB;
+
+        for (size_t k = 1; k < nB; ++k)
+        {
+            const float src = 2.0f * pivot - (float)k;
+            if (src >= 1.0f && src < (float)(nB - 1))
+            {
+                const int k0 = (int)src;
+                const float f = src - (float)k0;
+                tempWS[k * 2]     = ws[k0 * 2]     * (1.0f - f) + ws[(k0 + 1) * 2]     * f;
+                tempWS[k * 2 + 1] = ws[k0 * 2 + 1] * (1.0f - f) + ws[(k0 + 1) * 2 + 1] * f;
+            }
+            else
+            {
+                tempWS[k * 2]     = ws[k * 2];
+                tempWS[k * 2 + 1] = ws[k * 2 + 1];
+            }
+        }
+
+        for (size_t k = 1; k < nB; ++k)
+        {
+            ws[k * 2]     = ws[k * 2]     * (1.0f - a) + tempWS[k * 2]     * a;
+            ws[k * 2 + 1] = ws[k * 2 + 1] * (1.0f - a) + tempWS[k * 2 + 1] * a;
         }
     }
 };

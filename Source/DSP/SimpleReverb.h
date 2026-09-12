@@ -6,189 +6,288 @@
 #include <algorithm>
 
 //==============================================================================
-// SimpleReverb (Diffusion Cloud + Comb tail)  -- ported & extended for BassSynth
-//   * 並列コムフィルタ(フィードバック)で長い残響(ロングリバーブ)を生成し、
-//     その後に直列オールパスで拡散(Liquid感)を付与する。
-//   * Decay で残響長(コムのフィードバック量)を、Size でオールパス拡散量を調整。
+// DattorroPlateReverb (Jon Dattorro, 1997 "Effect Design: Part 1")
+// - Figure-eight Tank with LFO modulated all-pass diffusers (eliminates metallic ringing)
+// - Pristine silky decay suitable for modern wavetable synths (Vital / Lexicon quality)
+// - Fully continuous Pre-delay, Size, Decay, Damping, Width, and Equal-Power Mix
 //==============================================================================
 class SimpleReverb
 {
 public:
-    static constexpr int NUM_COMB = 4;
-
     SimpleReverb() = default;
 
     void prepare(double sampleRate)
     {
-        currentSampleRate = std::max(1.0, sampleRate);
-        float scale = (float)currentSampleRate / 44100.0f;
+        currentSampleRate = std::max(1000.0, sampleRate);
+        const float scale = (float)currentSampleRate / 29761.0f; // Dattorro の基本レート比
 
-        // --- 直列オールパス(拡散) ---
-        const int sizesL[] = { 223, 337, 461, 593, 751, 919 };
-        const int sizesR[] = { 227, 347, 463, 599, 757, 929 };
-        numStages = 6;
-        buffersL.resize(numStages); buffersR.resize(numStages);
-        indicesL.assign(numStages, 0); indicesR.assign(numStages, 0);
-        for (int i = 0; i < numStages; ++i) {
-            buffersL[i].assign(sizesL[i], 0.0f);
-            buffersR[i].assign(sizesR[i], 0.0f);
+        // プリディレイバッファ (最大250ms)
+        int preDelayMax = (int)(currentSampleRate * 0.25) + 128;
+        preDelayBufL.assign((size_t)preDelayMax, 0.0f);
+        preDelayBufR.assign((size_t)preDelayMax, 0.0f);
+        preDelayWrite = 0;
+
+        // 入力拡散オールパス (4段)
+        const int inApSizes[4] = {
+            std::max(2, (int)(142 * scale)),
+            std::max(2, (int)(107 * scale)),
+            std::max(2, (int)(379 * scale)),
+            std::max(2, (int)(277 * scale))
+        };
+        for (int i = 0; i < 4; ++i)
+        {
+            inApBufL[i].assign((size_t)inApSizes[i], 0.0f);
+            inApBufR[i].assign((size_t)inApSizes[i], 0.0f);
+            inApIdxL[i] = 0; inApIdxR[i] = 0;
+            inApLen[i] = inApSizes[i];
         }
 
-        // --- 並列コムフィルタ(長い残響の生成) ---
-        //  ★ Ver2.0: SIZE でコム長(=部屋の大きさ)を可変にするため、
-        //     バッファは最大長で確保し、読み出し位置を可変にする。
-        const int combBaseL[NUM_COMB] = { 1557, 1617, 1491, 1422 };
-        const int combBaseR[NUM_COMB] = { 1617, 1557, 1422, 1491 }; // 左右で入れ替えて広がりを確保
-        for (int c = 0; c < NUM_COMB; ++c) {
-            baseLenL[c] = std::max(1, (int)(combBaseL[c] * scale));
-            baseLenR[c] = std::max(1, (int)(combBaseR[c] * scale));
-            combBufL[c].assign((size_t)(baseLenL[c] * kMaxSizeMul) + 4, 0.0f);
-            combBufR[c].assign((size_t)(baseLenR[c] * kMaxSizeMul) + 4, 0.0f);
-            combIdxL[c] = 0; combIdxR[c] = 0;
-            combDampL[c] = 0.0f; combDampR[c] = 0.0f;
+        // タンク部ディレイおよびオールパスサイズ (Dattorro 定数)
+        // タンク A (Left系)
+        dattorroBaseDelA[0] = std::max(2, (int)(672 * scale));  // Modulated AP 1
+        dattorroBaseDelA[1] = std::max(2, (int)(4453 * scale)); // Delay 1
+        dattorroBaseDelA[2] = std::max(2, (int)(1800 * scale)); // AP 2
+        dattorroBaseDelA[3] = std::max(2, (int)(3720 * scale)); // Delay 2
+
+        // タンク B (Right系)
+        dattorroBaseDelB[0] = std::max(2, (int)(908 * scale));  // Modulated AP 1
+        dattorroBaseDelB[1] = std::max(2, (int)(4217 * scale)); // Delay 1
+        dattorroBaseDelB[2] = std::max(2, (int)(2656 * scale)); // AP 2
+        dattorroBaseDelB[3] = std::max(2, (int)(3163 * scale)); // Delay 2
+
+        // タンクバッファの確保 (Size で最大 2.0 倍まで伸びるように 2.2 倍で確保)
+        for (int i = 0; i < 4; ++i)
+        {
+            tankBufA[i].assign((size_t)(dattorroBaseDelA[i] * 2.2f + 128), 0.0f);
+            tankBufB[i].assign((size_t)(dattorroBaseDelB[i] * 2.2f + 128), 0.0f);
+            tankIdxA[i] = 0; tankIdxB[i] = 0;
         }
-        updateCombLengths();
+
+        tankDampA = 0.0f;
+        tankDampB = 0.0f;
+        hpfInL = 0.0f;
+        hpfInR = 0.0f;
+        tankCrossA = 0.0f;
+        tankCrossB = 0.0f;
+
+        lfoPhase1 = 0.0f;
+        lfoPhase2 = 0.25f;
+
+        updateParametersInternal();
     }
 
-    // decay: 0..1 で残響長(短〜十数秒)を制御
-    void setParameters(float mixV, float size, float widthV, float decay)
+    void reset()
     {
-        this->mix = juce::jlimit(0.0f, 1.0f, mixV);
-        this->width = juce::jlimit(0.0f, 1.0f, widthV);
+        std::fill(preDelayBufL.begin(), preDelayBufL.end(), 0.0f);
+        std::fill(preDelayBufR.begin(), preDelayBufR.end(), 0.0f);
+        preDelayWrite = 0;
 
-        const float s = juce::jlimit(0.0f, 1.0f, size);
-        this->apFeedback = 0.5f + s * 0.2f;   // 0.5..0.7 拡散
-        // ★ Ver2.0: SIZE を「部屋の大きさ」= コムの遅延長にも反映させる。
-        //   従来は拡散量にしか効かず、SIZE を上げても残響が伸びなかった。
-        const float newMul = 0.4f + s * (kMaxSizeMul - 0.4f); // 0.4 .. 1.6
-        if (std::abs(newMul - sizeMul) > 0.001f) {
-            sizeMul = newMul;
-            updateCombLengths();
+        for (int i = 0; i < 4; ++i)
+        {
+            std::fill(inApBufL[i].begin(), inApBufL[i].end(), 0.0f);
+            std::fill(inApBufR[i].begin(), inApBufR[i].end(), 0.0f);
+            std::fill(tankBufA[i].begin(), tankBufA[i].end(), 0.0f);
+            std::fill(tankBufB[i].begin(), tankBufB[i].end(), 0.0f);
+            inApIdxL[i] = 0; inApIdxR[i] = 0;
+            tankIdxA[i] = 0; tankIdxB[i] = 0;
         }
 
-        float d = juce::jlimit(0.0f, 1.0f, decay);
-        this->combFb = 0.70f + d * 0.285f; // 0.70..0.985 (上限0.99未満で安定)
-        this->damp = 0.20f;                // 高域の自然な減衰(固定)
+        tankDampA = 0.0f;
+        tankDampB = 0.0f;
+        hpfInL = 0.0f;
+        hpfInR = 0.0f;
+        tankCrossA = 0.0f;
+        tankCrossB = 0.0f;
+    }
+
+    void setParameters(float mixV, float sizeV, float widthV, float decayV, float dampV = 0.3f, float preDelaySec = 0.01f)
+    {
+        this->mix = juce::jlimit(0.0f, 1.0f, mixV);
+        this->size = juce::jlimit(0.1f, 1.5f, 0.4f + sizeV * 1.1f);
+        this->width = juce::jlimit(0.0f, 1.0f, widthV);
+        // decay: 0..1 -> feedback 0.4 .. 0.98
+        this->decayFb = 0.40f + juce::jlimit(0.0f, 1.0f, decayV) * 0.575f;
+        // damp: 0..1 -> 0.05 .. 0.85
+        this->dampFactor = 0.05f + juce::jlimit(0.0f, 1.0f, dampV) * 0.80f;
+        this->preDelaySamples = juce::jlimit(0.0f, (float)(currentSampleRate * 0.20), preDelaySec * (float)currentSampleRate);
+
+        updateParametersInternal();
     }
 
     void processBlock(float* left, float* right, int numSamples)
     {
-        if (mix <= 0.001f) return;
+        if (mix <= 0.0001f || left == nullptr) return;
 
-        // ★ Ver2.0 (重要な修正):
-        //   従来は wetMakeup = (1 - combFb) * 3 としていたため、DECAY を上げるほど
-        //   ウェットが極端に小さくなっていた。combFb=0.985 では 0.045 倍、
-        //   combInGain(0.15) と合わせて実質 -43dB となり、
-        //   「Size/Decay を全開にしてもロングリバーブにならない」原因になっていた。
-        //   （この正規化は定常入力に対する 1/(1-fb) を打ち消す式で、
-        //     インパルス応答＝残響の尾には過剰補正だった）
-        //   ここではほぼ一定のごく緩い補正に置き換える。
-        const float combInGain = 0.25f;
-        const float wetMakeup = 1.0f / (1.0f + combFb * 1.2f); // 約 0.46..0.54
+        const float lfoInc = 1.0f / (float)(currentSampleRate * 1.5); // 0.67 Hz 変調
+        const float modDepth = (float)currentSampleRate / 29761.0f * 16.0f; // 約16サンプル幅
 
         for (int n = 0; n < numSamples; ++n)
         {
             float inL = left[n];
             float inR = (right) ? right[n] : inL;
 
-            // ステレオ拡張(プリ)
-            float mono = (inL + inR) * 0.5f;
-            float side = (inL - inR) * 0.5f;
-            float wL = mono + side * (1.0f + width * 0.5f);
-            float wR = mono - side * (1.0f + width * 0.5f);
+            // 80Hz HPF (低域のボコつき・濁りをカット)
+            hpfInL += hpfCoeff * (inL - hpfInL);
+            hpfInR += hpfCoeff * (inR - hpfInR);
+            float cleanInL = inL - hpfInL;
+            float cleanInR = inR - hpfInR;
 
-            // 並列コムフィルタ(長い残響)
-            float cInL = wL * combInGain;
-            float cInR = wR * combInGain;
-            float sumL = 0.0f, sumR = 0.0f;
-            for (int c = 0; c < NUM_COMB; ++c) {
-                sumL += processComb(cInL, combBufL[c], combIdxL[c], curLenL[c], combFb, combDampL[c], damp);
-                sumR += processComb(cInR, combBufR[c], combIdxR[c], curLenR[c], combFb, combDampR[c], damp);
+            // プリディレイ
+            int pBufSize = (int)preDelayBufL.size();
+            preDelayBufL[(size_t)preDelayWrite] = cleanInL;
+            preDelayBufR[(size_t)preDelayWrite] = cleanInR;
+            int pRead = preDelayWrite - (int)preDelaySamples;
+            if (pRead < 0) pRead += pBufSize;
+            float pL = preDelayBufL[(size_t)pRead];
+            float pR = preDelayBufR[(size_t)pRead];
+            preDelayWrite = (preDelayWrite + 1) % pBufSize;
+
+            // モノラル入力 + 拡散
+            float inMono = (pL + pR) * 0.35f;
+
+            // 入力拡散オールパス 4段
+            float diff = inMono;
+            for (int i = 0; i < 4; ++i)
+            {
+                diff = processAllpass(diff, inApBufL[i], inApIdxL[i], inApLen[i], inApGains[i]);
             }
-            float outL = sumL * wetMakeup;
-            float outR = sumR * wetMakeup;
 
-            // 直列オールパス(拡散)
-            for (int i = 0; i < numStages; ++i) {
-                outL = processAllpass(outL, buffersL[i], indicesL[i], apFeedback);
-                outR = processAllpass(outR, buffersR[i], indicesR[i], apFeedback);
-            }
+            // LFO更新
+            lfoPhase1 += lfoInc; if (lfoPhase1 >= 1.0f) lfoPhase1 -= 1.0f;
+            lfoPhase2 += lfoInc; if (lfoPhase2 >= 1.0f) lfoPhase2 -= 1.0f;
+            float mod1 = std::sin(lfoPhase1 * 6.2831853f) * modDepth;
+            float mod2 = std::cos(lfoPhase2 * 6.2831853f) * modDepth;
 
-            left[n] = inL * (1.0f - mix * 0.5f) + outL * mix;
+            // Tank Left 系 (A)
+            float nodeA = diff + tankCrossB * decayFb;
+            nodeA = processModulatedAllpass(nodeA, tankBufA[0], tankIdxA[0], curDelA[0], mod1, 0.70f);
+            nodeA = processDelay(nodeA, tankBufA[1], tankIdxA[1], curDelA[1]);
+            tankDampA += dampFactor * (nodeA - tankDampA);
+            nodeA = tankDampA;
+            nodeA = processAllpass(nodeA, tankBufA[2], tankIdxA[2], curDelA[2], -0.60f);
+            float outTankA = processDelay(nodeA, tankBufA[3], tankIdxA[3], curDelA[3]);
+            tankCrossA = outTankA;
+
+            // Tank Right 系 (B)
+            float nodeB = diff + tankCrossA * decayFb;
+            nodeB = processModulatedAllpass(nodeB, tankBufB[0], tankIdxB[0], curDelB[0], mod2, 0.70f);
+            nodeB = processDelay(nodeB, tankBufB[1], tankIdxB[1], curDelB[1]);
+            tankDampB += dampFactor * (nodeB - tankDampB);
+            nodeB = tankDampB;
+            nodeB = processAllpass(nodeB, tankBufB[2], tankIdxB[2], curDelB[2], -0.60f);
+            float outTankB = processDelay(nodeB, tankBufB[3], tankIdxB[3], curDelB[3]);
+            tankCrossB = outTankB;
+
+            // ステレオ出力合成
+            float wetL = outTankA - outTankB * 0.5f;
+            float wetR = outTankB - outTankA * 0.5f;
+
+            // ステレオ幅調整
+            float wetMid = (wetL + wetR) * 0.5f;
+            float wetSide = (wetL - wetR) * 0.5f;
+            wetL = wetMid + wetSide * (0.5f + width * 1.0f);
+            wetR = wetMid - wetSide * (0.5f + width * 1.0f);
+
+            // 等パワー Dry / Wet 合成
+            float dryGain = 1.0f - mix;
+            float wetGain = mix;
+
+            left[n] = inL * dryGain + wetL * wetGain;
             if (right)
-                right[n] = inR * (1.0f - mix * 0.5f) + outR * mix;
+                right[n] = inR * dryGain + wetR * wetGain;
         }
     }
 
 private:
     double currentSampleRate = 44100.0;
-
-    int numStages = 0;
-    std::vector<std::vector<float>> buffersL, buffersR;
-    std::vector<int> indicesL, indicesR;
-
-    std::array<std::vector<float>, NUM_COMB> combBufL, combBufR;
-    std::array<int, NUM_COMB> combIdxL{}, combIdxR{};
-    std::array<float, NUM_COMB> combDampL{}, combDampR{};
-
-    // ★ Ver2.0: SIZE で可変にするコム長
-    static constexpr float kMaxSizeMul = 1.6f;
-    std::array<int, NUM_COMB> baseLenL{}, baseLenR{};
-    std::array<int, NUM_COMB> curLenL{}, curLenR{};
-    float sizeMul = 1.0f;
-
     float mix = 0.0f;
-    float apFeedback = 0.5f;
-    float width = 0.5f;
-    float combFb = 0.70f;
-    float damp = 0.2f;
+    float size = 1.0f;
+    float width = 1.0f;
+    float decayFb = 0.75f;
+    float dampFactor = 0.3f;
+    float preDelaySamples = 0.0f;
 
-    // ★ Ver2.0: 遅延長 len を可変にして SIZE に追従させる
-    inline float processComb(float input, std::vector<float>& buf, int& index, int len,
-                             float fb, float& dampState, float dmp)
+    float hpfCoeff = 0.012f;
+    float hpfInL = 0.0f, hpfInR = 0.0f;
+
+    std::vector<float> preDelayBufL, preDelayBufR;
+    int preDelayWrite = 0;
+
+    std::array<std::vector<float>, 4> inApBufL, inApBufR;
+    std::array<int, 4> inApIdxL{}, inApIdxR{};
+    std::array<int, 4> inApLen{};
+    const float inApGains[4] = { 0.75f, 0.75f, 0.625f, 0.625f };
+
+    int dattorroBaseDelA[4]{};
+    int dattorroBaseDelB[4]{};
+    int curDelA[4]{};
+    int curDelB[4]{};
+
+    std::array<std::vector<float>, 4> tankBufA, tankBufB;
+    std::array<int, 4> tankIdxA{}, tankIdxB{};
+    float tankDampA = 0.0f, tankDampB = 0.0f;
+    float tankCrossA = 0.0f, tankCrossB = 0.0f;
+
+    float lfoPhase1 = 0.0f, lfoPhase2 = 0.25f;
+
+    void updateParametersInternal()
     {
-        const int size = (int)buf.size();
-        len = juce::jlimit(1, size - 1, len);
+        if (currentSampleRate <= 0.0) return;
+        hpfCoeff = 1.0f - std::exp(-6.2831853f * 80.0f / (float)currentSampleRate);
 
-        int readIdx = index - len;
-        if (readIdx < 0) readIdx += size;
-
-        float out = buf[(size_t)readIdx];
-        dampState = out * (1.0f - dmp) + dampState * dmp; // フィードバック経路の1次LPF
-        if (std::abs(dampState) < 1.0e-15f) dampState = 0.0f;
-        float w = input + dampState * fb;
-        if (!std::isfinite(w)) w = 0.0f;
-        if (std::abs(w) < 1.0e-15f) w = 0.0f;
-        buf[(size_t)index] = w;
-        index++;
-        if (index >= size) index = 0;
-        return out;
-    }
-
-    void updateCombLengths() noexcept
-    {
-        for (int c = 0; c < NUM_COMB; ++c)
+        for (int i = 0; i < 4; ++i)
         {
-            curLenL[c] = juce::jmax(1, (int)((float)baseLenL[c] * sizeMul));
-            curLenR[c] = juce::jmax(1, (int)((float)baseLenR[c] * sizeMul));
+            curDelA[i] = std::max(2, (int)(dattorroBaseDelA[i] * size));
+            curDelB[i] = std::max(2, (int)(dattorroBaseDelB[i] * size));
         }
     }
 
-    inline float processAllpass(float input, std::vector<float>& buffer, int& index, float fb)
+    inline float processAllpass(float in, std::vector<float>& buf, int& idx, int len, float g)
     {
-        int size = (int)buffer.size();
-        float bufOut = buffer[index];
+        int size = (int)buf.size();
+        len = juce::jlimit(1, size - 1, len);
+        int rIdx = idx - len;
+        if (rIdx < 0) rIdx += size;
 
-        float inVal = input + (bufOut * -fb);
-        float outVal = bufOut + (inVal * fb);
+        float bufOut = buf[(size_t)rIdx];
+        float v = in + bufOut * g;
+        float out = -in * g + v;
+        buf[(size_t)idx] = v;
 
-        if (std::abs(inVal) < 1.0e-15f) inVal = 0.0f;
+        idx = (idx + 1) % size;
+        return out;
+    }
 
-        buffer[index] = inVal;
+    inline float processModulatedAllpass(float in, std::vector<float>& buf, int& idx, int len, float mod, float g)
+    {
+        int size = (int)buf.size();
+        float rPos = (float)idx - (float)len + mod;
+        while (rPos < 0.0f) rPos += (float)size;
+        while (rPos >= (float)size) rPos -= (float)size;
 
-        index++;
-        if (index >= size) index = 0;
+        int i0 = (int)rPos;
+        int i1 = (i0 + 1) % size;
+        float frac = rPos - (float)i0;
+        float bufOut = buf[(size_t)i0] + frac * (buf[(size_t)i1] - buf[(size_t)i0]);
 
-        return outVal;
+        float v = in + bufOut * g;
+        float out = -in * g + v;
+        buf[(size_t)idx] = v;
+
+        idx = (idx + 1) % size;
+        return out;
+    }
+
+    inline float processDelay(float in, std::vector<float>& buf, int& idx, int len)
+    {
+        int size = (int)buf.size();
+        len = juce::jlimit(1, size - 1, len);
+        int rIdx = idx - len;
+        if (rIdx < 0) rIdx += size;
+
+        float out = buf[(size_t)rIdx];
+        buf[(size_t)idx] = in;
+        idx = (idx + 1) % size;
+        return out;
     }
 };

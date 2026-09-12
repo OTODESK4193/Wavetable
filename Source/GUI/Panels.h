@@ -355,19 +355,20 @@ private:
     std::unique_ptr<GlowToggle> choOn, dlyOn, dlyPing, revOn, ampOn;
     std::array<WTPanel::RoutePair, kNumFx> fxRoutes; // ★ Ver2.3 OSC / SUB
 
-    ValueKnob choMixK, choDepthK, choSpeedK;
-    juce::Label choMixL, choDepthL, choSpeedL;
+    ValueKnob choMixK, choDepthK, choSpeedK, choWidthK, choToneK;
+    juce::Label choMixL, choDepthL, choSpeedL, choWidthL, choToneL;
 
-    ValueKnob dlyTimeK, dlyFbK, dlyMixK, dlyDampK;
-    juce::Label dlyTimeL, dlyFbL, dlyMixL, dlyDampL;
+    ValueKnob dlyTimeK, dlyFbK, dlyMixK, dlyDampK, dlyDuckK;
+    juce::Label dlyTimeL, dlyFbL, dlyMixL, dlyDampL, dlyDuckL;
+    juce::ComboBox dlySyncC; juce::Label dlySyncL;
 
-    ValueKnob revMixK, revSizeK, revDecayK, revWidthK;
-    juce::Label revMixL, revSizeL, revDecayL, revWidthL;
+    ValueKnob revMixK, revSizeK, revDecayK, revWidthK, revDampK, revPreK;
+    juce::Label revMixL, revSizeL, revDecayL, revWidthL, revDampL, revPreL;
 
     // ★ Ver2.0 AMP (LiquidDream 由来)
     juce::ComboBox ampTypeC; juce::Label ampTypeL;
-    ValueKnob ampDriveK, ampMixK;
-    juce::Label ampDriveL, ampMixL;
+    ValueKnob ampDriveK, ampMixK, ampToneK, ampPresK;
+    juce::Label ampDriveL, ampMixL, ampToneL, ampPresL;
 
     std::array<GlowToggle*, kNumFx> cardOn {};
     juce::TextButton upBtn[kNumFx], downBtn[kNumFx];

@@ -61,10 +61,14 @@ WavetableAudioProcessor::WavetableAudioProcessor()
 
     // ★④ FX パラメータ
     pChoOn = apvts.getRawParameterValue("fx_cho_on"); pChoMix = apvts.getRawParameterValue("fx_cho_mix"); pChoDepth = apvts.getRawParameterValue("fx_cho_depth"); pChoSpeed = apvts.getRawParameterValue("fx_cho_speed");
+    pChoWidth = apvts.getRawParameterValue("fx_cho_width"); pChoTone = apvts.getRawParameterValue("fx_cho_tone");
     pDlyOn = apvts.getRawParameterValue("fx_dly_on"); pDlyTime = apvts.getRawParameterValue("fx_dly_time"); pDlyFb = apvts.getRawParameterValue("fx_dly_fb"); pDlyMix = apvts.getRawParameterValue("fx_dly_mix"); pDlyDamp = apvts.getRawParameterValue("fx_dly_damp"); pDlyPing = apvts.getRawParameterValue("fx_dly_pingpong");
+    pDlyDuck = apvts.getRawParameterValue("fx_dly_duck"); pDlySync = apvts.getRawParameterValue("fx_dly_sync");
     pRevOn = apvts.getRawParameterValue("fx_rev_on"); pRevMix = apvts.getRawParameterValue("fx_rev_mix"); pRevSize = apvts.getRawParameterValue("fx_rev_size"); pRevWidth = apvts.getRawParameterValue("fx_rev_width"); pRevDecay = apvts.getRawParameterValue("fx_rev_decay");
+    pRevDamp = apvts.getRawParameterValue("fx_rev_damp"); pRevPreDelay = apvts.getRawParameterValue("fx_rev_predelay");
     pAmpOn = apvts.getRawParameterValue("fx_amp_on"); pAmpType = apvts.getRawParameterValue("fx_amp_type");
     pAmpDrive = apvts.getRawParameterValue("fx_amp_drive"); pAmpMix = apvts.getRawParameterValue("fx_amp_mix");
+    pAmpTone = apvts.getRawParameterValue("fx_amp_tone"); pAmpPresence = apvts.getRawParameterValue("fx_amp_presence");
     for (int s = 0; s < kNumFxSlots; ++s)
         pFxOrd[(size_t)s] = apvts.getRawParameterValue("fx_ord_" + juce::String(s));
     pAAtk = apvts.getRawParameterValue("a_atk"); pADec = apvts.getRawParameterValue("a_dec"); pASus = apvts.getRawParameterValue("a_sus"); pARel = apvts.getRawParameterValue("a_rel");
@@ -360,11 +364,13 @@ juce::AudioProcessorValueTreeState::ParameterLayout WavetableAudioProcessor::cre
     }
     params.push_back(std::make_unique<juce::AudioParameterFloat>("m_velsens", "Vel Sens", 0.0f, 1.0f, 0.5f)); // ★Velocity感度
 
-    // ★④ FX (Chorus / Delay / Reverb) ※デフォルトは全てOFF/Mix0で既存プリセットに影響しない
+    // ★④ FX (Chorus / Delay / Reverb / Amp) ※デフォルトは全てOFF/Mix0で既存プリセットに影響しない
     params.push_back(std::make_unique<juce::AudioParameterBool>("fx_cho_on", "Chorus On", false));
     params.push_back(std::make_unique<juce::AudioParameterFloat>("fx_cho_mix", "Chorus Mix", 0.0f, 1.0f, 0.0f));
     params.push_back(std::make_unique<juce::AudioParameterFloat>("fx_cho_depth", "Chorus Depth", 0.0f, 1.0f, 0.3f));
     params.push_back(std::make_unique<juce::AudioParameterFloat>("fx_cho_speed", "Chorus Speed", 0.05f, 8.0f, 0.5f));
+    params.push_back(std::make_unique<juce::AudioParameterFloat>("fx_cho_width", "Chorus Width", 0.0f, 1.0f, 1.0f));
+    params.push_back(std::make_unique<juce::AudioParameterFloat>("fx_cho_tone", "Chorus Tone", 0.0f, 1.0f, 0.5f));
 
     auto dlyTimeRange = juce::NormalisableRange<float>(0.01f, 2.0f, 0.0001f, 0.4f);
     params.push_back(std::make_unique<juce::AudioParameterBool>("fx_dly_on", "Delay On", false));
@@ -373,18 +379,24 @@ juce::AudioProcessorValueTreeState::ParameterLayout WavetableAudioProcessor::cre
     params.push_back(std::make_unique<juce::AudioParameterFloat>("fx_dly_mix", "Delay Mix", 0.0f, 1.0f, 0.0f));
     params.push_back(std::make_unique<juce::AudioParameterFloat>("fx_dly_damp", "Delay Damping", 0.0f, 1.0f, 0.3f));
     params.push_back(std::make_unique<juce::AudioParameterBool>("fx_dly_pingpong", "Delay PingPong", false));
+    params.push_back(std::make_unique<juce::AudioParameterFloat>("fx_dly_duck", "Delay Ducking", 0.0f, 1.0f, 0.5f));
+    params.push_back(std::make_unique<juce::AudioParameterInt>("fx_dly_sync", "Delay Sync", 0, 10, 0));
 
     params.push_back(std::make_unique<juce::AudioParameterBool>("fx_rev_on", "Reverb On", false));
     params.push_back(std::make_unique<juce::AudioParameterFloat>("fx_rev_mix", "Reverb Mix", 0.0f, 1.0f, 0.0f));
     params.push_back(std::make_unique<juce::AudioParameterFloat>("fx_rev_size", "Reverb Size", 0.0f, 1.0f, 0.5f));
     params.push_back(std::make_unique<juce::AudioParameterFloat>("fx_rev_width", "Reverb Width", 0.0f, 1.0f, 0.5f));
-    params.push_back(std::make_unique<juce::AudioParameterFloat>("fx_rev_decay", "Reverb Decay", 0.0f, 1.0f, 0.4f)); // ★ロング残響
+    params.push_back(std::make_unique<juce::AudioParameterFloat>("fx_rev_decay", "Reverb Decay", 0.0f, 1.0f, 0.4f));
+    params.push_back(std::make_unique<juce::AudioParameterFloat>("fx_rev_damp", "Reverb Damp", 0.0f, 1.0f, 0.3f));
+    params.push_back(std::make_unique<juce::AudioParameterFloat>("fx_rev_predelay", "Reverb PreDelay", 0.0f, 0.20f, 0.01f));
 
     // ★ Ver2.0 AMP (LiquidDream 由来のキャビネットシミュレーション)
     params.push_back(std::make_unique<juce::AudioParameterBool>("fx_amp_on", "Amp On", false));
     params.push_back(std::make_unique<juce::AudioParameterInt>("fx_amp_type", "Amp Type", 1, 3, 1)); // 1=Stack 2=Modern 3=Vintage
     params.push_back(std::make_unique<juce::AudioParameterFloat>("fx_amp_drive", "Amp Drive", 0.0f, 1.0f, 0.0f));
     params.push_back(std::make_unique<juce::AudioParameterFloat>("fx_amp_mix", "Amp Mix", 0.0f, 1.0f, 1.0f));
+    params.push_back(std::make_unique<juce::AudioParameterFloat>("fx_amp_tone", "Amp Tone", 0.0f, 1.0f, 0.5f));
+    params.push_back(std::make_unique<juce::AudioParameterFloat>("fx_amp_presence", "Amp Presence", 0.0f, 1.0f, 0.5f));
 
     // ★ FXチェーン順（0=Chorus,1=Delay,2=Reverb,3=Amp）。カードの▲▼で入れ替え、プリセットにも保存。
     params.push_back(std::make_unique<juce::AudioParameterInt>("fx_ord_0", "FX Slot 1", 0, 3, 0));
@@ -873,9 +885,10 @@ void WavetableAudioProcessor::prepareToPlay(double sampleRate, int samplesPerBlo
     subBusBuffer.clear();
 
     // ★ Ver2.0: FX / マスター系にスムージングを追加（ジッパーノイズ対策）
-    for (auto* s : { &smChoMix, &smChoDepth, &smChoSpeed,
-                     &smDlyFb, &smDlyMix, &smDlyDamp,
-                     &smRevMix, &smRevSize, &smRevWidth, &smRevDecay,
+    for (auto* s : { &smChoMix, &smChoDepth, &smChoSpeed, &smChoWidth, &smChoTone,
+                     &smDlyFb, &smDlyMix, &smDlyDamp, &smDlyDuck,
+                     &smRevMix, &smRevSize, &smRevWidth, &smRevDecay, &smRevDamp, &smRevPreDelay,
+                     &smAmpDrive, &smAmpMix, &smAmpTone, &smAmpPresence,
                      &smLimitCeil, &smColorMix, &smColorIrVol, &smColorPreHp, &smColorPostHp })
         s->reset(sampleRate, 0.02);
 
@@ -885,14 +898,23 @@ void WavetableAudioProcessor::prepareToPlay(double sampleRate, int samplesPerBlo
     smChoMix.setCurrentAndTargetValue(pChoMix->load());
     smChoDepth.setCurrentAndTargetValue(pChoDepth->load());
     smChoSpeed.setCurrentAndTargetValue(pChoSpeed->load());
+    if (pChoWidth) smChoWidth.setCurrentAndTargetValue(pChoWidth->load());
+    if (pChoTone)  smChoTone.setCurrentAndTargetValue(pChoTone->load());
     smDlyTime.setCurrentAndTargetValue(pDlyTime->load());
     smDlyFb.setCurrentAndTargetValue(pDlyFb->load());
     smDlyMix.setCurrentAndTargetValue(pDlyMix->load());
     smDlyDamp.setCurrentAndTargetValue(pDlyDamp->load());
+    if (pDlyDuck)  smDlyDuck.setCurrentAndTargetValue(pDlyDuck->load());
     smRevMix.setCurrentAndTargetValue(pRevMix->load());
     smRevSize.setCurrentAndTargetValue(pRevSize->load());
     smRevWidth.setCurrentAndTargetValue(pRevWidth->load());
     smRevDecay.setCurrentAndTargetValue(pRevDecay->load());
+    if (pRevDamp)     smRevDamp.setCurrentAndTargetValue(pRevDamp->load());
+    if (pRevPreDelay) smRevPreDelay.setCurrentAndTargetValue(pRevPreDelay->load());
+    smAmpDrive.setCurrentAndTargetValue(pAmpDrive->load());
+    smAmpMix.setCurrentAndTargetValue(pAmpMix->load());
+    if (pAmpTone)     smAmpTone.setCurrentAndTargetValue(pAmpTone->load());
+    if (pAmpPresence) smAmpPresence.setCurrentAndTargetValue(pAmpPresence->load());
     smLimitCeil.setCurrentAndTargetValue(pLimitCeil->load());
     smColorMix.setCurrentAndTargetValue(pColorMix->load());
     smColorIrVol.setCurrentAndTargetValue(pColorIrVol->load());
@@ -1016,7 +1038,7 @@ void WavetableAudioProcessor::publishIdleModsForDisplay()
 //   バイパス（既定）のものは一切呼ばれないので、使わなければ CPU コストはゼロ。
 //   FX の並び順は本線と同じ fx_ord_* に従う。
 // ==============================================================================
-void WavetableAudioProcessor::processSubBusFx(juce::AudioBuffer<float>& subBuf, int numSamples)
+void WavetableAudioProcessor::processSubBusFx(juce::AudioBuffer<float>& subBuf, int numSamples, double bpm)
 {
     // ★ Ver2.3: 判定は「そのエフェクトが ON」かつ「SUB へ送る」の AND。
     //   これでカードの ON 表示と実際に鳴っている音が必ず一致する。
@@ -1028,10 +1050,14 @@ void WavetableAudioProcessor::processSubBusFx(juce::AudioBuffer<float>& subBuf, 
     const bool useOtt = pOttOn->load(std::memory_order_relaxed)    > 0.5f && routeSub(RtOtt);
     const bool useSth = pSootheOn->load(std::memory_order_relaxed) > 0.5f && routeSub(RtSoothe);
 
-    if (!useCho && !useDly && !useRev && !useAmp && !useOtt && !useSth) return; // 既定はここで抜ける
+    if (!useCho && !useDly && !useRev && !useAmp && !useOtt && !useSth) return;
 
-    // --- DYN（OTT / Soothe）。本線と同じく FX より前に置く ---
-    if (useOtt) {
+    auto* sl = subBuf.getWritePointer(0);
+    auto* sr = subBuf.getWritePointer(1);
+
+    // ★ Ver2.0: OTT / Soothe を FX チェーンの前に適用（本線と同じ信号順）
+    if (useOtt)
+    {
         OttMultiband::Params op;
         op.depth       = pOttDepth->load();
         op.time        = pOttTime->load();
@@ -1055,26 +1081,30 @@ void WavetableAudioProcessor::processSubBusFx(juce::AudioBuffer<float>& subBuf, 
         subSoothe.process(subBuf);
     }
 
-    auto* sl = subBuf.getWritePointer(0);
-    auto* sr = subBuf.getWritePointer(1);
-
     auto runSubFx = [&](int e)
     {
         if (e == 0 && useCho) {
-            subChorus.setParameters(pChoMix->load(), pChoDepth->load(), pChoSpeed->load());
+            subChorus.setParameters(pChoMix->load(), pChoDepth->load(), pChoSpeed->load(),
+                                    pChoWidth ? pChoWidth->load() : 1.0f, pChoTone ? pChoTone->load() : 0.5f);
             subChorus.processBlock(sl, sr, numSamples);
         }
         else if (e == 1 && useDly) {
             subDelay.setParameters(pDlyTime->load(), pDlyFb->load(), pDlyMix->load(),
-                                   pDlyDamp->load(), pDlyPing->load() > 0.5f);
+                                   pDlyDamp->load(), pDlyPing->load() > 0.5f,
+                                   pDlyDuck ? pDlyDuck->load() : 0.5f,
+                                   pDlySync ? (int)pDlySync->load() : 0, bpm);
             subDelay.processBlock(sl, sr, numSamples);
         }
         else if (e == 2 && useRev) {
-            subReverb.setParameters(pRevMix->load(), pRevSize->load(), pRevWidth->load(), pRevDecay->load());
+            subReverb.setParameters(pRevMix->load(), pRevSize->load(), pRevWidth->load(), pRevDecay->load(),
+                                    pRevDamp ? pRevDamp->load() : 0.3f,
+                                    pRevPreDelay ? pRevPreDelay->load() : 0.01f);
             subReverb.processBlock(sl, sr, numSamples);
         }
         else if (e == 3 && useAmp) {
-            subAmp.setParameters((int)pAmpType->load(), pAmpDrive->load(), pAmpMix->load());
+            subAmp.setParameters((int)pAmpType->load(), pAmpDrive->load(), pAmpMix->load(),
+                                 pAmpTone ? pAmpTone->load() : 0.5f,
+                                 pAmpPresence ? pAmpPresence->load() : 0.5f);
             subAmp.processBlock(sl, sr, numSamples);
         }
     };
@@ -1384,38 +1414,57 @@ void WavetableAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, juc
         }
     }
 
+    // スムーザーを一括 advance（OFF時も現在値に追従してON時のポップノイズを防止）
+    const float choMixVal   = advance(smChoMix, pChoMix->load());
+    const float choDepthVal = advance(smChoDepth, pChoDepth->load());
+    const float choSpeedVal = advance(smChoSpeed, pChoSpeed->load());
+    const float choWidthVal = advance(smChoWidth, pChoWidth ? pChoWidth->load() : 1.0f);
+    const float choToneVal  = advance(smChoTone, pChoTone ? pChoTone->load() : 0.5f);
+
+    const float dlyTimeVal  = advance(smDlyTime, pDlyTime->load());
+    const float dlyFbVal    = advance(smDlyFb, pDlyFb->load());
+    const float dlyMixVal   = advance(smDlyMix, pDlyMix->load());
+    const float dlyDampVal  = advance(smDlyDamp, pDlyDamp->load());
+    const float dlyDuckVal  = advance(smDlyDuck, pDlyDuck ? pDlyDuck->load() : 0.5f);
+    const int   dlySyncVal  = pDlySync ? (int)pDlySync->load() : 0;
+    const bool  dlyPingVal  = pDlyPing->load() > 0.5f;
+
+    const float revMixVal   = advance(smRevMix, pRevMix->load());
+    const float revSizeVal  = advance(smRevSize, pRevSize->load());
+    const float revWidthVal = advance(smRevWidth, pRevWidth->load());
+    const float revDecayVal = advance(smRevDecay, pRevDecay->load());
+    const float revDampVal  = advance(smRevDamp, pRevDamp ? pRevDamp->load() : 0.3f);
+    const float revPreVal   = advance(smRevPreDelay, pRevPreDelay ? pRevPreDelay->load() : 0.01f);
+
+    const int   ampTypeVal  = (int)pAmpType->load();
+    const float ampDriveVal = advance(smAmpDrive, pAmpDrive->load());
+    const float ampMixVal   = advance(smAmpMix, pAmpMix->load());
+    const float ampToneVal  = advance(smAmpTone, pAmpTone ? pAmpTone->load() : 0.5f);
+    const float ampPresVal  = advance(smAmpPresence, pAmpPresence ? pAmpPresence->load() : 0.5f);
+
     // ★ FX チェーン（カードの順序 fx_ord_* に従って処理）。最終ミックスに対して1回処理。
     auto runFx = [&](int e) {
         if (e == 0) {
-            if (pChoOn->load() > 0.5f && routeOsc(RtChorus)) { // ★ Ver2.3
-                fxChorus.setParameters(advance(smChoMix, pChoMix->load()),
-                                       advance(smChoDepth, pChoDepth->load()) * 0.01f,
-                                       advance(smChoSpeed, pChoSpeed->load()));
+            if (pChoOn->load() > 0.5f && routeOsc(RtChorus)) {
+                fxChorus.setParameters(choMixVal, choDepthVal, choSpeedVal, choWidthVal, choToneVal);
                 fxChorus.processBlock(left, right, numSamples);
             }
         }
         else if (e == 1) {
             if (pDlyOn->load() > 0.5f && routeOsc(RtDelay)) {
-                fxDelay.setParameters(advance(smDlyTime, pDlyTime->load()),
-                                      advance(smDlyFb, pDlyFb->load()),
-                                      advance(smDlyMix, pDlyMix->load()),
-                                      advance(smDlyDamp, pDlyDamp->load()),
-                                      pDlyPing->load() > 0.5f);
+                fxDelay.setParameters(dlyTimeVal, dlyFbVal, dlyMixVal, dlyDampVal, dlyPingVal, dlyDuckVal, dlySyncVal, currentBpm);
                 fxDelay.processBlock(left, right, numSamples);
             }
         }
         else if (e == 2) {
             if (pRevOn->load() > 0.5f && routeOsc(RtReverb)) {
-                fxReverb.setParameters(advance(smRevMix, pRevMix->load()),
-                                       advance(smRevSize, pRevSize->load()),
-                                       advance(smRevWidth, pRevWidth->load()),
-                                       advance(smRevDecay, pRevDecay->load()));
+                fxReverb.setParameters(revMixVal, revSizeVal, revWidthVal, revDecayVal, revDampVal, revPreVal);
                 fxReverb.processBlock(left, right, numSamples);
             }
         }
         else if (e == 3) {
             if (pAmpOn->load() > 0.5f && routeOsc(RtAmp)) {
-                fxAmp.setParameters((int)pAmpType->load(), pAmpDrive->load(), pAmpMix->load());
+                fxAmp.setParameters(ampTypeVal, ampDriveVal, ampMixVal, ampToneVal, ampPresVal);
                 fxAmp.processBlock(left, right, numSamples);
             }
         }
@@ -1428,7 +1477,7 @@ void WavetableAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, juc
     for (int e = 0; e < kNumFxSlots; ++e) if (!doneFx[e]) runFx(e); // 重複時の漏れを最後に処理
 
     // ★ Ver2.2e: サブバスへ「個別に選ばれた」効果だけを掛けてから合流する
-    processSubBusFx(subBusBuffer, numSamples);
+    processSubBusFx(subBusBuffer, numSamples, currentBpm);
 
     // ★ Ver2.3: SUB バスをここで合流させる（マスターゲインとリミッターは共通）
     {

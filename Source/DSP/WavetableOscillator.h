@@ -296,13 +296,13 @@ public:
                     }
                     workPtr[0] = 0.0f;
                     fft.performRealOnlyInverseTransform(workPtr);
-                    float peak = 1e-9f;
-                    for (int i = 0; i < 2048; ++i) peak = std::max(peak, std::abs(workPtr[i]));
-                    float normalizeScale = 1.0f / peak;
+                    constexpr float ifftScale = 1.0f / 2048.0f;
                     auto* destPtr = newSet->levels[lvl].getWritePointer(0);
                     for (int i = 0; i < 2048; ++i) {
                         size_t dstIdx = static_cast<size_t>(f) * 2048 + static_cast<size_t>(i);
-                        if (dstIdx < static_cast<size_t>(newSet->totalSamples)) destPtr[dstIdx] = juce::jlimit(-1.0f, 1.0f, workPtr[i] * normalizeScale);
+                        if (dstIdx < static_cast<size_t>(newSet->totalSamples)) {
+                            destPtr[dstIdx] = juce::jlimit(-1.0f, 1.0f, workPtr[i] * ifftScale);
+                        }
                     }
                 }
             }
@@ -483,6 +483,12 @@ public:
         }
         subPhase = 0.0f;
         pitchEnvState = 1.0f;
+
+        for (int b = 0; b < MaxBlocks; ++b) {
+            for (int i = 0; i < SimdWidth; ++i) {
+                fold_x1[b][i] = 0.0f;
+            }
+        }
 
         // ★ 完全フリーラン設計:
         // ドリフト状態変数はノートオン時にリセットせず継続させ、
@@ -1118,6 +1124,14 @@ private:
         return 4.0f * g;
     }
 
+    static inline float tanhAntiderivative(float x) noexcept {
+        float ax = std::abs(x);
+        if (ax < 16.0f) {
+            return std::log(std::cosh(ax));
+        }
+        return ax - 0.69314718056f; // ln(2)
+    }
+
     struct WarpPrecomputed {
         float max_slope = 1.0f; // ★ 3-1: ミップマップ選択用の最大位相傾斜
         float bend_b = 1.0f;
@@ -1374,17 +1388,20 @@ private:
         else if (mode == 3) {
             float res = (p + w.sat_shift_half) * w.quant_st;
             res -= std::floor(res);
-            // ★ サイン窓による Windowed Sync: 高音域でも飛び越えなし・クリックゼロ
+            // ★ マスター周期終端での Windowed Sync: スレーブ各周期を破壊せずフォルマントを100%保持
             if (w.quant_abs_amt > 0.001f) {
-                float win = fastSineNorm(res * 0.5f);
-                sOut *= ((1.0f - w.quant_abs_amt) + w.quant_abs_amt * win);
+                const float syncFade = std::max(0.02f, fadeWidth * 2.0f);
+                if (originalPhase > (1.0f - syncFade)) {
+                    float norm = (1.0f - originalPhase) / syncFade;
+                    float win = 0.5f * (1.0f - std::cos(3.14159265f * norm)); // Hann半窓
+                    sOut *= ((1.0f - w.quant_abs_amt) + w.quant_abs_amt * win);
+                }
             }
             warped = res - w.sat_shift_half;
             warped -= std::floor(warped);
         }
         else if (mode == 4) {
             // ★ Mode 4: Mirror (Asymmetry) - Mirror Point 方式
-            // 境界での位相不連続（クリックノイズ）を完全に解消
             if (w.asym_abs_amt < 0.001f) return p;
             if (w.asym_amt_neg) {
                 warped = (p < w.asym_mirror_pos)
@@ -1395,7 +1412,7 @@ private:
                     ? (p * w.asym_m_mul1)
                     : (1.0f - (p - w.asym_mirror_pos) * w.asym_m_mul2);
             }
-            return warped; // 両端で連続性が保証されているため、フレーム端フェードをスキップして直接返す
+            // 境界での段差をゼロにするため端点フェードを安全に通過させる
         }
 
         if (originalPhase < fadeWidth) {
@@ -1417,17 +1434,17 @@ private:
 
         float warped = v;
         if (mode == 5) {
-            // ★ Mode 5: 1次 ADAA (Antiderivative Antialiasing) によるウェーブフォルダ
-            // 周期 4 の三角折り返し波形とその解析的積分を用いて、エッジのエイリアスを消去
+            // ★ Mode 5: 1次 ADAA によるウェーブフォルダ (特異点の中点Taylor近似付き)
             const float x = (v - w.fold_centre) * w.fold_drive;
             float outVal;
             if (x1Ptr != nullptr) {
                 float x1 = *x1Ptr;
                 float delta = x - x1;
-                if (std::abs(delta) > 1.0e-5f) {
+                if (std::abs(delta) > 1.0e-4f) {
                     outVal = (triangleAntiderivative(x) - triangleAntiderivative(x1)) / delta;
                 } else {
-                    float y = (x + 1.0f) * 0.25f;
+                    float mid = 0.5f * (x + x1);
+                    float y = (mid + 1.0f) * 0.25f;
                     y -= std::floor(y);
                     outVal = 1.0f - 4.0f * std::abs(y - 0.5f);
                 }
@@ -1444,25 +1461,37 @@ private:
             warped = v * w.quant_one_minus_amt + ((bs + (sm * sm * (3.0f - 2.0f * sm))) * w.quant_st_recip - w.sat_shift_half * 2.0f) * w.quant_abs_amt;
         }
         else if (mode == 7) {
+            // ★ Mode 7: 1次 ADAA によるサチュレーション（エイリアス大幅低減）
             float dr = (v + w.sat_shift_half) * w.sat_dr_mul;
-            // ★ Ver2.6 (T2-3): std::tanh -> 高精度近似（誤差 3e-9 / 実測 3.6 倍速）。
-            //   Sat モードは実測で他の Morph より +19% 重く、その大半がこの tanh だった。
-            //   std::sin 側は元々 2ns 台と十分速いのでそのまま。
-            float outVal = (w.sat_amt_pos ? SineShaper::fastTanh(dr) : std::sin(dr * 1.570796f)) - w.sat_shift_half;
-            // ★ Ver2.0 修正: Amount でブレンド（Amount=0 で完全にバイパス）
+            float outVal;
+            if (w.sat_amt_pos) {
+                if (x1Ptr != nullptr) {
+                    float x1 = *x1Ptr;
+                    float delta = dr - x1;
+                    if (std::abs(delta) > 1.0e-4f) {
+                        outVal = (tanhAntiderivative(dr) - tanhAntiderivative(x1)) / delta;
+                    } else {
+                        float mid = 0.5f * (dr + x1);
+                        outVal = SineShaper::fastTanh(mid);
+                    }
+                    *x1Ptr = dr;
+                } else {
+                    outVal = SineShaper::fastTanh(dr);
+                }
+            } else {
+                outVal = std::sin(dr * 1.570796f);
+                if (x1Ptr != nullptr) *x1Ptr = dr;
+            }
+            outVal -= w.sat_shift_half;
             warped = v * w.sat_one_minus_amt + outVal * w.sat_abs_amt;
         }
         else if (mode == 15) {
             // ★ Ver2.2 Ring Lock: オシレーター自身の位相から作った正弦を掛ける。
-            //   位相が音程に同期しているのでうねりが出ず、
-            //   FM を使わずにベル・メタリック系の倍音が得られる。
             const float ringed = v * fastSineNorm(originalPhase * w.ring_ratio);
             warped = v * w.ring_one_minus_amt + ringed * w.ring_abs_amt;
         }
 
-        if (originalPhase < 0.005f) return warped * (originalPhase / 0.005f);
-        else if (originalPhase > 0.995f) return warped * ((1.0f - originalPhase) / 0.005f);
-
+        // 端点ゼロフェードは波形端にディップを作りチリチリ音の原因となるため撤廃
         return warped;
     }
 

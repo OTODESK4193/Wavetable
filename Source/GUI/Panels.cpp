@@ -23,11 +23,11 @@ namespace
     const char* kRouteIds[8]   = { "dst",  "flt",  "ott", "sth",    "cho",    "dly",   "rev",    "amp" };
     const char* kRouteNames[8] = { "DIST", "FILT", "OTT", "SOOTHE", "CHORUS", "DELAY", "REVERB", "AMP" };
 
-    // ★ Ver2.3: FX カードの列位置
-    constexpr int kFxColOn  = 118; // 左列: ON / PING
-    constexpr int kFxCol2   = 186; // 右列: OSC / SUB
-    constexpr int kFxKnobX  = 262; // ノブの開始 x
-    constexpr int kFxVisX   = 610; // ビジュアル表示の左端
+    // ★ FX カードの列位置 (横幅2/3化レイアウト)
+    constexpr int kFxColOn  = 104;
+    constexpr int kFxCol2   = 104;
+    constexpr int kFxKnobX  = 200; // ノブの開始 x
+    constexpr int kFxVisX   = 788; // ビジュアル表示の左端 (横幅 2/3 カード + 1/3 ビジュアル)
     constexpr int kRouteX      = 648; // 表の左端
     constexpr int kRouteLabelW = 42;  // "OSC" / "SUB" の行見出し幅
     constexpr int kRoutePitch  = 61;  // 1 列の幅
@@ -1506,21 +1506,29 @@ FxPanel::FxPanel(juce::AudioProcessorValueTreeState& vts) : WTPanel(vts)
     addKnob(choMixK,   choMixL,   "MIX",   "fx_cho_mix",   fx);
     addKnob(choDepthK, choDepthL, "DEPTH", "fx_cho_depth", fx);
     addKnob(choSpeedK, choSpeedL, "SPEED", "fx_cho_speed", fx);
+    addKnob(choWidthK, choWidthL, "WIDTH", "fx_cho_width", fx);
+    addKnob(choToneK,  choToneL,  "TONE",  "fx_cho_tone",  fx);
 
+    addCombo(dlySyncC, dlySyncL, "SYNC", { "Off", "1/16", "1/8T", "1/16D", "1/8", "1/4T", "1/8D", "1/4", "1/2T", "1/4D", "1/2" }, "fx_dly_sync");
     addKnob(dlyTimeK, dlyTimeL, "TIME",  "fx_dly_time", fx);
     addKnob(dlyFbK,   dlyFbL,   "FBACK", "fx_dly_fb",   fx);
-    addKnob(dlyMixK,  dlyMixL,  "MIX",   "fx_dly_mix",  fx);
     addKnob(dlyDampK, dlyDampL, "DAMP",  "fx_dly_damp", fx);
+    addKnob(dlyDuckK, dlyDuckL, "DUCK",  "fx_dly_duck", fx);
+    addKnob(dlyMixK,  dlyMixL,  "MIX",   "fx_dly_mix",  fx);
 
-    addKnob(revMixK,   revMixL,   "MIX",   "fx_rev_mix",   fx);
-    addKnob(revSizeK,  revSizeL,  "SIZE",  "fx_rev_size",  fx);
-    addKnob(revDecayK, revDecayL, "DECAY", "fx_rev_decay", fx);
-    addKnob(revWidthK, revWidthL, "WIDTH", "fx_rev_width", fx);
+    addKnob(revMixK,   revMixL,   "MIX",     "fx_rev_mix",      fx);
+    addKnob(revSizeK,  revSizeL,  "SIZE",    "fx_rev_size",     fx);
+    addKnob(revDecayK, revDecayL, "DECAY",   "fx_rev_decay",    fx);
+    addKnob(revDampK,  revDampL,  "DAMP",    "fx_rev_damp",     fx);
+    addKnob(revPreK,   revPreL,   "PRE-DLY", "fx_rev_predelay", fx);
+    addKnob(revWidthK, revWidthL, "WIDTH",   "fx_rev_width",    fx);
 
     // ★ Ver2.0 AMP
     addCombo(ampTypeC, ampTypeL, "CABINET", { "Stack", "Modern", "Vintage" }, "fx_amp_type");
-    addKnob(ampDriveK, ampDriveL, "DRIVE", "fx_amp_drive", fx);
-    addKnob(ampMixK,   ampMixL,   "MIX",   "fx_amp_mix",   fx);
+    addKnob(ampDriveK, ampDriveL, "DRIVE",    "fx_amp_drive",    fx);
+    addKnob(ampToneK,  ampToneL,  "TONE",     "fx_amp_tone",     fx);
+    addKnob(ampPresK,  ampPresL,  "PRESENCE", "fx_amp_presence", fx);
+    addKnob(ampMixK,   ampMixL,   "MIX",      "fx_amp_mix",      fx);
 
     cardOn[0] = choOn.get(); cardOn[1] = dlyOn.get(); cardOn[2] = revOn.get(); cardOn[3] = ampOn.get();
 
@@ -1595,7 +1603,7 @@ void FxPanel::panelTimerTick()
         visPhase += 0.18f * juce::jlimit(0.05f, 8.0f, apvts.getRawParameterValue("fx_cho_speed")->load());
         if (visPhase > juce::MathConstants<float>::twoPi)
             visPhase -= juce::MathConstants<float>::twoPi;
-        repaint(kFxVisX, 0, getWidth() - kFxVisX - 100, getHeight());
+        repaint(kFxVisX, 0, getWidth() - kFxVisX, getHeight());
     }
 
     int prev[kNumFx];
@@ -1616,53 +1624,62 @@ void FxPanel::panelTimerTick()
 
 void FxPanel::layoutCard(int effectId, int y)
 {
-    const int w = getWidth();
     // ==================================================================
-    // ★ Ver2.3: カードのレイアウトを整理
-    //   左   : ON / OSC / SUB（+ Delay の PING、Amp の CABINET）
-    //   中央 : ノブ
-    //   右端 : スロットの上下ボタン、その下に PRESET
-    //   右余白: そのエフェクトの効きを示すビジュアル（drawFxVisual）
+    // ★ Ver2.7: カードの横幅2/3化レイアウト（カード部: X=16..780, ビジュアル部: X=788..1164）
+    //   左側 (X=26..166): タイトル、SLOT、▲▼、PRESET、ON、OSC、SUB（+ Delay PING）
+    //   中央 (X=175..770): ノブ列およびコンボボックス
     // ==================================================================
-    // ★ Ver2.3a: 2 列 x 2 行に整理して重なりを解消
-    //   左列  : ON  /  PING（Delay のみ）
-    //   右列  : OSC / SUB
-    cardOn[effectId]->setBounds(kFxColOn, y + 12, 62, 22);
-    placeRoutePair(fxRoutes[(size_t)effectId], kFxCol2, y + 12, 62, 22, 4);
+    upBtn[effectId]    .setBounds(26, y + 49, 28, 19);
+    downBtn[effectId]  .setBounds(58, y + 49, 28, 19);
+    presetBtn[effectId].setBounds(26, y + 71, 60, 20);
 
-    upBtn[effectId]  .setBounds(w - 92, y + 12, 30, 22);
-    downBtn[effectId].setBounds(w - 58, y + 12, 30, 22);
-    presetBtn[effectId].setBounds(w - 92, y + 40, 64, 22);
+    cardOn[effectId]->setBounds(98, y + 10, 58, 20);
+    placeRoutePair(fxRoutes[(size_t)effectId], 98, y + 33, 58, 18, 2);
 
-    const int ky = y + 12;
-    int x = kFxKnobX;
-    if (effectId == 0) // Chorus
+    const int ky = y + 10;
+
+    if (effectId == 0) // Chorus (5 knobs)
     {
-        placeKnob(choMixK,   choMixL,   x, ky); x += kKnobW;
-        placeKnob(choDepthK, choDepthL, x, ky); x += kKnobW;
-        placeKnob(choSpeedK, choSpeedL, x, ky);
+        const int pitch = 82;
+        int x = 180;
+        placeKnob(choMixK,   choMixL,   x, ky); x += pitch;
+        placeKnob(choDepthK, choDepthL, x, ky); x += pitch;
+        placeKnob(choSpeedK, choSpeedL, x, ky); x += pitch;
+        placeKnob(choWidthK, choWidthL, x, ky); x += pitch;
+        placeKnob(choToneK,  choToneL,  x, ky);
     }
-    else if (effectId == 1) // Delay
+    else if (effectId == 1) // Delay (Sync combo + 5 knobs + Ping button)
     {
-        dlyPing->setBounds(kFxColOn, y + 38, 62, 22); // ★ Ver2.3a: ON の真下（SUB とは別の列）
-        placeKnob(dlyTimeK, dlyTimeL, x, ky); x += kKnobW;
-        placeKnob(dlyFbK,   dlyFbL,   x, ky); x += kKnobW;
-        placeKnob(dlyMixK,  dlyMixL,  x, ky); x += kKnobW;
-        placeKnob(dlyDampK, dlyDampL, x, ky);
+        dlyPing->setBounds(98, y + 73, 58, 18); // ON の下列（SUB の下）
+        int x = 175;
+        placeCombo(dlySyncL, dlySyncC, x, y + 24, 76); x += 86;
+        const int pitch = 76;
+        placeKnob(dlyTimeK, dlyTimeL, x, ky); x += pitch;
+        placeKnob(dlyFbK,   dlyFbL,   x, ky); x += pitch;
+        placeKnob(dlyDampK, dlyDampL, x, ky); x += pitch;
+        placeKnob(dlyDuckK, dlyDuckL, x, ky); x += pitch;
+        placeKnob(dlyMixK,  dlyMixL,  x, ky);
     }
-    else if (effectId == 2) // Reverb
+    else if (effectId == 2) // Reverb (6 knobs)
     {
-        placeKnob(revMixK,   revMixL,   x, ky); x += kKnobW;
-        placeKnob(revSizeK,  revSizeL,  x, ky); x += kKnobW;
-        placeKnob(revDecayK, revDecayL, x, ky); x += kKnobW;
+        const int pitch = 78;
+        int x = 180;
+        placeKnob(revMixK,   revMixL,   x, ky); x += pitch;
+        placeKnob(revSizeK,  revSizeL,  x, ky); x += pitch;
+        placeKnob(revDecayK, revDecayL, x, ky); x += pitch;
+        placeKnob(revDampK,  revDampL,  x, ky); x += pitch;
+        placeKnob(revPreK,   revPreL,   x, ky); x += pitch;
         placeKnob(revWidthK, revWidthL, x, ky);
     }
-    else // Amp (★Ver2.0)
+    else // Amp (Cabinet combo + 4 knobs)
     {
-        placeKnob(ampDriveK, ampDriveL, x, ky); x += kKnobW;
-        placeKnob(ampMixK,   ampMixL,   x, ky); x += kKnobW;
-        // ★ Ver2.3a: CABINET はノブ列の続きへ。旧位置はカードの下端をはみ出していた。
-        placeCombo(ampTypeL, ampTypeC, x, y + 22, 96);
+        int x = 175;
+        placeCombo(ampTypeL, ampTypeC, x, y + 24, 88); x += 100;
+        const int pitch = 82;
+        placeKnob(ampDriveK, ampDriveL, x, ky); x += pitch;
+        placeKnob(ampToneK,  ampToneL,  x, ky); x += pitch;
+        placeKnob(ampPresK,  ampPresL,  x, ky); x += pitch;
+        placeKnob(ampMixK,   ampMixL,   x, ky);
     }
 }
 
@@ -1679,20 +1696,19 @@ void FxPanel::paint(juce::Graphics& g)
     {
         const int e = curOrder[slot];
         const int y = 10 + slot * kCardH;
-        drawCard(g, { 16, y, getWidth() - 32, kCardH - 10 });
+        drawCard(g, { 16, y, kFxVisX - 24, kCardH - 10 });
 
         g.setColour(WTColors::accentFx);
-        g.setFont(juce::Font(juce::FontOptions(13.0f, juce::Font::bold)));
-        g.drawText(names[e], 34, y + 12, 80, 22, juce::Justification::centredLeft);
+        g.setFont(juce::Font(juce::FontOptions(12.5f, juce::Font::bold)));
+        g.drawText(names[e], 26, y + 10, 70, 18, juce::Justification::centredLeft);
 
-        // ★ Ver2.3a: SLOT はビジュアルと重なっていたので FX 名の真下へ
         g.setColour(WTColors::textDim.withAlpha(0.7f));
-        g.setFont(juce::Font(juce::FontOptions(9.5f, juce::Font::bold)));
-        g.drawText("SLOT " + juce::String(slot + 1), 34, y + 36, 80, 16,
+        g.setFont(juce::Font(juce::FontOptions(9.0f, juce::Font::bold)));
+        g.drawText("SLOT " + juce::String(slot + 1), 26, y + 29, 70, 14,
                    juce::Justification::centredLeft);
 
-        // ★ Ver2.3: 右の余白へそのエフェクトの効きを図示
-        drawFxVisual(g, e, { kFxVisX, y + 10, getWidth() - kFxVisX - 108, kCardH - 30 });
+        // ★ Ver2.7: 右側横幅 1/3 へそのエフェクトの効きを図示
+        drawFxVisual(g, e, { kFxVisX, y + 6, getWidth() - kFxVisX - 16, kCardH - 22 });
     }
 }
 
