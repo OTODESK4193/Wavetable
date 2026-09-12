@@ -203,7 +203,7 @@ WavetableAudioProcessor::WavetableAudioProcessor()
 
     // グローバル設定からのフォルダ復元
     juce::PropertiesFile::Options options;
-    options.applicationName = "Wavetable1.0.0";
+    options.applicationName = "Wavetable1.1.0";
     options.filenameSuffix = ".settings";
     options.osxLibrarySubFolder = "Application Support";
     options.folderName = "OtodeskWavetable";
@@ -777,7 +777,7 @@ void WavetableAudioProcessor::setUserFolders(const juce::StringArray& folders) {
     userWavetableFolders = folders;
 
     juce::PropertiesFile::Options options;
-    options.applicationName = "Wavetable1.0.0";
+    options.applicationName = "Wavetable1.1.0";
     options.filenameSuffix = ".settings";
     options.osxLibrarySubFolder = "Application Support";
     options.folderName = "OtodeskWavetable";

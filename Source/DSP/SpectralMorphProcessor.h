@@ -382,7 +382,6 @@ private:
             else
             {
                 const float e = 1.0f + amt * 1.5f;          // 1.0 .. 2.5
-                const float invE = 1.0f / e;
                 const float top = (float)(nB - 1);
                 // shift は基準点（ここより下は動かさない）
                 const float pivot = juce::jlimit(0.0f, 0.9f, (shift + 1.0f) * 0.45f);
@@ -398,7 +397,6 @@ private:
                         const float w = std::pow(u, e);      // 高次ほど元の低い位置から取る
                         src = (pivot + w * (1.0f - pivot)) * top;
                     }
-                    juce::ignoreUnused(invE);
 
                     if (src < 1.0f || src >= top) { tMag[k] = 0.0f; continue; }
                     const int   k0 = (int)src;
