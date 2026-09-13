@@ -139,6 +139,7 @@ WavetableAudioProcessorEditor::WavetableAudioProcessorEditor(WavetableAudioProce
         content.addChildComponent(*c);
 
     arpPanel.setStepGetter([this] { return audioProcessor.getArpCurrentStep(); });
+    arpPanel.setOffsetRndGetter([this] { return audioProcessor.consumePendingRandomEuclidOffset(); });
 
     // スケーリング切り替えコールバック (Config パネルから呼出)
     configPanel.onScaleRequested = [this](float scale)
@@ -633,7 +634,7 @@ void WavetableAudioProcessorEditor::paintContent(juce::Graphics& g)
 
     g.setColour(WTColors::textDim);
     g.setFont(juce::Font(juce::FontOptions(11.0f)));
-    g.drawText("OTODESK  |  Polyphonic Wavetable Synthesizer V1.1.0B027", 22, 40, 520, 14,
+    g.drawText("OTODESK  |  Polyphonic Wavetable Synthesizer V1.1.0B028", 22, 40, 520, 14,
                juce::Justification::centredLeft);
 
     // 現在のウェーブテーブル名

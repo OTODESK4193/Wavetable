@@ -159,6 +159,8 @@ WavetableAudioProcessor::WavetableAudioProcessor()
     pMainArpEuclidSteps = apvts.getRawParameterValue("main_arp_euclid_steps");
     pMainArpEuclidHits = apvts.getRawParameterValue("main_arp_euclid_hits");
     pMainArpEuclidOffset = apvts.getRawParameterValue("main_arp_euclid_offset");
+    pMainArpEuclidSyncRnd = apvts.getRawParameterValue("main_arp_euclid_sync_rnd");
+    pMainArpEuclidSyncRate = apvts.getRawParameterValue("main_arp_euclid_sync_rate");
     pMainArpHumanVel = apvts.getRawParameterValue("main_arp_human_vel");
     pMainArpHumanTime = apvts.getRawParameterValue("main_arp_human_time");
     pMainArpStepOn = apvts.getRawParameterValue("main_arp_step_on");
@@ -632,6 +634,9 @@ juce::AudioProcessorValueTreeState::ParameterLayout WavetableAudioProcessor::cre
     params.push_back(std::make_unique<juce::AudioParameterInt>("main_arp_euclid_steps", "Main Arp Euclid Steps", 1, 32, 16));
     params.push_back(std::make_unique<juce::AudioParameterInt>("main_arp_euclid_hits", "Main Arp Euclid Hits", 1, 32, 4));
     params.push_back(std::make_unique<juce::AudioParameterInt>("main_arp_euclid_offset", "Main Arp Euclid Offset", 0, 31, 0));
+    params.push_back(std::make_unique<juce::AudioParameterBool>("main_arp_euclid_sync_rnd", "Main Arp Euclid Sync Rnd", false));
+    params.push_back(std::make_unique<juce::AudioParameterChoice>("main_arp_euclid_sync_rate", "Main Arp Euclid Sync Rate",
+        juce::StringArray { "1/4", "1/2", "1/1", "2/1", "4/1", "8/1" }, 2));
 
     params.push_back(std::make_unique<juce::AudioParameterFloat>("main_arp_human_vel", "Main Arp Human Vel", 0.0f, 1.0f, 0.0f));
     params.push_back(std::make_unique<juce::AudioParameterFloat>("main_arp_human_time", "Main Arp Human Time", 0.0f, 1.0f, 0.0f));
@@ -1343,6 +1348,57 @@ void WavetableAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, juc
         arpParams.euclidSteps = pMainArpEuclidSteps ? juce::jlimit(1, 32, (int)pMainArpEuclidSteps->load(std::memory_order_relaxed)) : 16;
         arpParams.euclidHits = pMainArpEuclidHits ? juce::jlimit(1, 32, (int)std::round(pMainArpEuclidHits->load(std::memory_order_relaxed) + modArpHits * 16.0f)) : 4;
         arpParams.euclidOffset = pMainArpEuclidOffset ? juce::jlimit(0, 31, (int)pMainArpEuclidOffset->load(std::memory_order_relaxed)) : 0;
+
+        // ★ 新設: Euclid SyncRnd (拍/小節周期で OFFSET ノブをランダマイズ)
+        bool euclidSyncRndOn = pMainArpEuclidSyncRnd ? (pMainArpEuclidSyncRnd->load(std::memory_order_relaxed) > 0.5f) : false;
+        if (euclidSyncRndOn && arpParams.enable && arpParams.euclidEnable)
+        {
+            int rateIdx = pMainArpEuclidSyncRate ? juce::jlimit(0, 5, (int)pMainArpEuclidSyncRate->load(std::memory_order_relaxed)) : 2;
+            static constexpr double kPeriodBeats[6] = { 1.0, 2.0, 4.0, 8.0, 16.0, 32.0 };
+            double periodBeats = kPeriodBeats[rateIdx];
+
+            bool triggerRandom = false;
+            if (isHostPlaying)
+            {
+                int64_t curCycle = static_cast<int64_t>(std::floor(currentPpq / periodBeats));
+                if (lastEuclidSyncCycle < 0)
+                {
+                    lastEuclidSyncCycle = curCycle;
+                }
+                else if (curCycle != lastEuclidSyncCycle)
+                {
+                    lastEuclidSyncCycle = curCycle;
+                    triggerRandom = true;
+                }
+            }
+            else
+            {
+                double sr = getSampleRate() > 0.0 ? getSampleRate() : 44100.0;
+                double beatsInBlock = ((double)buffer.getNumSamples() / sr) * (currentBpm / 60.0);
+                freeEuclidBeatAccum += beatsInBlock;
+                if (freeEuclidBeatAccum >= periodBeats)
+                {
+                    while (freeEuclidBeatAccum >= periodBeats)
+                        freeEuclidBeatAccum -= periodBeats;
+                    triggerRandom = true;
+                }
+            }
+
+            if (triggerRandom && arpParams.euclidSteps > 1)
+            {
+                int curOffset = arpParams.euclidOffset;
+                int newRnd = juce::Random::getSystemRandom().nextInt(arpParams.euclidSteps);
+                if (newRnd == curOffset)
+                    newRnd = (newRnd + 1) % arpParams.euclidSteps;
+                pendingRandomEuclidOffset.store(newRnd, std::memory_order_release);
+                arpParams.euclidOffset = newRnd;
+            }
+        }
+        else
+        {
+            lastEuclidSyncCycle = -1;
+            freeEuclidBeatAccum = 0.0;
+        }
 
         arpParams.humanizeVel = pMainArpHumanVel ? pMainArpHumanVel->load(std::memory_order_relaxed) : 0.0f;
         arpParams.humanizeTime = pMainArpHumanTime ? pMainArpHumanTime->load(std::memory_order_relaxed) : 0.0f;

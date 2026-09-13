@@ -157,6 +157,7 @@ public:
     juce::String getCustomWavetablePath() const { return currentCustomWavetablePath; }
     int getFactoryIndex() const { return (int)pWave->load(); }
     int getArpCurrentStep() const noexcept { return arpeggiator.getCurrentStep(); }
+    int consumePendingRandomEuclidOffset() noexcept { return pendingRandomEuclidOffset.exchange(-1, std::memory_order_acq_rel); }
 
     // ★ 変更：ID（番号）ではなく、プリセットの「名前」を記憶する
     juce::String lastSelectedPresetName = "Init";
@@ -376,6 +377,11 @@ private:
     std::atomic<float>* pMainArpEuclidSteps = nullptr;
     std::atomic<float>* pMainArpEuclidHits = nullptr;
     std::atomic<float>* pMainArpEuclidOffset = nullptr;
+    std::atomic<float>* pMainArpEuclidSyncRnd = nullptr;
+    std::atomic<float>* pMainArpEuclidSyncRate = nullptr;
+    std::atomic<int> pendingRandomEuclidOffset { -1 };
+    int64_t lastEuclidSyncCycle = -1;
+    double freeEuclidBeatAccum = 0.0;
     std::atomic<float>* pMainArpHumanVel = nullptr;
     std::atomic<float>* pMainArpHumanTime = nullptr;
     std::atomic<float>* pMainArpStepOn = nullptr;

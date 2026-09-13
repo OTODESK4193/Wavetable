@@ -42,6 +42,13 @@ ArpPanel::ArpPanel(juce::AudioProcessorValueTreeState& vts)
     // ==========================================================================
     addToggle(euclidOn, "main_arp_euclid_on", col);
 
+    addToggle(euclidSyncRnd, "main_arp_euclid_sync_rnd", col);
+    euclidSyncRateC.addItemList({ "1/4", "1/2", "1/1", "2/1", "4/1", "8/1" }, 1);
+    euclidSyncRateC.setJustificationType(juce::Justification::centred);
+    addAndMakeVisible(euclidSyncRateC);
+    euclidSyncRateAtt = std::make_unique<juce::AudioProcessorValueTreeState::ComboBoxAttachment>(
+        vts, "main_arp_euclid_sync_rate", euclidSyncRateC);
+
     addKnob(euclidStepsK,  euclidStepsL,  "STEPS",  "main_arp_euclid_steps",  col);
     addKnob(euclidHitsK,   euclidHitsL,   "HITS",   "main_arp_euclid_hits",   col);
     addKnob(euclidOffsetK, euclidOffsetL, "OFFSET", "main_arp_euclid_offset", col);
@@ -50,6 +57,7 @@ ArpPanel::ArpPanel(juce::AudioProcessorValueTreeState& vts)
     euclidHitsK.onValueChange   = [this] { repaint(); };
     euclidOffsetK.onValueChange = [this] { repaint(); };
     euclidOn.onClick            = [this] { repaint(); };
+    euclidSyncRnd.onClick       = [this] { repaint(); };
 
     addKnob(humanVelK,  humanVelL,  "RND VEL",  "main_arp_human_vel",  fx);
     addKnob(humanTimeK, humanTimeL, "RND TIME", "main_arp_human_time", fx);
@@ -148,6 +156,9 @@ void ArpPanel::resized()
     // =========================================================================
     euclidOn.setBounds(670, 10, 80, 20);
 
+    euclidSyncRnd.setBounds(572, 44, 84, 24);
+    euclidSyncRateC.setBounds(662, 44, 86, 24);
+
     placeKnob(euclidStepsK,  euclidStepsL,  404, 44);
     placeKnob(euclidHitsK,   euclidHitsL,   486, 44);
     placeKnob(euclidOffsetK, euclidOffsetL, 404, 124);
@@ -158,7 +169,7 @@ void ArpPanel::resized()
     // 3. 右セクション: 16-STEP SEQUENCER (X = 776..1164, Y = 6..280)
     // =========================================================================
     stepSeqOn.setBounds(1074, 10, 80, 20);
-    stepSeqBounds = juce::Rectangle<int>(788, 42, 364, 226);
+    stepSeqBounds = juce::Rectangle<int>(788, 38, 364, 234);
 
     // =========================================================================
     // 4. 下部セクション: SCALE QUANTIZE (X = 16..1164, Y = 288..442)
@@ -174,6 +185,19 @@ void ArpPanel::resized()
 
 void ArpPanel::panelTimerTick()
 {
+    // Euclid SyncRnd による OFFSET ノブ自動更新
+    if (offsetRndGetter)
+    {
+        int newOffset = offsetRndGetter();
+        if (newOffset >= 0)
+        {
+            if (auto* param = vtsRef.getParameter("main_arp_euclid_offset"))
+            {
+                param->setValueNotifyingHost(param->convertTo0to1((float)newOffset));
+            }
+        }
+    }
+
     // スケール構成音の更新
     int key = (int)vtsRef.getRawParameterValue("scale_key")->load();
     int type = (int)vtsRef.getRawParameterValue("scale_type")->load();
@@ -201,6 +225,7 @@ void ArpPanel::refreshTheme()
     patternC.repaint();
     beatC.repaint();
     scaleKeyC.repaint();
+    euclidSyncRateC.repaint();
     repaint();
 }
 
@@ -218,8 +243,8 @@ void ArpPanel::paint(juce::Graphics& g)
     drawSection(g, "EUCLIDEAN RHYTHM", 404, 12, 250, WTColors::accentColor);
     drawSection(g, "16-STEP SEQUENCER", 784, 12, 280, WTColors::accentFx);
 
-    // 中央ユークリッド円形ビジュアライザー（右半分に大きく美しく描画）
-    drawEuclideanCircle(g, juce::Rectangle<float>(576.0f, 52.0f, 174.0f, 216.0f));
+    // 中央ユークリッド円形ビジュアライザー（右下に寄せ、美しく描画）
+    drawEuclideanCircle(g, juce::Rectangle<float>(572.0f, 80.0f, 176.0f, 188.0f));
 
     // 16ステップシーケンサーの描画
     drawStepSequencer(g, stepSeqBounds.toFloat());
@@ -303,21 +328,21 @@ void ArpPanel::drawStepSequencer(juce::Graphics& g, juce::Rectangle<float> area)
     const float gridW = area.getWidth() - labelW;
     const float stepW = gridW / 16.0f;
 
-    // 5段の座標配分 (有効高さ 226px 内)
-    const float yLoop = area.getY() + 3.0f;
+    // 5段の座標配分 (有効高さ 234px 内)
+    const float yLoop = area.getY() + 4.0f;
     const float hLoop = 16.0f;
 
-    const float yVel  = yLoop + hLoop + 5.0f;
+    const float yVel  = yLoop + hLoop + 6.0f;
     const float hVel  = 45.0f;
 
-    const float yDur  = yVel + hVel + 5.0f;
+    const float yDur  = yVel + hVel + 6.0f;
     const float hDur  = 45.0f;
 
-    const float yOct  = yDur + hDur + 5.0f;
+    const float yOct  = yDur + hDur + 6.0f;
     const float hOct  = 45.0f;
 
-    const float yStep = yOct + hOct + 5.0f;
-    const float hStep = 20.0f;
+    const float yStep = yOct + hOct + 6.0f;
+    const float hStep = 24.0f;
 
     const int currentStep = (stepGetter && arpOn.getToggleState()) ? stepGetter() : -1;
 
@@ -337,7 +362,7 @@ void ArpPanel::drawStepSequencer(juce::Graphics& g, juce::Rectangle<float> area)
     g.drawText("OCT", area.getX() + 2.0f, yOct + 14.0f, labelW - 4.0f, 14.0f, juce::Justification::centredLeft);
 
     g.setColour(WTColors::textDim);
-    g.drawText("STEP", area.getX() + 2.0f, yStep + 3.0f, labelW - 4.0f, 14.0f, juce::Justification::centredLeft);
+    g.drawText("STEP", area.getX() + 2.0f, yStep + 5.0f, labelW - 4.0f, 14.0f, juce::Justification::centredLeft);
 
     // --- 2. 段1: Loop 指定レール ---
     int lStart = juce::jlimit(1, 16, (int)dummyLoopStartSlider.getValue()) - 1;
@@ -446,17 +471,14 @@ void ArpPanel::drawStepSequencer(juce::Graphics& g, juce::Rectangle<float> area)
         g.drawHorizontalLine(juce::roundToInt(midY), octRect.getX() + 1.0f, octRect.getRight() - 1.0f);
 
         const int oct = (int)dummyOctSliders[(size_t)i].getValue();
-        if (oct > 0)
+        const float maxHalfH = (octRect.getHeight() * 0.5f) - 2.0f;
+        if (oct != 0)
         {
-            const float bh = (float)oct * (octRect.getHeight() * 0.42f);
-            auto bRect = juce::Rectangle<float>(octRect.getX() + 1.0f, midY - bh, octRect.getWidth() - 2.0f, bh);
-            g.setColour(WTColors::accentMaster.withAlpha(act ? 0.85f : 0.25f));
-            g.fillRoundedRectangle(bRect, 2.0f);
-        }
-        else if (oct < 0)
-        {
-            const float bh = (float)(-oct) * (octRect.getHeight() * 0.42f);
-            auto bRect = juce::Rectangle<float>(octRect.getX() + 1.0f, midY, octRect.getWidth() - 2.0f, bh);
+            const float bh = ((float)std::abs(oct) / 2.0f) * maxHalfH;
+            auto bRect = juce::Rectangle<float>(octRect.getX() + 1.0f,
+                                                oct > 0 ? (midY - bh) : midY,
+                                                octRect.getWidth() - 2.0f,
+                                                bh).constrainedWithin(octRect);
             g.setColour(WTColors::accentMaster.withAlpha(act ? 0.85f : 0.25f));
             g.fillRoundedRectangle(bRect, 2.0f);
         }
@@ -513,16 +535,16 @@ void ArpPanel::mouseDown(const juce::MouseEvent& e)
         dragStep = step;
 
         const float y = (float)e.y;
-        const float yLoop = (float)stepSeqBounds.getY() + 3.0f;
+        const float yLoop = (float)stepSeqBounds.getY() + 4.0f;
         const float hLoop = 16.0f;
-        const float yVel  = yLoop + hLoop + 5.0f;
+        const float yVel  = yLoop + hLoop + 6.0f;
         const float hVel  = 45.0f;
-        const float yDur  = yVel + hVel + 5.0f;
+        const float yDur  = yVel + hVel + 6.0f;
         const float hDur  = 45.0f;
-        const float yOct  = yDur + hDur + 5.0f;
+        const float yOct  = yDur + hDur + 6.0f;
         const float hOct  = 45.0f;
-        const float yStep = yOct + hOct + 5.0f;
-        const float hStep = 20.0f;
+        const float yStep = yOct + hOct + 6.0f;
+        const float hStep = 24.0f;
 
         if (y >= yLoop && y < yVel)
         {
@@ -587,13 +609,13 @@ void ArpPanel::mouseDrag(const juce::MouseEvent& e)
     const int step = juce::jlimit(0, 15, (int)((float)(e.x - gridX) / stepW));
     const float y = (float)e.y;
 
-    const float yLoop = (float)stepSeqBounds.getY() + 3.0f;
+    const float yLoop = (float)stepSeqBounds.getY() + 4.0f;
     const float hLoop = 16.0f;
-    const float yVel  = yLoop + hLoop + 5.0f;
+    const float yVel  = yLoop + hLoop + 6.0f;
     const float hVel  = 45.0f;
-    const float yDur  = yVel + hVel + 5.0f;
+    const float yDur  = yVel + hVel + 6.0f;
     const float hDur  = 45.0f;
-    const float yOct  = yDur + hDur + 5.0f;
+    const float yOct  = yDur + hDur + 6.0f;
     const float hOct  = 45.0f;
 
     switch (currentDragRow)
@@ -628,7 +650,7 @@ void ArpPanel::mouseDrag(const juce::MouseEvent& e)
     case DragRow::Octave:
     {
         const float midY = yOct + hOct * 0.5f;
-        const float norm = (midY - y) / (hOct * 0.44f);
+        const float norm = (midY - y) / (hOct * 0.22f);
         const int oct = juce::jlimit(-2, 2, (int)std::round(norm));
         dummyOctSliders[(size_t)step].setValue(oct, juce::sendNotification);
         break;

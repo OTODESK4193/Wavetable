@@ -33,6 +33,7 @@ public:
     void applyModRings(const float* minD, const float* maxD, const float* live);
 
     void setStepGetter(std::function<int()> getter) { stepGetter = std::move(getter); }
+    void setOffsetRndGetter(std::function<int()> getter) { offsetRndGetter = std::move(getter); }
 
 private:
     void drawEuclideanCircle(juce::Graphics& g, juce::Rectangle<float> area) const;
@@ -44,6 +45,7 @@ private:
 
     juce::AudioProcessorValueTreeState& vtsRef;
     std::function<int()> stepGetter;
+    std::function<int()> offsetRndGetter;
 
     // --- 左セクション: BASIC CONTROLS ---
     GlowToggle arpOn { "ARP ON" }, arpLatch { "LATCH" }, arpSync { "SYNC" };
@@ -55,6 +57,8 @@ private:
 
     // --- 中央セクション: EUCLIDEAN RHYTHM & HUMANIZE ---
     GlowToggle euclidOn { "EUCLID" };
+    GlowToggle euclidSyncRnd { "SYNC RND" };
+    juce::ComboBox euclidSyncRateC;
     ValueKnob euclidStepsK, euclidHitsK, euclidOffsetK;
     juce::Label euclidStepsL, euclidHitsL, euclidOffsetL;
 
@@ -78,6 +82,8 @@ private:
     bool isDraggingLoopStart = false;
     bool isDraggingLoopEnd = false;
 
+    std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> euclidSyncRndAtt;
+    std::unique_ptr<juce::AudioProcessorValueTreeState::ComboBoxAttachment> euclidSyncRateAtt;
     std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment> loopStartAtt, loopEndAtt;
     std::array<std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment>, 16> stepVelAtts;
     std::array<std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment>, 16> stepGateAtts;
