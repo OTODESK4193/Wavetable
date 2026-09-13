@@ -82,16 +82,28 @@ WavetableAudioProcessorEditor::WavetableAudioProcessorEditor(WavetableAudioProce
     setLookAndFeel(&lnf);
 
     // --- ヘッダーボタン ---
-    for (auto* b : { &presetBrowseBtn, &wtBrowseBtn, &prevWaveBtn, &nextWaveBtn, &rndWaveBtn })
+    for (auto* b : { &presetBrowseBtn, &prevPresetBtn, &nextPresetBtn, &wtBrowseBtn, &prevWaveBtn, &nextWaveBtn, &rndWaveBtn })
     {
         b->setColour(juce::TextButton::buttonColourId, WTColors::knobTrack);
         b->setColour(juce::TextButton::textColourOffId, WTColors::text);
         content.addAndMakeVisible(*b);
     }
 
-    presetBrowseBtn.setButtonText(audioProcessor.lastSelectedPresetName.isEmpty()
-                                      ? "Init" : audioProcessor.lastSelectedPresetName);
+    presetNameLabel.setFont(juce::Font(juce::FontOptions(13.5f, juce::Font::bold)));
+    presetNameLabel.setColour(juce::Label::backgroundColourId, WTColors::knobTrack.darker(0.2f));
+    presetNameLabel.setColour(juce::Label::textColourId, WTColors::peach);
+    presetNameLabel.setColour(juce::Label::outlineColourId, WTColors::panelLine);
+    presetNameLabel.setJustificationType(juce::Justification::centred);
+    presetNameLabel.setText(audioProcessor.lastSelectedPresetName.isEmpty()
+                                ? "Init" : audioProcessor.lastSelectedPresetName,
+                            juce::dontSendNotification);
+    content.addAndMakeVisible(presetNameLabel);
+
+    presetBrowseBtn.setButtonText("PRESET");
     presetBrowseBtn.onClick = [this] { togglePresetBrowser(); };
+    prevPresetBtn.onClick   = [this] { presetBrowser.selectPrev(); };
+    nextPresetBtn.onClick   = [this] { presetBrowser.selectNext(); };
+
     wtBrowseBtn.onClick     = [this] { toggleWavetableBrowser(); };
     prevWaveBtn.onClick     = [this] { browser.selectPrev(); };
     nextWaveBtn.onClick     = [this] { browser.selectNext(); };
@@ -176,7 +188,7 @@ WavetableAudioProcessorEditor::WavetableAudioProcessorEditor(WavetableAudioProce
 
         audioProcessor.loadFactoryWavetable(0);
         audioProcessor.lastSelectedPresetName = "Init";
-        presetBrowseBtn.setButtonText("Init");
+        presetNameLabel.setText("Init", juce::dontSendNotification);
         presetBrowser.setCurrentFile(juce::File());
         audioProcessor.presetLoadedFlag.store(true);
     };
@@ -188,7 +200,7 @@ WavetableAudioProcessorEditor::WavetableAudioProcessorEditor(WavetableAudioProce
         {
             audioProcessor.setStateInformation(mb.getData(), (int)mb.getSize());
             audioProcessor.lastSelectedPresetName = file.getFileNameWithoutExtension();
-            presetBrowseBtn.setButtonText(audioProcessor.lastSelectedPresetName);
+            presetNameLabel.setText(audioProcessor.lastSelectedPresetName, juce::dontSendNotification);
             presetBrowser.setCurrentFile(file);
             audioProcessor.presetLoadedFlag.store(true);
         }
@@ -202,7 +214,7 @@ WavetableAudioProcessorEditor::WavetableAudioProcessorEditor(WavetableAudioProce
             auto& item = list.getReference(idx);
             audioProcessor.setStateInformation(item.xmlText, (int)std::strlen(item.xmlText));
             audioProcessor.lastSelectedPresetName = item.name;
-            presetBrowseBtn.setButtonText(item.name);
+            presetNameLabel.setText(item.name, juce::dontSendNotification);
             presetBrowser.setCurrentFactory(idx);
             audioProcessor.presetLoadedFlag.store(true);
         }
@@ -225,7 +237,7 @@ WavetableAudioProcessorEditor::WavetableAudioProcessorEditor(WavetableAudioProce
         targetFile.replaceWithData(mb.getData(), mb.getSize());
 
         audioProcessor.lastSelectedPresetName = name;
-        presetBrowseBtn.setButtonText(name);
+        presetNameLabel.setText(name, juce::dontSendNotification);
         presetBrowser.setCurrentFile(targetFile);
     };
 
@@ -417,11 +429,15 @@ void WavetableAudioProcessorEditor::applyTheme(int themeIndex, bool showBanner)
     arpPanel.refreshTheme();
     configPanel.refreshTheme();
 
-    for (auto* b : { &presetBrowseBtn, &wtBrowseBtn, &prevWaveBtn, &nextWaveBtn, &rndWaveBtn })
+    for (auto* b : { &presetBrowseBtn, &prevPresetBtn, &nextPresetBtn, &wtBrowseBtn, &prevWaveBtn, &nextWaveBtn, &rndWaveBtn })
     {
         b->setColour(juce::TextButton::buttonColourId, WTColors::knobTrack);
         b->setColour(juce::TextButton::textColourOffId, WTColors::text);
     }
+    presetNameLabel.setColour(juce::Label::backgroundColourId, WTColors::knobTrack.darker(0.2f));
+    presetNameLabel.setColour(juce::Label::textColourId, WTColors::peach);
+    presetNameLabel.setColour(juce::Label::outlineColourId, WTColors::panelLine);
+
     for (int i = 0; i < kNumTabs; ++i)
         styleTabButton(tabButtons[(size_t)i], (int)activeTab == i);
 
@@ -452,8 +468,9 @@ void WavetableAudioProcessorEditor::timerCallback()
         msegPanel.updateFromProcessor();
         browser.setFavorites(audioProcessor.getFavorites());
         browser.loadUserFolders(audioProcessor.getUserFolders());
-        presetBrowseBtn.setButtonText(audioProcessor.lastSelectedPresetName.isEmpty()
-                                          ? "Init" : audioProcessor.lastSelectedPresetName);
+        presetNameLabel.setText(audioProcessor.lastSelectedPresetName.isEmpty()
+                                    ? "Init" : audioProcessor.lastSelectedPresetName,
+                                juce::dontSendNotification);
     }
     audioProcessor.forceScopeUpdate.exchange(false);
 
@@ -606,7 +623,7 @@ void WavetableAudioProcessorEditor::paintContent(juce::Graphics& g)
 
     g.setColour(WTColors::textDim);
     g.setFont(juce::Font(juce::FontOptions(11.0f)));
-    g.drawText("OTODESK  |  Polyphonic Wavetable Synthesizer V1.1.0B020", 22, 40, 520, 14,
+    g.drawText("OTODESK  |  Polyphonic Wavetable Synthesizer V1.1.0B021", 22, 40, 520, 14,
                juce::Justification::centredLeft);
 
     // 現在のウェーブテーブル名
@@ -635,11 +652,16 @@ void WavetableAudioProcessorEditor::layoutContent()
 {
     const int w = kBaseW;
 
-    presetBrowseBtn.setBounds(560, 8, 300, 24);
-    wtBrowseBtn    .setBounds(w - 300, 8, 104, 24);
-    prevWaveBtn    .setBounds(w - 190, 8, 32, 24);
-    nextWaveBtn    .setBounds(w - 154, 8, 32, 24);
-    rndWaveBtn     .setBounds(w - 118, 8, 52, 24);
+    // ヘッダー: [Preset] [◀] [ プリセット名 ] [▶]        [WT BROWSE] [◀] [▶] [RND]
+    presetBrowseBtn.setBounds(500, 8, 76, 24);
+    prevPresetBtn  .setBounds(580, 8, 28, 24);
+    presetNameLabel.setBounds(612, 8, 196, 24);
+    nextPresetBtn  .setBounds(812, 8, 28, 24);
+
+    wtBrowseBtn    .setBounds(w - 240, 8, 100, 24);
+    prevWaveBtn    .setBounds(w - 136, 8, 28, 24);
+    nextWaveBtn    .setBounds(w - 104, 8, 28, 24);
+    rndWaveBtn     .setBounds(w - 72, 8, 52, 24);
 
     scope.setBounds(16, kScopeY, w - 32, kScopeH);
     // ★ Ver2.0: フィルターカーブはスコープの OUTPUT カードにぴたりと重ねる

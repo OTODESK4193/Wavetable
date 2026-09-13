@@ -116,6 +116,93 @@ public:
     void setCurrentFile(const juce::File& f) { currentFile = f; currentFactoryIndex = -1; fileList.repaint(); }
     void setCurrentFactory(int idx) { currentFactoryIndex = idx; currentFile = juce::File(); fileList.repaint(); }
 
+    void selectNext()
+    {
+        const int fc = factoryRowCount();
+        const int total = fc + currentList.size();
+        if (total <= 0) return;
+
+        int currentSelectedRow = -1;
+        if (currentFactoryIndex >= 0)
+        {
+            for (int r = 0; r < fc; ++r) {
+                if (factoryCur[r].index == currentFactoryIndex) {
+                    currentSelectedRow = r;
+                    break;
+                }
+            }
+        }
+        else if (currentFile != juce::File())
+        {
+            for (int r = 0; r < currentList.size(); ++r) {
+                if (currentList[r].file == currentFile) {
+                    currentSelectedRow = fc + r;
+                    break;
+                }
+            }
+        }
+
+        int nextRow = (currentSelectedRow + 1) % total;
+        if (nextRow < 0) nextRow = 0;
+        loadRow(nextRow);
+    }
+
+    void selectPrev()
+    {
+        const int fc = factoryRowCount();
+        const int total = fc + currentList.size();
+        if (total <= 0) return;
+
+        int currentSelectedRow = -1;
+        if (currentFactoryIndex >= 0)
+        {
+            for (int r = 0; r < fc; ++r) {
+                if (factoryCur[r].index == currentFactoryIndex) {
+                    currentSelectedRow = r;
+                    break;
+                }
+            }
+        }
+        else if (currentFile != juce::File())
+        {
+            for (int r = 0; r < currentList.size(); ++r) {
+                if (currentList[r].file == currentFile) {
+                    currentSelectedRow = fc + r;
+                    break;
+                }
+            }
+        }
+
+        int prevRow = (currentSelectedRow - 1 + total) % total;
+        if (prevRow < 0) prevRow = 0;
+        loadRow(prevRow);
+    }
+
+    void loadRow(int r)
+    {
+        const int fc = factoryRowCount();
+        if (r >= 0 && r < fc)
+        {
+            auto& fi = factoryCur.getReference(r);
+            currentFactoryIndex = fi.index;
+            currentFile = juce::File();
+            if (onLoadFactory) onLoadFactory(fi.index);
+            fileList.repaint();
+        }
+        else
+        {
+            int ui = r - fc;
+            if (ui >= 0 && ui < currentList.size())
+            {
+                auto& it = currentList.getReference(ui);
+                currentFile = it.file;
+                currentFactoryIndex = -1;
+                if (onLoad) onLoad(it.file);
+                fileList.repaint();
+            }
+        }
+    }
+
 private:
     struct PItem { juce::File file; juce::String name; juce::String subCat; };
     juce::Array<PItem> allPresets, currentList;
@@ -123,8 +210,20 @@ private:
     juce::Array<FactoryItem> factoryAll, factoryCur;   // Factory プリセット（全体／表示中）
     bool allMode = false;   // "All" カテゴリ（Factory＋User を併記）
     bool isFactory() const { return selCat >= 0 && selCat < categories.size() && categories[selCat] == "Factory"; }
-    bool showsFactory() const { return isFactory() || allMode; }
+    bool isFavorites() const { return selCat >= 0 && selCat < categories.size() && categories[selCat] == "Favorites"; }
+    bool showsFactory() const { return isFactory() || allMode || isFavorites(); }
     int  factoryRowCount() const { return showsFactory() ? factoryCur.size() : 0; }
+
+    static juce::String factoryFavId(const FactoryItem& fi)
+    {
+        return "factory://" + fi.category + "/" + fi.name;
+    }
+
+    bool isFactoryFav(const FactoryItem& fi) const
+    {
+        return favorites.contains(factoryFavId(fi)) ||
+               favorites.contains("factory://" + fi.name);
+    }
 
     juce::File favFile() const { return rootDir.getChildFile("_favorites.txt"); }
     void loadFavorites()
@@ -158,8 +257,19 @@ private:
         subCategories.add("All");
         if (isFactory() || categories[selCat] == "All")
             for (auto& it : factoryAll) if (!subCategories.contains(it.category)) subCategories.add(it.category);
-        if (!isFactory() && categories[selCat] != "Favorites")
+        if (categories[selCat] == "Favorites")
+        {
+            for (auto& it : factoryAll)
+                if (isFactoryFav(it) && !subCategories.contains(it.category))
+                    subCategories.add(it.category);
+            for (auto& p : allPresets)
+                if (favorites.contains(p.file.getFullPathName()) && !subCategories.contains(p.subCat))
+                    subCategories.add(p.subCat);
+        }
+        else if (!isFactory())
+        {
             for (auto& p : allPresets) if (!subCategories.contains(p.subCat)) subCategories.add(p.subCat);
+        }
         selSub = 0;
         subList.updateContent();
         updateFiles();
@@ -175,9 +285,10 @@ private:
         const juce::String q = searchBox.getText().trim().toLowerCase();
         auto match = [&](const juce::String& n) { return q.isEmpty() || n.toLowerCase().contains(q); };
 
-        // Factory（"All" または "Factory" のとき）
+        // Factory（"All", "Factory", "Favorites" のとき）
         if (showsFactory())
             for (auto& it : factoryAll) {
+                if (c == "Favorites" && !isFactoryFav(it)) continue;
                 if (s != "All" && it.category != s) continue;
                 if (!match(it.name)) continue;
                 factoryCur.add(it);
@@ -268,7 +379,7 @@ private:
         void paintListBoxItem(int r, juce::Graphics& g, int w, int h, bool) override {
             if (!owner) return;
             const int fc = owner->factoryRowCount();
-            if (r < fc) {   // Factory 行: ★なし、名前のみ（カテゴリ付き）
+            if (r < fc) {   // Factory 行: ★お気に入り可能、名前＋カテゴリ
                 auto& fi = owner->factoryCur.getReference(r);
                 bool sel = (fi.index == owner->currentFactoryIndex);   // ユーザープリセットと同じ選択ハイライト
                 if (sel) {
@@ -276,11 +387,13 @@ private:
                     g.setColour(WTColors::babyBlue);
                     g.fillRect(0, 0, 3, h);
                 }
-                g.setColour(WTColors::peach);
-                g.setFont(juce::Font(13.0f));
-                g.drawText(juce::String::fromUTF8("\xE2\x97\x86"), 8, 0, 18, h, juce::Justification::centred); // ◆
-                g.setColour(WTColors::text);
-                g.setFont(juce::Font(14.0f, juce::Font::bold));
+                bool fav = owner->isFactoryFav(fi);
+                g.setColour(fav ? WTColors::peach : WTColors::textDim.withAlpha(0.45f));
+                g.setFont(juce::Font(18.0f));
+                g.drawText(fav ? juce::String::fromUTF8("\xE2\x98\x85") : juce::String::fromUTF8("\xE2\x98\x86"),
+                           6, 0, 22, h, juce::Justification::centred);
+                g.setColour(sel ? WTColors::text : WTColors::textDim);
+                g.setFont(juce::Font(14.0f, sel ? juce::Font::bold : juce::Font::plain));
                 g.drawText(fi.name + "    [" + fi.category + "]", 32, 0, w - 38, h, juce::Justification::centredLeft);
                 return;
             }
@@ -307,12 +420,26 @@ private:
         void listBoxItemClicked(int r, const juce::MouseEvent& e) override {
             if (!owner) return;
             const int fc = owner->factoryRowCount();
-            if (r < fc) {   // Factory 行: シングルクリックで index 読込（削除/お気に入り不可）
-                int idx = owner->factoryCur.getReference(r).index;
-                owner->currentFactoryIndex = idx;   // 選択ハイライト更新
-                owner->currentFile = juce::File();
-                if (owner->onLoadFactory) owner->onLoadFactory(idx);
-                owner->fileList.repaint();
+            if (r < fc) {   // Factory 行: ★トグル または シングルクリックで読込
+                auto& fi = owner->factoryCur.getReference(r);
+                if (e.x < 30) { // ★トグル
+                    auto id = owner->factoryFavId(fi);
+                    if (owner->isFactoryFav(fi)) {
+                        owner->favorites.removeString(id);
+                        owner->favorites.removeString("factory://" + fi.name);
+                    } else {
+                        owner->favorites.add(id);
+                    }
+                    owner->saveFavorites();
+                    if (owner->categories[owner->selCat] == "Favorites") owner->updateFiles();
+                    else owner->fileList.repaintRow(r);
+                } else { // シングルクリックで即読込
+                    int idx = fi.index;
+                    owner->currentFactoryIndex = idx;   // 選択ハイライト更新
+                    owner->currentFile = juce::File();
+                    if (owner->onLoadFactory) owner->onLoadFactory(idx);
+                    owner->fileList.repaint();
+                }
                 return;
             }
             const int ui = r - fc;
