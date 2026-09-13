@@ -115,6 +115,13 @@ public:
     // 現在の再生ステップ番号 (GUIの再生ヘッド表示用, 0..15)
     int getCurrentStep() const noexcept { return currentStepIndex; }
 
+    // ステップシーケンサーの再生位置を先頭にリセット
+    void resetStep() noexcept
+    {
+        stepResetRequested = true;
+        stepSampleCounter = 0;
+    }
+
 private:
     struct NoteInfo
     {
@@ -156,6 +163,7 @@ private:
     float prevRateFree = 4.0f;
     int prevRateSync = 6;
     bool isFirstStepAfterTrigger = false;
+    bool stepResetRequested = false;
 
     juce::Random rng;
 };

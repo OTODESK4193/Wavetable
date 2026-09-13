@@ -214,6 +214,11 @@ void ArpPanel::panelTimerTick()
         WavetableAudioProcessor::StepSeqRndPattern pat;
         if (stepPatternConsumer(pat))
         {
+            if (auto* p = vtsRef.getParameter("main_arp_loop_start"))
+                p->setValueNotifyingHost(p->convertTo0to1((float)pat.loopStart));
+            if (auto* p = vtsRef.getParameter("main_arp_loop_end"))
+                p->setValueNotifyingHost(p->convertTo0to1((float)pat.loopEnd));
+
             dummyLoopStartSlider.setValue((double)pat.loopStart, juce::dontSendNotification);
             dummyLoopEndSlider.setValue((double)pat.loopEnd, juce::dontSendNotification);
             for (int i = 0; i < 16; ++i)
@@ -222,6 +227,15 @@ void ArpPanel::panelTimerTick()
                 dummyGateSliders[(size_t)i].setValue((double)pat.dur[(size_t)i], juce::dontSendNotification);
                 dummyOctSliders[(size_t)i].setValue((double)pat.oct[(size_t)i], juce::dontSendNotification);
                 dummyActiveBtns[(size_t)i].setToggleState(pat.act[(size_t)i], juce::dontSendNotification);
+
+                if (auto* p = vtsRef.getParameter("main_arp_step_vel_" + juce::String(i)))
+                    p->setValueNotifyingHost(p->convertTo0to1(pat.vel[(size_t)i]));
+                if (auto* p = vtsRef.getParameter("main_arp_step_gate_" + juce::String(i)))
+                    p->setValueNotifyingHost(p->convertTo0to1(pat.dur[(size_t)i]));
+                if (auto* p = vtsRef.getParameter("main_arp_step_oct_" + juce::String(i)))
+                    p->setValueNotifyingHost(p->convertTo0to1((float)pat.oct[(size_t)i]));
+                if (auto* p = vtsRef.getParameter("main_arp_step_act_" + juce::String(i)))
+                    p->setValueNotifyingHost(pat.act[(size_t)i] ? 1.0f : 0.0f);
             }
             repaint();
         }

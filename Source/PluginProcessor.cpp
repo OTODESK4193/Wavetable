@@ -1409,21 +1409,44 @@ void WavetableAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, juc
         arpParams.humanizeTime = pMainArpHumanTime ? pMainArpHumanTime->load(std::memory_order_relaxed) : 0.0f;
 
         arpParams.stepSeqEnable = pMainArpStepOn ? (pMainArpStepOn->load(std::memory_order_relaxed) > 0.5f) : false;
-        arpParams.loopStart = pMainArpLoopStart ? juce::jlimit(0, 15, (int)pMainArpLoopStart->load(std::memory_order_relaxed) - 1) : 0;
-        arpParams.loopEnd   = pMainArpLoopEnd   ? juce::jlimit(0, 15, (int)pMainArpLoopEnd->load(std::memory_order_relaxed) - 1)   : 15;
+        bool stepSyncRndOn = pMainArpStepSyncRnd ? (pMainArpStepSyncRnd->load(std::memory_order_relaxed) > 0.5f) : false;
+        if (!stepSyncRndOn)
+        {
+            hasActiveStepSeqPattern = false;
+        }
+
+        int lStart = pMainArpLoopStart ? juce::jlimit(0, 15, (int)pMainArpLoopStart->load(std::memory_order_relaxed) - 1) : 0;
+        int lEnd   = pMainArpLoopEnd   ? juce::jlimit(0, 15, (int)pMainArpLoopEnd->load(std::memory_order_relaxed) - 1)   : 15;
+        if (stepSyncRndOn && hasActiveStepSeqPattern)
+        {
+            lStart = activeStepSeqPattern.loopStart - 1;
+            lEnd   = activeStepSeqPattern.loopEnd - 1;
+        }
+
+        arpParams.loopStart = lStart;
+        arpParams.loopEnd   = lEnd;
         for (int i = 0; i < 16; ++i)
         {
             auto& sc = arpParams.steps[(size_t)i];
-            sc.active = pMainArpStepAct[(size_t)i] ? (pMainArpStepAct[(size_t)i]->load(std::memory_order_relaxed) > 0.5f) : true;
+            if (stepSyncRndOn && hasActiveStepSeqPattern)
+            {
+                sc.active       = activeStepSeqPattern.act[(size_t)i];
+                sc.velocity     = activeStepSeqPattern.vel[(size_t)i];
+                sc.gateScale    = activeStepSeqPattern.dur[(size_t)i];
+                sc.octaveOffset = activeStepSeqPattern.oct[(size_t)i];
+            }
+            else
+            {
+                sc.active       = pMainArpStepAct[(size_t)i] ? (pMainArpStepAct[(size_t)i]->load(std::memory_order_relaxed) > 0.5f) : true;
+                sc.velocity     = pMainArpStepVel[(size_t)i] ? pMainArpStepVel[(size_t)i]->load(std::memory_order_relaxed) : 1.0f;
+                sc.gateScale    = pMainArpStepGate[(size_t)i] ? pMainArpStepGate[(size_t)i]->load(std::memory_order_relaxed) : 0.8f;
+                sc.octaveOffset = pMainArpStepOct[(size_t)i] ? juce::jlimit(-2, 2, (int)pMainArpStepOct[(size_t)i]->load(std::memory_order_relaxed)) : 0;
+            }
             sc.tie = pMainArpStepTie[(size_t)i] ? (pMainArpStepTie[(size_t)i]->load(std::memory_order_relaxed) > 0.5f) : false;
-            sc.velocity = pMainArpStepVel[(size_t)i] ? pMainArpStepVel[(size_t)i]->load(std::memory_order_relaxed) : 1.0f;
-            sc.gateScale = pMainArpStepGate[(size_t)i] ? pMainArpStepGate[(size_t)i]->load(std::memory_order_relaxed) : 0.8f;
-            sc.octaveOffset = pMainArpStepOct[(size_t)i] ? juce::jlimit(-2, 2, (int)pMainArpStepOct[(size_t)i]->load(std::memory_order_relaxed)) : 0;
             sc.ratchet = 1;
         }
 
         // ★ 新設: 16-Step Sequencer SyncRND (拍/小節周期で Vel/Dur/Oct/Step/Loop を自動スマートランダマイズ)
-        bool stepSyncRndOn = pMainArpStepSyncRnd ? (pMainArpStepSyncRnd->load(std::memory_order_relaxed) > 0.5f) : false;
         if (stepSyncRndOn && arpParams.enable && arpParams.stepSeqEnable)
         {
             int rateIdx = pMainArpStepSyncRate ? juce::jlimit(0, 5, (int)pMainArpStepSyncRate->load(std::memory_order_relaxed)) : 2;
@@ -1462,10 +1485,10 @@ void WavetableAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, juc
                 auto& rng = juce::Random::getSystemRandom();
                 StepSeqRndPattern pat;
 
-                // 音楽的ループ範囲 (Startは左端 1 固定、Endのみランダマイズ)
-                static const int kCommonLoopEnds[] = { 4, 8, 8, 12, 16, 16, 16 };
+                // 音楽的ループ範囲 (Startは左端 1 固定、Endのみランダマイズ: 4, 5, 6, 8, 10, 12, 16)
+                static const int kCommonLoopEnds[] = { 4, 5, 6, 8, 8, 12, 16, 16 };
                 pat.loopStart = 1;
-                pat.loopEnd   = kCommonLoopEnds[rng.nextInt(7)];
+                pat.loopEnd   = kCommonLoopEnds[rng.nextInt(8)];
 
                 for (int i = 0; i < 16; ++i)
                 {
@@ -1492,6 +1515,9 @@ void WavetableAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, juc
                     pat.oct[(size_t)i] = octVal;
                 }
 
+                activeStepSeqPattern = pat;
+                hasActiveStepSeqPattern = true;
+
                 pendingStepSeqPattern = pat;
                 pendingStepSeqRndFlag.store(true, std::memory_order_release);
 
@@ -1506,6 +1532,9 @@ void WavetableAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, juc
                     sc.gateScale = pat.dur[(size_t)i];
                     sc.octaveOffset = pat.oct[(size_t)i];
                 }
+
+                // ★ ランダマイズがトリガーされるごとに再生位置を先頭に戻し、決定されたLOOP範囲を演奏する！
+                arpeggiator.resetStep();
             }
         }
         else

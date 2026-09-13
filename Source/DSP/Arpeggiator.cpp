@@ -57,6 +57,7 @@ void Arpeggiator::reset() noexcept
     prevRateFree = 4.0f;
     prevRateSync = 6;
     isFirstStepAfterTrigger = false;
+    stepResetRequested = false;
 }
 
 bool Arpeggiator::isEuclidHit(int step, int totalSteps, int hits, int offset) const noexcept
@@ -138,6 +139,21 @@ void Arpeggiator::process(juce::MidiBuffer& midi, int numSamples, const Params& 
         stepSampleCounter = juce::jmin(stepSampleCounter, stepSamples);
     }
 
+    // 16-Step SEQ または Euclid のループ範囲 (0-based)
+    const int lStart = p.stepSeqEnable ? juce::jlimit(0, 15, p.loopStart) : 0;
+    const int lEnd   = p.stepSeqEnable ? juce::jlimit(lStart, 15, p.loopEnd)
+                                       : (p.euclidEnable ? juce::jlimit(1, 32, p.euclidSteps) - 1 : (kMaxSteps - 1));
+    const int lLen   = lEnd - lStart + 1;
+
+    // ★ SyncRND発火等によるステップリセット要求 (ループ先頭に即座に戻す)
+    if (stepResetRequested)
+    {
+        stepResetRequested = false;
+        currentStepIndex = lStart;
+        stepSampleCounter = 0;
+        isFirstStepAfterTrigger = false;
+    }
+
     // ★ Transport Phase Lock: DAWホスト再生中はPPQ位置にグリッド吸着させる
     static const double beatsTable[13] = {
         4.0, 2.0, 4.0 / 3.0, 1.0, 1.5, 2.0 / 3.0,
@@ -154,12 +170,7 @@ void Arpeggiator::process(juce::MidiBuffer& midi, int numSamples, const Params& 
         const double beatsToNextGrid = (gridPhaseBeats < 0.0001) ? 0.0 : (beats - gridPhaseBeats);
         samplesToNextGrid = (int)(beatsToNextGrid * samplesPerBeat);
 
-        // 小節頭からのステップ番号をDAWの拍位置にロック (16-Step SEQ または Euclid 範囲内)
-        const int lStart = p.stepSeqEnable ? juce::jlimit(0, 15, p.loopStart) : 0;
-        const int lEnd   = p.stepSeqEnable ? juce::jlimit(lStart, 15, p.loopEnd)
-                                           : (p.euclidEnable ? juce::jlimit(1, 32, p.euclidSteps) - 1 : (kMaxSteps - 1));
-        const int lLen   = lEnd - lStart + 1;
-
+        // 小節頭からのステップ番号をDAWの拍位置にロック (Loop範囲内)
         const int barStep = lStart + ((int)std::floor(std::fmod(ppq, 4.0) / beats) % lLen);
         if (isFirstStepAfterTrigger)
         {
@@ -177,6 +188,10 @@ void Arpeggiator::process(juce::MidiBuffer& midi, int numSamples, const Params& 
     {
         if (stepSampleCounter <= 0)
         {
+            // ループ範囲外（手動変更や短縮時）の安全ガード: 決定されたLOOP範囲を厳格に遵守
+            if (currentStepIndex < lStart || currentStepIndex > lEnd)
+                currentStepIndex = lStart;
+
             // スイング (裏拍のタイミング遅延) 計算
             int currentStepSamples = stepSamples;
             if (p.swing > 0.01f && (currentStepIndex % 2 == 1))
@@ -298,11 +313,7 @@ void Arpeggiator::process(juce::MidiBuffer& midi, int numSamples, const Params& 
                 }
             }
 
-            // 再生ステップのインクリメント (16-Step SEQ または Euclid 範囲内)
-            const int lStart = p.stepSeqEnable ? juce::jlimit(0, 15, p.loopStart) : 0;
-            const int lEnd   = p.stepSeqEnable ? juce::jlimit(lStart, 15, p.loopEnd)
-                                               : (p.euclidEnable ? juce::jlimit(1, 32, p.euclidSteps) - 1 : (kMaxSteps - 1));
-            const int lLen   = lEnd - lStart + 1;
+            // 再生ステップのインクリメント (決定されたLOOP範囲内を厳格に巡回)
             currentStepIndex = lStart + ((currentStepIndex - lStart + 1) % lLen);
         }
 

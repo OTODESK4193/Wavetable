@@ -409,6 +409,8 @@ private:
     double freeStepBeatAccum = 0.0;
     std::atomic<bool> pendingStepSeqRndFlag { false };
     StepSeqRndPattern pendingStepSeqPattern;
+    bool hasActiveStepSeqPattern = false;
+    StepSeqRndPattern activeStepSeqPattern;
     std::atomic<float>* pMainArpLoopStart = nullptr;
     std::atomic<float>* pMainArpLoopEnd = nullptr;
     std::array<std::atomic<float>*, 16> pMainArpStepVel {}, pMainArpStepGate {}, pMainArpStepAct {}, pMainArpStepTie {}, pMainArpStepOct {};
