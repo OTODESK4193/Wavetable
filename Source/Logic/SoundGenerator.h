@@ -99,6 +99,7 @@ public:
             setParam("osc_detune", uni == 1 ? 0.0f : rFloat(0.05f, 0.12f));
             setParam("osc_width", 0.0f); // 低域モノラル保護
             setParam("osc_drift", rFloat(0.0f, 0.15f));
+            setParam("osc_pitch", 0.0f); // SubPitch/OscPitch 共に 0st
 
             // Morph: Sync または PWM
             setParam("osc_morph_a_mode", (float)rChoice({ 2, 3 })); // 2: PWM, 3: Sync
@@ -106,11 +107,16 @@ public:
             setParam("osc_morph_b_mode", 0.0f);
             setParam("osc_morph_c_mode", 0.0f);
 
-            // Sub: 100% 活用 (Sine or Triangle, -12st or -24st)
+            // Sub: 100% 活用 (Sine or Triangle, 0st)
             setParam("sub_on", 1.0f);
             setParam("sub_wave", (float)rChoice({ 0, 1 })); // 0: Sine, 1: Triangle
             setParam("sub_vol", rFloat(0.65f, 0.90f));
-            setParam("sub_pitch", (float)rChoice({ -12, -24 }));
+            setParam("sub_pitch", 0.0f); // SubPitch/OscPitch 共に 0st
+
+            // ドライブ、シェイパー、ゲイン指定値
+            setParam("dist_drive", rFloat(4.0f, 8.5f)); // Drive: 4〜8.5x
+            setParam("shp_amt", rFloat(0.25f, 0.75f));  // Shaper: 25〜75%
+            setParam("m_gain", rFloat(0.75f, 0.95f));   // Gain: 75〜95%
 
             // 歯切れのよいアンプ ADSR
             setParam("a_atk", rFloat(0.0005f, 0.005f)); // 0.5〜5ms
@@ -144,6 +150,26 @@ public:
             setParam("fx_amp_on", 1.0f);
             setParam("fx_amp_drive", rFloat(0.1f, 0.35f));
             setParam("fx_amp_mix", rFloat(0.2f, 0.6f));
+
+            // OTT: プリセット「ClassicOTT」ベース + 指定レンジ
+            setParam("ott_on", 1.0f);
+            setParam("ott_time", 0.45f);
+            setParam("ott_up", 0.60f);
+            setParam("ott_down", 0.70f);
+            setParam("ott_gate", -45.0f);
+            setParam("ott_xlo", 140.0f);
+            setParam("ott_xhi", 3800.0f);
+            setParam("ott_up_lo", 0.60f);
+            setParam("ott_dn_lo", 0.75f);
+            setParam("ott_up_mid", 0.40f);
+            setParam("ott_dn_mid", 0.70f);
+            setParam("ott_up_hi", 0.15f);
+            setParam("ott_dn_hi", 0.60f);
+            setParam("ott_depth", rFloat(0.50f, 1.0f));  // Depth: 50〜100%
+            setParam("ott_gain", rFloat(5.0f, 10.0f));   // OutGain: 5〜10dB
+            setParam("ott_g_lo", rFloat(3.0f, 9.0f));    // LoGain: 3〜9dB
+            setParam("ott_g_mid", rFloat(6.0f, 8.0f));   // MidGain: 6〜8dB
+            setParam("ott_g_hi", rFloat(4.0f, 10.0f));   // HighGain: 4〜10dB
 
             // 定番モジュレーション (LFO1 -> Cutoff)
             setParam("lfo1_on", 1.0f);
