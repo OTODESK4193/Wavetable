@@ -55,26 +55,50 @@ ArpPanel::ArpPanel(juce::AudioProcessorValueTreeState& vts)
     addKnob(humanTimeK, humanTimeL, "RND TIME", "main_arp_human_time", fx);
 
     // ==========================================================================
-    // 3. 右セクション: 16-STEP SEQUENCER
+    // 3. 右セクション: 16-STEP SEQUENCER (5段構成: Loop, Vel, Dur, Oct, Step)
     // ==========================================================================
     addToggle(stepSeqOn, "main_arp_step_on", fx);
+
+    addChildComponent(dummyLoopStartSlider);
+    addChildComponent(dummyLoopEndSlider);
+    dummyLoopStartSlider.setRange(1, 16, 1);
+    dummyLoopEndSlider.setRange(1, 16, 1);
+    loopStartAtt = std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment>(
+        vts, "main_arp_loop_start", dummyLoopStartSlider);
+    loopEndAtt = std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment>(
+        vts, "main_arp_loop_end", dummyLoopEndSlider);
+
+    dummyLoopStartSlider.onValueChange = [this] { repaint(); };
+    dummyLoopEndSlider.onValueChange   = [this] { repaint(); };
 
     for (int i = 0; i < 16; ++i)
     {
         juce::String idxStr = juce::String(i);
         addChildComponent(dummyVelSliders[(size_t)i]);
         addChildComponent(dummyGateSliders[(size_t)i]);
+        addChildComponent(dummyOctSliders[(size_t)i]);
         addChildComponent(dummyActiveBtns[(size_t)i]);
         addChildComponent(dummyTieBtns[(size_t)i]);
+
+        dummyVelSliders[(size_t)i].setRange(0.0, 1.0, 0.01);
+        dummyGateSliders[(size_t)i].setRange(0.0, 1.0, 0.01);
+        dummyOctSliders[(size_t)i].setRange(-2, 2, 1);
 
         stepVelAtts[(size_t)i] = std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment>(
             vts, "main_arp_step_vel_" + idxStr, dummyVelSliders[(size_t)i]);
         stepGateAtts[(size_t)i] = std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment>(
             vts, "main_arp_step_gate_" + idxStr, dummyGateSliders[(size_t)i]);
+        stepOctAtts[(size_t)i] = std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment>(
+            vts, "main_arp_step_oct_" + idxStr, dummyOctSliders[(size_t)i]);
         stepActiveAtts[(size_t)i] = std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment>(
             vts, "main_arp_step_act_" + idxStr, dummyActiveBtns[(size_t)i]);
         stepTieAtts[(size_t)i] = std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment>(
             vts, "main_arp_step_tie_" + idxStr, dummyTieBtns[(size_t)i]);
+
+        dummyVelSliders[(size_t)i].onValueChange  = [this] { repaint(); };
+        dummyGateSliders[(size_t)i].onValueChange = [this] { repaint(); };
+        dummyOctSliders[(size_t)i].onValueChange  = [this] { repaint(); };
+        dummyActiveBtns[(size_t)i].onClick        = [this] { repaint(); };
     }
 
     // ==========================================================================
@@ -274,66 +298,203 @@ void ArpPanel::drawStepSequencer(juce::Graphics& g, juce::Rectangle<float> area)
     g.setColour(WTColors::panelLine);
     g.drawRoundedRectangle(area.reduced(0.5f), 6.0f, 1.0f);
 
-    const float stepW = area.getWidth() / 16.0f;
-    const float barH  = area.getHeight() - 32.0f; // 下部 32px は Tie/Rest 表示領域
+    const float labelW = 34.0f;
+    const float gridX = area.getX() + labelW;
+    const float gridW = area.getWidth() - labelW;
+    const float stepW = gridW / 16.0f;
+
+    // 5段の座標配分 (有効高さ 226px 内)
+    const float yLoop = area.getY() + 3.0f;
+    const float hLoop = 16.0f;
+
+    const float yVel  = yLoop + hLoop + 5.0f;
+    const float hVel  = 45.0f;
+
+    const float yDur  = yVel + hVel + 5.0f;
+    const float hDur  = 45.0f;
+
+    const float yOct  = yDur + hDur + 5.0f;
+    const float hOct  = 45.0f;
+
+    const float yStep = yOct + hOct + 5.0f;
+    const float hStep = 20.0f;
+
     const int currentStep = (stepGetter && arpOn.getToggleState()) ? stepGetter() : -1;
 
+    // --- 1. 左側ラベル列 ---
+    g.setFont(juce::Font(juce::FontOptions(9.5f, juce::Font::bold)));
+
+    g.setColour(WTColors::accentColor);
+    g.drawText("LOOP", area.getX() + 2.0f, yLoop + 1.0f, labelW - 4.0f, hLoop, juce::Justification::centredLeft);
+
+    g.setColour(WTColors::accentOsc);
+    g.drawText("VEL", area.getX() + 2.0f, yVel + 14.0f, labelW - 4.0f, 14.0f, juce::Justification::centredLeft);
+
+    g.setColour(WTColors::accentFx);
+    g.drawText("DUR", area.getX() + 2.0f, yDur + 14.0f, labelW - 4.0f, 14.0f, juce::Justification::centredLeft);
+
+    g.setColour(WTColors::accentMaster);
+    g.drawText("OCT", area.getX() + 2.0f, yOct + 14.0f, labelW - 4.0f, 14.0f, juce::Justification::centredLeft);
+
+    g.setColour(WTColors::textDim);
+    g.drawText("STEP", area.getX() + 2.0f, yStep + 3.0f, labelW - 4.0f, 14.0f, juce::Justification::centredLeft);
+
+    // --- 2. 段1: Loop 指定レール ---
+    int lStart = juce::jlimit(1, 16, (int)dummyLoopStartSlider.getValue()) - 1;
+    int lEnd   = juce::jlimit(1, 16, (int)dummyLoopEndSlider.getValue()) - 1;
+    if (lStart > lEnd) std::swap(lStart, lEnd);
+
+    // レール背景
+    g.setColour(WTColors::knobTrack.withAlpha(0.25f));
+    g.fillRoundedRectangle(gridX, yLoop + 2.0f, gridW, hLoop - 4.0f, 3.0f);
+
+    // ループアクティブ範囲
+    const float lx1 = gridX + (float)lStart * stepW;
+    const float lx2 = gridX + (float)(lEnd + 1) * stepW;
+    g.setColour(WTColors::accentColor.withAlpha(0.25f));
+    g.fillRoundedRectangle(lx1, yLoop + 2.0f, lx2 - lx1, hLoop - 4.0f, 3.0f);
+    g.setColour(WTColors::accentColor.withAlpha(0.85f));
+    g.drawRoundedRectangle(lx1, yLoop + 2.0f, lx2 - lx1, hLoop - 4.0f, 3.0f, 1.0f);
+
+    // 開始マーカー「▶」
+    juce::Path startMarker;
+    startMarker.addTriangle(lx1 + 2.0f, yLoop + 3.0f, lx1 + 9.0f, yLoop + hLoop * 0.5f, lx1 + 2.0f, yLoop + hLoop - 3.0f);
+    g.setColour(WTColors::accentColor);
+    g.fillPath(startMarker);
+
+    // 終了マーカー「◀」
+    juce::Path endMarker;
+    endMarker.addTriangle(lx2 - 2.0f, yLoop + 3.0f, lx2 - 9.0f, yLoop + hLoop * 0.5f, lx2 - 2.0f, yLoop + hLoop - 3.0f);
+    g.setColour(WTColors::accentColor);
+    g.fillPath(endMarker);
+
+    // --- 3. 各ステップの列描画 (VEL, DUR, OCT, STEP) ---
     for (int i = 0; i < 16; ++i)
     {
-        const float x = area.getX() + (float)i * stepW;
-        const auto stepRect = juce::Rectangle<float>(x, area.getY(), stepW, barH).reduced(1.5f, 2.0f);
+        const float x = gridX + (float)i * stepW;
+        const bool act = dummyActiveBtns[(size_t)i].getToggleState();
+        const bool inLoop = (i >= lStart && i <= lEnd);
 
-        const float vel = (float)dummyVelSliders[(size_t)i].getValue();
-        const bool act  = dummyActiveBtns[(size_t)i].getToggleState();
-        const bool tie  = dummyTieBtns[(size_t)i].getToggleState();
-
-        // カレントステップ（Playhead Cursor）のハイライト表示
+        // プレイヘッド（再生中ステップの縦ハイライト）
         if (i == currentStep)
         {
-            g.setColour(WTColors::accentFx.withAlpha(0.20f));
-            g.fillRect(x, area.getY(), stepW, area.getHeight());
-            g.setColour(WTColors::accentFx);
-            g.fillRect(x + 1.0f, area.getY(), stepW - 2.0f, 3.0f);
+            g.setColour(WTColors::text.withAlpha(0.12f));
+            g.fillRect(x, yLoop, stepW, (yStep + hStep) - yLoop);
         }
 
-        // 背景グリッド
-        g.setColour(WTColors::grid.withAlpha(0.2f));
-        g.drawVerticalLine(juce::roundToInt(x), area.getY(), area.getBottom());
+        // 縦区切りグリッド線
+        g.setColour(WTColors::grid.withAlpha(i % 4 == 0 ? 0.35f : 0.15f));
+        g.drawVerticalLine(juce::roundToInt(x), yLoop, yStep + hStep);
 
-        // ベロシティバー
-        if (act)
+        // ==================== 段2: VELOCITY ====================
+        auto velRect = juce::Rectangle<float>(x, yVel, stepW, hVel).reduced(1.2f, 1.0f);
+        g.setColour(WTColors::knobTrack.withAlpha(inLoop ? 0.25f : 0.12f));
+        g.fillRoundedRectangle(velRect, 2.0f);
+
+        const float vel = (float)dummyVelSliders[(size_t)i].getValue();
+        if (vel > 0.01f)
         {
-            const float h = stepRect.getHeight() * vel;
-            const auto barRect = juce::Rectangle<float>(stepRect.getX(), stepRect.getBottom() - h, stepRect.getWidth(), h);
+            const float bh = velRect.getHeight() * vel;
+            auto bRect = juce::Rectangle<float>(velRect.getX(), velRect.getBottom() - bh, velRect.getWidth(), bh);
+            g.setColour(WTColors::accentOsc.withAlpha(act ? 0.85f : 0.25f));
+            g.fillRoundedRectangle(bRect, 2.0f);
 
-            juce::Colour barCol = (i == hoveredStep) ? WTColors::accentFx.brighter(0.3f) : WTColors::accentFx;
-            g.setColour(barCol.withAlpha(0.85f));
-            g.fillRoundedRectangle(barRect, 2.0f);
+            // 上端ハイライト
+            g.setColour(juce::Colours::white.withAlpha(act ? 0.7f : 0.2f));
+            g.fillRect(bRect.getX(), bRect.getY(), bRect.getWidth(), 1.5f);
 
-            // トップエッジハイライト
-            g.setColour(juce::Colours::white.withAlpha(0.6f));
-            g.fillRect(barRect.getX(), barRect.getY(), barRect.getWidth(), 2.0f);
+            if (vel > 0.35f && act)
+            {
+                g.setColour(juce::Colours::white.withAlpha(0.85f));
+                g.setFont(juce::Font(juce::FontOptions(8.5f)));
+                g.drawText(juce::String(juce::roundToInt(vel * 100.0f)), velRect.getX(), velRect.getBottom() - 11.0f, velRect.getWidth(), 10.0f, juce::Justification::centred);
+            }
+        }
+
+        // ==================== 段3: DURATION ====================
+        auto durRect = juce::Rectangle<float>(x, yDur, stepW, hDur).reduced(1.2f, 1.0f);
+        g.setColour(WTColors::knobTrack.withAlpha(inLoop ? 0.25f : 0.12f));
+        g.fillRoundedRectangle(durRect, 2.0f);
+
+        const float dur = (float)dummyGateSliders[(size_t)i].getValue();
+        if (dur > 0.01f)
+        {
+            const float bh = durRect.getHeight() * dur;
+            auto bRect = juce::Rectangle<float>(durRect.getX(), durRect.getBottom() - bh, durRect.getWidth(), bh);
+            g.setColour(WTColors::accentFx.withAlpha(act ? 0.85f : 0.25f));
+            g.fillRoundedRectangle(bRect, 2.0f);
+
+            // 上端ハイライト
+            g.setColour(juce::Colours::white.withAlpha(act ? 0.7f : 0.2f));
+            g.fillRect(bRect.getX(), bRect.getY(), bRect.getWidth(), 1.5f);
+
+            if (dur > 0.35f && act)
+            {
+                g.setColour(juce::Colours::white.withAlpha(0.85f));
+                g.setFont(juce::Font(juce::FontOptions(8.5f)));
+                g.drawText(juce::String(juce::roundToInt(dur * 100.0f)), durRect.getX(), durRect.getBottom() - 11.0f, durRect.getWidth(), 10.0f, juce::Justification::centred);
+            }
+        }
+
+        // ==================== 段4: OCTAVE (-2..+2) ====================
+        auto octRect = juce::Rectangle<float>(x, yOct, stepW, hOct).reduced(1.2f, 1.0f);
+        g.setColour(WTColors::knobTrack.withAlpha(inLoop ? 0.25f : 0.12f));
+        g.fillRoundedRectangle(octRect, 2.0f);
+
+        const float midY = octRect.getCentreY();
+        g.setColour(WTColors::textDim.withAlpha(0.3f));
+        g.drawHorizontalLine(juce::roundToInt(midY), octRect.getX() + 1.0f, octRect.getRight() - 1.0f);
+
+        const int oct = (int)dummyOctSliders[(size_t)i].getValue();
+        if (oct > 0)
+        {
+            const float bh = (float)oct * (octRect.getHeight() * 0.42f);
+            auto bRect = juce::Rectangle<float>(octRect.getX() + 1.0f, midY - bh, octRect.getWidth() - 2.0f, bh);
+            g.setColour(WTColors::accentMaster.withAlpha(act ? 0.85f : 0.25f));
+            g.fillRoundedRectangle(bRect, 2.0f);
+        }
+        else if (oct < 0)
+        {
+            const float bh = (float)(-oct) * (octRect.getHeight() * 0.42f);
+            auto bRect = juce::Rectangle<float>(octRect.getX() + 1.0f, midY, octRect.getWidth() - 2.0f, bh);
+            g.setColour(WTColors::accentMaster.withAlpha(act ? 0.85f : 0.25f));
+            g.fillRoundedRectangle(bRect, 2.0f);
         }
         else
         {
-            // Rest (休符) 表示
-            g.setColour(WTColors::textDim.withAlpha(0.25f));
-            g.drawLine(stepRect.getX() + 2.0f, stepRect.getCentreY(), stepRect.getRight() - 2.0f, stepRect.getCentreY(), 1.5f);
+            g.setColour(WTColors::textDim.withAlpha(act ? 0.7f : 0.25f));
+            g.fillEllipse(octRect.getCentreX() - 1.5f, midY - 1.5f, 3.0f, 3.0f);
         }
 
-        // 下部: TIE / REST インジケータ
-        const float btnY = area.getY() + barH + 4.0f;
-        if (tie)
+        juce::String octStr = (oct > 0 ? "+" : "") + juce::String(oct);
+        g.setColour(act ? (oct != 0 ? juce::Colours::white : WTColors::textDim) : WTColors::textDim.withAlpha(0.3f));
+        g.setFont(juce::Font(juce::FontOptions(9.5f, juce::Font::bold)));
+        g.drawText(octStr, octRect.getX(), midY - 6.0f, octRect.getWidth(), 12.0f, juce::Justification::centred);
+
+        // ==================== 段5: STEP ON/OFF トグルボタン ====================
+        auto btnRect = juce::Rectangle<float>(x, yStep, stepW, hStep).reduced(1.0f, 1.0f);
+        if (act)
         {
-            g.setColour(WTColors::accentMod);
-            g.setFont(juce::Font(juce::FontOptions(9.0f, juce::Font::bold)));
-            g.drawText("TIE", x, btnY, stepW, 12.0f, juce::Justification::centred);
+            g.setColour(WTColors::knobTrack.brighter(0.25f));
+            g.fillRoundedRectangle(btnRect, 3.0f);
+            g.setColour(WTColors::text);
+        }
+        else
+        {
+            g.setColour(WTColors::bg.darker(0.35f));
+            g.fillRoundedRectangle(btnRect, 3.0f);
+            g.setColour(WTColors::textDim.withAlpha(0.4f));
         }
 
-        // ステップ番号 (4つおきに強調)
-        g.setColour((i % 4 == 0) ? WTColors::text : WTColors::textDim.withAlpha(0.5f));
-        g.setFont(juce::Font(juce::FontOptions(9.0f)));
-        g.drawText(juce::String(i + 1), x, btnY + 12.0f, stepW, 12.0f, juce::Justification::centred);
+        // プレイヘッド時のボタン外枠発光
+        if (i == currentStep)
+        {
+            g.setColour(juce::Colours::white);
+            g.drawRoundedRectangle(btnRect, 3.0f, 1.5f);
+        }
+
+        g.setFont(juce::Font(juce::FontOptions(9.5f, juce::Font::bold)));
+        g.drawText(juce::String(i + 1), btnRect, juce::Justification::centred);
     }
 }
 
@@ -341,55 +502,161 @@ void ArpPanel::mouseDown(const juce::MouseEvent& e)
 {
     if (stepSeqBounds.contains(e.getPosition()))
     {
-        const float relX = (float)(e.x - stepSeqBounds.getX());
-        const int step = juce::jlimit(0, 15, (int)(relX / ((float)stepSeqBounds.getWidth() / 16.0f)));
-        hoveredStep = step;
+        const float labelW = 34.0f;
+        const float gridX = (float)stepSeqBounds.getX() + labelW;
+        const float gridW = (float)stepSeqBounds.getWidth() - labelW;
+        const float stepW = gridW / 16.0f;
 
-        const float relY = (float)(e.y - stepSeqBounds.getY());
-        const float barH = (float)stepSeqBounds.getHeight() - 32.0f;
+        if (e.x < gridX) return;
 
-        if (e.mods.isRightButtonDown())
+        const int step = juce::jlimit(0, 15, (int)((float)(e.x - gridX) / stepW));
+        dragStep = step;
+
+        const float y = (float)e.y;
+        const float yLoop = (float)stepSeqBounds.getY() + 3.0f;
+        const float hLoop = 16.0f;
+        const float yVel  = yLoop + hLoop + 5.0f;
+        const float hVel  = 45.0f;
+        const float yDur  = yVel + hVel + 5.0f;
+        const float hDur  = 45.0f;
+        const float yOct  = yDur + hDur + 5.0f;
+        const float hOct  = 45.0f;
+        const float yStep = yOct + hOct + 5.0f;
+        const float hStep = 20.0f;
+
+        if (y >= yLoop && y < yVel)
         {
-            // 右クリック: Tie トグル
-            bool curTie = dummyTieBtns[(size_t)step].getToggleState();
-            dummyTieBtns[(size_t)step].setToggleState(!curTie, juce::sendNotification);
+            currentDragRow = DragRow::Loop;
+            const int s = step + 1;
+            int curStart = (int)dummyLoopStartSlider.getValue();
+            int curEnd   = (int)dummyLoopEndSlider.getValue();
+
+            if (std::abs(s - curStart) <= std::abs(s - curEnd))
+            {
+                isDraggingLoopStart = true;
+                isDraggingLoopEnd = false;
+                dummyLoopStartSlider.setValue(std::min(s, curEnd), juce::sendNotification);
+            }
+            else
+            {
+                isDraggingLoopStart = false;
+                isDraggingLoopEnd = true;
+                dummyLoopEndSlider.setValue(std::max(s, curStart), juce::sendNotification);
+            }
         }
-        else if (relY > barH)
+        else if (y >= yVel && y < yDur)
         {
-            // 最下部クリック: Active (Rest/Note) トグル
-            bool curAct = dummyActiveBtns[(size_t)step].getToggleState();
-            dummyActiveBtns[(size_t)step].setToggleState(!curAct, juce::sendNotification);
+            currentDragRow = DragRow::Velocity;
+            const float v = juce::jlimit(0.0f, 1.0f, 1.0f - ((y - yVel) / hVel));
+            dummyVelSliders[(size_t)step].setValue(v, juce::sendNotification);
         }
-        else
+        else if (y >= yDur && y < yOct)
         {
-            // バー内ドラッグ: ベロシティ変更
-            const float newVel = juce::jlimit(0.05f, 1.0f, 1.0f - (relY / barH));
-            dummyVelSliders[(size_t)step].setValue(newVel, juce::sendNotification);
-            dummyActiveBtns[(size_t)step].setToggleState(true, juce::sendNotification);
+            currentDragRow = DragRow::Duration;
+            const float d = juce::jlimit(0.0f, 1.0f, 1.0f - ((y - yDur) / hDur));
+            dummyGateSliders[(size_t)step].setValue(d, juce::sendNotification);
         }
+        else if (y >= yOct && y < yStep)
+        {
+            currentDragRow = DragRow::Octave;
+            const float midY = yOct + hOct * 0.5f;
+            const float norm = (midY - y) / (hOct * 0.44f);
+            const int oct = juce::jlimit(-2, 2, (int)std::round(norm));
+            dummyOctSliders[(size_t)step].setValue(oct, juce::sendNotification);
+        }
+        else if (y >= yStep && y <= yStep + hStep + 4.0f)
+        {
+            currentDragRow = DragRow::StepToggle;
+            const bool cur = dummyActiveBtns[(size_t)step].getToggleState();
+            dummyActiveBtns[(size_t)step].setToggleState(!cur, juce::sendNotification);
+        }
+
         repaint();
     }
 }
 
 void ArpPanel::mouseDrag(const juce::MouseEvent& e)
 {
-    if (stepSeqBounds.contains(e.getPosition()))
+    if (currentDragRow == DragRow::None) return;
+
+    const float labelW = 34.0f;
+    const float gridX = (float)stepSeqBounds.getX() + labelW;
+    const float gridW = (float)stepSeqBounds.getWidth() - labelW;
+    const float stepW = gridW / 16.0f;
+
+    const int step = juce::jlimit(0, 15, (int)((float)(e.x - gridX) / stepW));
+    const float y = (float)e.y;
+
+    const float yLoop = (float)stepSeqBounds.getY() + 3.0f;
+    const float hLoop = 16.0f;
+    const float yVel  = yLoop + hLoop + 5.0f;
+    const float hVel  = 45.0f;
+    const float yDur  = yVel + hVel + 5.0f;
+    const float hDur  = 45.0f;
+    const float yOct  = yDur + hDur + 5.0f;
+    const float hOct  = 45.0f;
+
+    switch (currentDragRow)
     {
-        const float relX = (float)(e.x - stepSeqBounds.getX());
-        const int step = juce::jlimit(0, 15, (int)(relX / ((float)stepSeqBounds.getWidth() / 16.0f)));
-        hoveredStep = step;
-
-        const float relY = (float)(e.y - stepSeqBounds.getY());
-        const float barH = (float)stepSeqBounds.getHeight() - 32.0f;
-
-        if (relY <= barH && !e.mods.isRightButtonDown())
+    case DragRow::Loop:
+    {
+        const int s = step + 1;
+        if (isDraggingLoopStart)
         {
-            const float newVel = juce::jlimit(0.05f, 1.0f, 1.0f - (relY / barH));
-            dummyVelSliders[(size_t)step].setValue(newVel, juce::sendNotification);
-            dummyActiveBtns[(size_t)step].setToggleState(true, juce::sendNotification);
-            repaint();
+            const int curEnd = (int)dummyLoopEndSlider.getValue();
+            dummyLoopStartSlider.setValue(std::min(s, curEnd), juce::sendNotification);
         }
+        else if (isDraggingLoopEnd)
+        {
+            const int curStart = (int)dummyLoopStartSlider.getValue();
+            dummyLoopEndSlider.setValue(std::max(s, curStart), juce::sendNotification);
+        }
+        break;
     }
+    case DragRow::Velocity:
+    {
+        const float v = juce::jlimit(0.0f, 1.0f, 1.0f - ((y - yVel) / hVel));
+        dummyVelSliders[(size_t)step].setValue(v, juce::sendNotification);
+        break;
+    }
+    case DragRow::Duration:
+    {
+        const float d = juce::jlimit(0.0f, 1.0f, 1.0f - ((y - yDur) / hDur));
+        dummyGateSliders[(size_t)step].setValue(d, juce::sendNotification);
+        break;
+    }
+    case DragRow::Octave:
+    {
+        const float midY = yOct + hOct * 0.5f;
+        const float norm = (midY - y) / (hOct * 0.44f);
+        const int oct = juce::jlimit(-2, 2, (int)std::round(norm));
+        dummyOctSliders[(size_t)step].setValue(oct, juce::sendNotification);
+        break;
+    }
+    case DragRow::StepToggle:
+    {
+        if (step != dragStep)
+        {
+            dragStep = step;
+            const bool cur = dummyActiveBtns[(size_t)step].getToggleState();
+            dummyActiveBtns[(size_t)step].setToggleState(!cur, juce::sendNotification);
+        }
+        break;
+    }
+    default:
+        break;
+    }
+
+    repaint();
+}
+
+void ArpPanel::mouseUp(const juce::MouseEvent&)
+{
+    currentDragRow = DragRow::None;
+    isDraggingLoopStart = false;
+    isDraggingLoopEnd = false;
+    dragStep = -1;
+    repaint();
 }
 
 void ArpPanel::applyModRings(const float* mn, const float* mx, const float* lv)

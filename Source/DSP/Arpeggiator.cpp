@@ -154,15 +154,19 @@ void Arpeggiator::process(juce::MidiBuffer& midi, int numSamples, const Params& 
         const double beatsToNextGrid = (gridPhaseBeats < 0.0001) ? 0.0 : (beats - gridPhaseBeats);
         samplesToNextGrid = (int)(beatsToNextGrid * samplesPerBeat);
 
-        // 小節頭からのステップ番号をDAWの拍位置にロック
-        const int barStep = (int)std::floor(std::fmod(ppq, 4.0) / beats) % kMaxSteps;
+        // 小節頭からのステップ番号をDAWの拍位置にロック (Loop範囲内)
+        const int lStart = p.stepSeqEnable ? juce::jlimit(0, 15, p.loopStart) : 0;
+        const int lEnd   = p.stepSeqEnable ? juce::jlimit(lStart, 15, p.loopEnd) : (kMaxSteps - 1);
+        const int lLen   = lEnd - lStart + 1;
+
+        const int barStep = lStart + ((int)std::floor(std::fmod(ppq, 4.0) / beats) % lLen);
         if (isFirstStepAfterTrigger)
         {
-            currentStepIndex = juce::jlimit(0, kMaxSteps - 1, barStep);
+            currentStepIndex = juce::jlimit(lStart, lEnd, barStep);
         }
         else if (std::abs(barStep - currentStepIndex) > 3 && samplesToNextGrid <= numSamples)
         {
-            currentStepIndex = juce::jlimit(0, kMaxSteps - 1, barStep);
+            currentStepIndex = juce::jlimit(lStart, lEnd, barStep);
             stepSampleCounter = juce::jlimit(1, stepSamples, samplesToNextGrid);
         }
     }
@@ -241,8 +245,9 @@ void Arpeggiator::process(juce::MidiBuffer& midi, int numSamples, const Params& 
                                 vel += (rng.nextFloat() * 2.0f - 1.0f) * p.humanizeVel * 0.2f;
                             vel = juce::jlimit(0.05f, 1.0f, vel);
 
-                            midi.addEvent(juce::MidiMessage::noteOn(1, n.noteNumber, vel), strumOffset);
-                            activeOutputs.push_back({ n.noteNumber, subGateSamples + strumOffset, (r == ratchet - 1) && stepCfg.tie });
+                            const int noteNum = juce::jlimit(0, 127, n.noteNumber + stepCfg.octaveOffset * 12);
+                            midi.addEvent(juce::MidiMessage::noteOn(1, noteNum, vel), strumOffset);
+                            activeOutputs.push_back({ noteNum, subGateSamples + strumOffset, (r == ratchet - 1) && stepCfg.tie });
                         }
                     }
                     else
@@ -255,8 +260,9 @@ void Arpeggiator::process(juce::MidiBuffer& midi, int numSamples, const Params& 
                             vel += (rng.nextFloat() * 2.0f - 1.0f) * p.humanizeVel * 0.2f;
                         vel = juce::jlimit(0.05f, 1.0f, vel);
 
-                        midi.addEvent(juce::MidiMessage::noteOn(1, n.noteNumber, vel), noteOffset);
-                        activeOutputs.push_back({ n.noteNumber, subGateSamples + noteOffset, (r == ratchet - 1) && stepCfg.tie });
+                        const int noteNum = juce::jlimit(0, 127, n.noteNumber + stepCfg.octaveOffset * 12);
+                        midi.addEvent(juce::MidiMessage::noteOn(1, noteNum, vel), noteOffset);
+                        activeOutputs.push_back({ noteNum, subGateSamples + noteOffset, (r == ratchet - 1) && stepCfg.tie });
 
                         if (r == ratchet - 1) // ラチェットの最終連打でシーケンスを進める
                         {
@@ -287,8 +293,11 @@ void Arpeggiator::process(juce::MidiBuffer& midi, int numSamples, const Params& 
                 }
             }
 
-            // 再生ステップのインクリメント (0..15)
-            currentStepIndex = (currentStepIndex + 1) % kMaxSteps;
+            // 再生ステップのインクリメント (loopStart..loopEnd)
+            const int lStart = p.stepSeqEnable ? juce::jlimit(0, 15, p.loopStart) : 0;
+            const int lEnd   = p.stepSeqEnable ? juce::jlimit(lStart, 15, p.loopEnd) : (kMaxSteps - 1);
+            const int lLen   = lEnd - lStart + 1;
+            currentStepIndex = lStart + ((currentStepIndex - lStart + 1) % lLen);
         }
 
         const int chunk = std::min(stepSampleCounter, numSamples - samplesProcessed);

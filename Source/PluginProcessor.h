@@ -379,7 +379,9 @@ private:
     std::atomic<float>* pMainArpHumanVel = nullptr;
     std::atomic<float>* pMainArpHumanTime = nullptr;
     std::atomic<float>* pMainArpStepOn = nullptr;
-    std::array<std::atomic<float>*, 16> pMainArpStepVel {}, pMainArpStepGate {}, pMainArpStepAct {}, pMainArpStepTie {};
+    std::atomic<float>* pMainArpLoopStart = nullptr;
+    std::atomic<float>* pMainArpLoopEnd = nullptr;
+    std::array<std::atomic<float>*, 16> pMainArpStepVel {}, pMainArpStepGate {}, pMainArpStepAct {}, pMainArpStepTie {}, pMainArpStepOct {};
 
     std::atomic<float>* pLimitOn = nullptr;
     std::atomic<float>* pLimitCeil = nullptr;

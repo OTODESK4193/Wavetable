@@ -40,6 +40,7 @@ private:
 
     void mouseDown(const juce::MouseEvent& e) override;
     void mouseDrag(const juce::MouseEvent& e) override;
+    void mouseUp(const juce::MouseEvent& e) override;
 
     juce::AudioProcessorValueTreeState& vtsRef;
     std::function<int()> stepGetter;
@@ -67,20 +68,28 @@ private:
     ScaleSelector scaleSelector;
     juce::String scaleNotesText;
 
-    // --- 右セクション: 16-STEP SEQUENCER ---
+    // --- 右セクション: 16-STEP SEQUENCER (5段構成) ---
     GlowToggle stepSeqOn { "STEP SEQ" };
     juce::Rectangle<int> stepSeqBounds;
-    int hoveredStep = -1;
-    bool isEditingVelocity = true; // true: 上半分ドラッグでベロシティ, false: 下半分でゲート
 
+    enum class DragRow { None, Loop, Velocity, Duration, Octave, StepToggle };
+    DragRow currentDragRow = DragRow::None;
+    int dragStep = -1;
+    bool isDraggingLoopStart = false;
+    bool isDraggingLoopEnd = false;
+
+    std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment> loopStartAtt, loopEndAtt;
     std::array<std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment>, 16> stepVelAtts;
     std::array<std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment>, 16> stepGateAtts;
+    std::array<std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment>, 16> stepOctAtts;
     std::array<std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment>, 16> stepActiveAtts;
     std::array<std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment>, 16> stepTieAtts;
 
     // 非表示スライダー/トグル（バーグラフUIとAPVTSを双方向バインドするためのバックエンド）
+    juce::Slider dummyLoopStartSlider, dummyLoopEndSlider;
     std::array<juce::Slider, 16> dummyVelSliders;
     std::array<juce::Slider, 16> dummyGateSliders;
+    std::array<juce::Slider, 16> dummyOctSliders;
     std::array<juce::ToggleButton, 16> dummyActiveBtns;
     std::array<juce::ToggleButton, 16> dummyTieBtns;
 

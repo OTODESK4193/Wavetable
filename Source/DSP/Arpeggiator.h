@@ -61,7 +61,8 @@ public:
         bool tie = false;        // 次のステップとタイ接続 (スライド/レガート)
         int ratchet = 1;         // 1..4 (1ステップ内の連打数)
         float velocity = 1.0f;   // 0.0..1.0
-        float gateScale = 1.0f;  // 0.1..2.0
+        float gateScale = 0.8f;  // 0.0..1.0 (Duration)
+        int octaveOffset = 0;    // -2..+2 (Octave)
     };
 
     struct Params
@@ -95,8 +96,10 @@ public:
         float humanizeVel = 0.0f;   // 0.0..1.0 (ベロシティランダム幅)
         float humanizeTime = 0.0f;  // 0.0..1.0 (微小タイミング揺らぎ幅)
 
-        // ★ キラー機能: 16ステップシーケンサー配列
+        // ★ キラー機能: 16ステップシーケンサー配列 (Loop指定 / 5段構成)
         bool stepSeqEnable = false;
+        int loopStart = 0;          // 0..15 (1..16 step)
+        int loopEnd = 15;           // 0..15 (1..16 step)
         std::array<StepConfig, kMaxSteps> steps;
     };
 

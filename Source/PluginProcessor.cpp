@@ -162,12 +162,15 @@ WavetableAudioProcessor::WavetableAudioProcessor()
     pMainArpHumanVel = apvts.getRawParameterValue("main_arp_human_vel");
     pMainArpHumanTime = apvts.getRawParameterValue("main_arp_human_time");
     pMainArpStepOn = apvts.getRawParameterValue("main_arp_step_on");
+    pMainArpLoopStart = apvts.getRawParameterValue("main_arp_loop_start");
+    pMainArpLoopEnd = apvts.getRawParameterValue("main_arp_loop_end");
     for (int i = 0; i < 16; ++i) {
         juce::String sIdx = juce::String(i);
         pMainArpStepVel[(size_t)i] = apvts.getRawParameterValue("main_arp_step_vel_" + sIdx);
         pMainArpStepGate[(size_t)i] = apvts.getRawParameterValue("main_arp_step_gate_" + sIdx);
         pMainArpStepAct[(size_t)i] = apvts.getRawParameterValue("main_arp_step_act_" + sIdx);
         pMainArpStepTie[(size_t)i] = apvts.getRawParameterValue("main_arp_step_tie_" + sIdx);
+        pMainArpStepOct[(size_t)i] = apvts.getRawParameterValue("main_arp_step_oct_" + sIdx);
     }
 
     for (int i = 0; i < kNumMatrixSlots; ++i) {
@@ -634,10 +637,13 @@ juce::AudioProcessorValueTreeState::ParameterLayout WavetableAudioProcessor::cre
     params.push_back(std::make_unique<juce::AudioParameterFloat>("main_arp_human_time", "Main Arp Human Time", 0.0f, 1.0f, 0.0f));
 
     params.push_back(std::make_unique<juce::AudioParameterBool>("main_arp_step_on", "Main Arp Step On", false));
+    params.push_back(std::make_unique<juce::AudioParameterInt>("main_arp_loop_start", "Main Arp Loop Start", 1, 16, 1));
+    params.push_back(std::make_unique<juce::AudioParameterInt>("main_arp_loop_end", "Main Arp Loop End", 1, 16, 16));
     for (int i = 0; i < 16; ++i) {
         juce::String sIdx = juce::String(i);
         params.push_back(std::make_unique<juce::AudioParameterFloat>("main_arp_step_vel_" + sIdx, "Main Arp Step " + sIdx + " Vel", 0.0f, 1.0f, 1.0f));
-        params.push_back(std::make_unique<juce::AudioParameterFloat>("main_arp_step_gate_" + sIdx, "Main Arp Step " + sIdx + " Gate", 0.1f, 1.0f, 1.0f));
+        params.push_back(std::make_unique<juce::AudioParameterFloat>("main_arp_step_gate_" + sIdx, "Main Arp Step " + sIdx + " Gate", 0.0f, 1.0f, 0.8f));
+        params.push_back(std::make_unique<juce::AudioParameterInt>("main_arp_step_oct_" + sIdx, "Main Arp Step " + sIdx + " Oct", -2, 2, 0));
         params.push_back(std::make_unique<juce::AudioParameterBool>("main_arp_step_act_" + sIdx, "Main Arp Step " + sIdx + " Act", true));
         params.push_back(std::make_unique<juce::AudioParameterBool>("main_arp_step_tie_" + sIdx, "Main Arp Step " + sIdx + " Tie", false));
     }
@@ -1342,13 +1348,16 @@ void WavetableAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, juc
         arpParams.humanizeTime = pMainArpHumanTime ? pMainArpHumanTime->load(std::memory_order_relaxed) : 0.0f;
 
         arpParams.stepSeqEnable = pMainArpStepOn ? (pMainArpStepOn->load(std::memory_order_relaxed) > 0.5f) : false;
+        arpParams.loopStart = pMainArpLoopStart ? juce::jlimit(0, 15, (int)pMainArpLoopStart->load(std::memory_order_relaxed) - 1) : 0;
+        arpParams.loopEnd   = pMainArpLoopEnd   ? juce::jlimit(0, 15, (int)pMainArpLoopEnd->load(std::memory_order_relaxed) - 1)   : 15;
         for (int i = 0; i < 16; ++i)
         {
             auto& sc = arpParams.steps[(size_t)i];
             sc.active = pMainArpStepAct[(size_t)i] ? (pMainArpStepAct[(size_t)i]->load(std::memory_order_relaxed) > 0.5f) : true;
             sc.tie = pMainArpStepTie[(size_t)i] ? (pMainArpStepTie[(size_t)i]->load(std::memory_order_relaxed) > 0.5f) : false;
             sc.velocity = pMainArpStepVel[(size_t)i] ? pMainArpStepVel[(size_t)i]->load(std::memory_order_relaxed) : 1.0f;
-            sc.gateScale = pMainArpStepGate[(size_t)i] ? pMainArpStepGate[(size_t)i]->load(std::memory_order_relaxed) : 1.0f;
+            sc.gateScale = pMainArpStepGate[(size_t)i] ? pMainArpStepGate[(size_t)i]->load(std::memory_order_relaxed) : 0.8f;
+            sc.octaveOffset = pMainArpStepOct[(size_t)i] ? juce::jlimit(-2, 2, (int)pMainArpStepOct[(size_t)i]->load(std::memory_order_relaxed)) : 0;
             sc.ratchet = 1;
         }
 
