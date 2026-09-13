@@ -358,22 +358,22 @@ void ArpPanel::drawStepSequencer(juce::Graphics& g, juce::Rectangle<float> area)
     const float gridW = area.getWidth() - labelW;
     const float stepW = gridW / 16.0f;
 
-    // 5段の座標配分 (有効高さ 198px 内)
+    // 5段の座標配分 (有効高さ 198px 内、STEPボタン下の余白を解消)
     const float yLoop = area.getY() + 3.0f;
     const float hLoop = 14.0f;
-    const float gap   = 4.0f;
+    const float gap   = 5.0f;
 
     const float yVel  = yLoop + hLoop + gap;
-    const float hVel  = 38.0f;
+    const float hVel  = 42.0f;
 
     const float yDur  = yVel + hVel + gap;
-    const float hDur  = 38.0f;
+    const float hDur  = 42.0f;
 
     const float yOct  = yDur + hDur + gap;
-    const float hOct  = 38.0f;
+    const float hOct  = 42.0f;
 
-    const float yStep = yOct + hOct + gap;
-    const float hStep = 22.0f;
+    const float yStep = yOct + hOct + 6.0f;
+    const float hStep = 28.0f;
 
     const int currentStep = (stepGetter && arpOn.getToggleState()) ? stepGetter() : -1;
 
@@ -384,43 +384,40 @@ void ArpPanel::drawStepSequencer(juce::Graphics& g, juce::Rectangle<float> area)
     g.drawText("LOOP", area.getX() + 2.0f, yLoop + 1.0f, labelW - 4.0f, hLoop, juce::Justification::centredLeft);
 
     g.setColour(WTColors::accentOsc);
-    g.drawText("VEL", area.getX() + 2.0f, yVel + 11.0f, labelW - 4.0f, 14.0f, juce::Justification::centredLeft);
+    g.drawText("VEL", area.getX() + 2.0f, yVel + 13.0f, labelW - 4.0f, 14.0f, juce::Justification::centredLeft);
 
     g.setColour(WTColors::accentFx);
-    g.drawText("DUR", area.getX() + 2.0f, yDur + 11.0f, labelW - 4.0f, 14.0f, juce::Justification::centredLeft);
+    g.drawText("DUR", area.getX() + 2.0f, yDur + 13.0f, labelW - 4.0f, 14.0f, juce::Justification::centredLeft);
 
     g.setColour(WTColors::accentMaster);
-    g.drawText("OCT", area.getX() + 2.0f, yOct + 11.0f, labelW - 4.0f, 14.0f, juce::Justification::centredLeft);
+    g.drawText("OCT", area.getX() + 2.0f, yOct + 13.0f, labelW - 4.0f, 14.0f, juce::Justification::centredLeft);
 
     g.setColour(WTColors::textDim);
-    g.drawText("STEP", area.getX() + 2.0f, yStep + 4.0f, labelW - 4.0f, 14.0f, juce::Justification::centredLeft);
+    g.drawText("STEP", area.getX() + 2.0f, yStep + 7.0f, labelW - 4.0f, 14.0f, juce::Justification::centredLeft);
 
-    // --- 2. 段1: Loop 指定レール ---
-    int lStart = juce::jlimit(1, 16, (int)dummyLoopStartSlider.getValue()) - 1;
-    int lEnd   = juce::jlimit(1, 16, (int)dummyLoopEndSlider.getValue()) - 1;
-    if (lStart > lEnd) std::swap(lStart, lEnd);
+    // --- 2. 段1: Loop 指定レール (Startは左端1固定、Endのみ調整) ---
+    const int lStart = 0; // 常に Step 1 固定
+    const int lEnd   = juce::jlimit(1, 16, (int)dummyLoopEndSlider.getValue()) - 1;
 
     // レール背景
     g.setColour(WTColors::knobTrack.withAlpha(0.25f));
     g.fillRoundedRectangle(gridX, yLoop + 2.0f, gridW, hLoop - 4.0f, 3.0f);
 
-    // ループアクティブ範囲
-    const float lx1 = gridX + (float)lStart * stepW;
+    // ループアクティブ範囲 (左端 gridX から Step (lEnd+1) まで)
+    const float lx1 = gridX;
     const float lx2 = gridX + (float)(lEnd + 1) * stepW;
     g.setColour(WTColors::accentColor.withAlpha(0.25f));
     g.fillRoundedRectangle(lx1, yLoop + 2.0f, lx2 - lx1, hLoop - 4.0f, 3.0f);
     g.setColour(WTColors::accentColor.withAlpha(0.85f));
     g.drawRoundedRectangle(lx1, yLoop + 2.0f, lx2 - lx1, hLoop - 4.0f, 3.0f, 1.0f);
 
-    // 開始マーカー「▶」
-    juce::Path startMarker;
-    startMarker.addTriangle(lx1 + 2.0f, yLoop + 3.0f, lx1 + 9.0f, yLoop + hLoop * 0.5f, lx1 + 2.0f, yLoop + hLoop - 3.0f);
+    // 左端の固定開始マーク
     g.setColour(WTColors::accentColor);
-    g.fillPath(startMarker);
+    g.fillRect(lx1, yLoop + 3.0f, 3.0f, hLoop - 6.0f);
 
-    // 終了マーカー「◀」
+    // 終了マーカー「◀」 (調整可能な End 位置)
     juce::Path endMarker;
-    endMarker.addTriangle(lx2 - 2.0f, yLoop + 3.0f, lx2 - 9.0f, yLoop + hLoop * 0.5f, lx2 - 2.0f, yLoop + hLoop - 3.0f);
+    endMarker.addTriangle(lx2 - 2.0f, yLoop + 2.5f, lx2 - 8.0f, yLoop + hLoop * 0.5f, lx2 - 2.0f, yLoop + hLoop - 2.5f);
     g.setColour(WTColors::accentColor);
     g.fillPath(endMarker);
 
@@ -429,7 +426,7 @@ void ArpPanel::drawStepSequencer(juce::Graphics& g, juce::Rectangle<float> area)
     {
         const float x = gridX + (float)i * stepW;
         const bool act = dummyActiveBtns[(size_t)i].getToggleState();
-        const bool inLoop = (i >= lStart && i <= lEnd);
+        const bool inLoop = (i <= lEnd);
 
         // プレイヘッド（再生中ステップの縦ハイライト）
         if (i == currentStep)
@@ -568,35 +565,22 @@ void ArpPanel::mouseDown(const juce::MouseEvent& e)
         const float y = (float)e.y;
         const float yLoop = (float)stepSeqBounds.getY() + 3.0f;
         const float hLoop = 14.0f;
-        const float gap   = 4.0f;
+        const float gap   = 5.0f;
         const float yVel  = yLoop + hLoop + gap;
-        const float hVel  = 38.0f;
+        const float hVel  = 42.0f;
         const float yDur  = yVel + hVel + gap;
-        const float hDur  = 38.0f;
+        const float hDur  = 42.0f;
         const float yOct  = yDur + hDur + gap;
-        const float hOct  = 38.0f;
-        const float yStep = yOct + hOct + gap;
-        const float hStep = 22.0f;
+        const float hOct  = 42.0f;
+        const float yStep = yOct + hOct + 6.0f;
+        const float hStep = 28.0f;
 
         if (y >= yLoop && y < yVel)
         {
             currentDragRow = DragRow::Loop;
-            const int s = step + 1;
-            int curStart = (int)dummyLoopStartSlider.getValue();
-            int curEnd   = (int)dummyLoopEndSlider.getValue();
-
-            if (std::abs(s - curStart) <= std::abs(s - curEnd))
-            {
-                isDraggingLoopStart = true;
-                isDraggingLoopEnd = false;
-                dummyLoopStartSlider.setValue(std::min(s, curEnd), juce::sendNotification);
-            }
-            else
-            {
-                isDraggingLoopStart = false;
-                isDraggingLoopEnd = true;
-                dummyLoopEndSlider.setValue(std::max(s, curStart), juce::sendNotification);
-            }
+            const int s = juce::jlimit(1, 16, step + 1);
+            dummyLoopStartSlider.setValue(1, juce::dontSendNotification);
+            dummyLoopEndSlider.setValue(s, juce::sendNotification);
         }
         else if (y >= yVel && y < yDur)
         {
@@ -643,29 +627,21 @@ void ArpPanel::mouseDrag(const juce::MouseEvent& e)
 
     const float yLoop = (float)stepSeqBounds.getY() + 3.0f;
     const float hLoop = 14.0f;
-    const float gap   = 4.0f;
+    const float gap   = 5.0f;
     const float yVel  = yLoop + hLoop + gap;
-    const float hVel  = 38.0f;
+    const float hVel  = 42.0f;
     const float yDur  = yVel + hVel + gap;
-    const float hDur  = 38.0f;
+    const float hDur  = 42.0f;
     const float yOct  = yDur + hDur + gap;
-    const float hOct  = 38.0f;
+    const float hOct  = 42.0f;
 
     switch (currentDragRow)
     {
     case DragRow::Loop:
     {
-        const int s = step + 1;
-        if (isDraggingLoopStart)
-        {
-            const int curEnd = (int)dummyLoopEndSlider.getValue();
-            dummyLoopStartSlider.setValue(std::min(s, curEnd), juce::sendNotification);
-        }
-        else if (isDraggingLoopEnd)
-        {
-            const int curStart = (int)dummyLoopStartSlider.getValue();
-            dummyLoopEndSlider.setValue(std::max(s, curStart), juce::sendNotification);
-        }
+        const int s = juce::jlimit(1, 16, step + 1);
+        dummyLoopStartSlider.setValue(1, juce::dontSendNotification);
+        dummyLoopEndSlider.setValue(s, juce::sendNotification);
         break;
     }
     case DragRow::Velocity:

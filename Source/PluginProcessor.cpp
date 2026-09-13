@@ -1462,13 +1462,10 @@ void WavetableAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, juc
                 auto& rng = juce::Random::getSystemRandom();
                 StepSeqRndPattern pat;
 
-                // 音楽的ループ範囲 (最低4ステップ長を保証)
-                static const std::pair<int, int> kCommonLoops[] = {
-                    {1, 4}, {1, 8}, {1, 8}, {1, 16}, {1, 16}, {1, 16}, {5, 12}, {9, 16}, {1, 12}
-                };
-                int loopChoice = rng.nextInt(9);
-                pat.loopStart = kCommonLoops[loopChoice].first;
-                pat.loopEnd   = kCommonLoops[loopChoice].second;
+                // 音楽的ループ範囲 (Startは左端 1 固定、Endのみランダマイズ)
+                static const int kCommonLoopEnds[] = { 4, 8, 8, 12, 16, 16, 16 };
+                pat.loopStart = 1;
+                pat.loopEnd   = kCommonLoopEnds[rng.nextInt(7)];
 
                 for (int i = 0; i < 16; ++i)
                 {
