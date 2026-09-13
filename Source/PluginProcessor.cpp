@@ -264,7 +264,7 @@ juce::AudioProcessorValueTreeState::ParameterLayout WavetableAudioProcessor::cre
     std::vector<std::unique_ptr<juce::RangedAudioParameter>> params;
 
     params.push_back(std::make_unique<juce::AudioParameterBool>("osc_on", "Osc On", true));
-    params.push_back(std::make_unique<juce::AudioParameterInt>("osc_wave", "Waveform", -1, 9, 0));
+    params.push_back(std::make_unique<juce::AudioParameterInt>("osc_wave", "Waveform", -1, 13, 0));
     params.push_back(std::make_unique<juce::AudioParameterFloat>("osc_level", "WT Level", 0.0f, 1.0f, 1.0f));
     params.push_back(std::make_unique<juce::AudioParameterFloat>("osc_pos", "Position", 0.0f, 1.0f, 0.0f));
     params.push_back(std::make_unique<juce::AudioParameterFloat>("osc_pitch", "WT Pitch", -24.0f, 24.0f, 0.0f));
@@ -797,7 +797,7 @@ void WavetableAudioProcessor::handleAsyncUpdate()
 
     currentCustomWavetablePath = "";
     customWavetableLoaded.store(false);
-    voiceManager.loadFactoryWavetable(juce::jlimit(0, 9, idx));
+    voiceManager.loadFactoryWavetable(juce::jlimit(0, 13, idx));
     loadedWaveIdx.store(idx, std::memory_order_release);
     forceScopeUpdate.store(true);
 }
@@ -872,7 +872,7 @@ void WavetableAudioProcessor::loadEmbeddedWavetable(const juce::String& name) {
 void WavetableAudioProcessor::loadFactoryWavetable(int index) {
     currentCustomWavetablePath = "";
     customWavetableLoaded.store(false);
-    const int safe = (index >= 0 && index < 10) ? index : 0;
+    const int safe = (index >= 0 && index < 14) ? index : 0;
     voiceManager.loadFactoryWavetable(safe);
     loadedWaveIdx.store(safe, std::memory_order_release);      // ★ Ver2.6
     pendingWavetableIndex.store(-1000, std::memory_order_release);
@@ -1232,7 +1232,7 @@ void WavetableAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, juc
     // ==========================================================================
     {
         const int waveIdx = (int)pWave->load(std::memory_order_relaxed);
-        if (waveIdx >= 0 && waveIdx < 10
+        if (waveIdx >= 0 && waveIdx < 14
             && waveIdx != loadedWaveIdx.load(std::memory_order_relaxed)
             && waveIdx != pendingWavetableIndex.load(std::memory_order_relaxed))
         {

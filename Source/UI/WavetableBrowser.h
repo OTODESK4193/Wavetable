@@ -1439,8 +1439,8 @@ public:
 
         auto addFactory = [&]() {
             if (selSub == "All" || selSub == "Basic") {
-                const char* names[] = { "Basic Morph", "PWM Sweep", "Sync Sweep", "Harmonic Build", "FM Sweep", "Saw Sync", "Vowel Sweep", "Sub Fade", "Metallic Sweep", "Noise Fade" };
-                for (int i = 0; i < 10; ++i) {
+                const char* names[] = { "Basic Morph", "PWM Sweep", "Sync Sweep", "Harmonic Build", "FM Sweep", "Saw Sync", "Vowel Sweep", "Sub Fade", "Metallic Sweep", "Noise Fade", "Drawbar Organ", "Brass Horns", "Metallic Mallet", "Electric Piano" };
+                for (int i = 0; i < 14; ++i) {
                     if (matchSearch(names[i])) currentList.add({ true, i, juce::File(), names[i], false, "" });
                 }
 
@@ -1486,8 +1486,8 @@ public:
             for (auto& fav : favoritePaths) {
                 if (fav.startsWith("Factory::")) {
                     int idx = fav.substring(9).getIntValue();
-                    const char* names[] = { "Basic Morph", "PWM Sweep", "Sync Sweep", "Harmonic Build", "FM Sweep", "Saw Sync", "Vowel Sweep", "Sub Fade", "Metallic Sweep", "Noise Fade" };
-                    if (idx >= 0 && idx < 10) {
+                    const char* names[] = { "Basic Morph", "PWM Sweep", "Sync Sweep", "Harmonic Build", "FM Sweep", "Saw Sync", "Vowel Sweep", "Sub Fade", "Metallic Sweep", "Noise Fade", "Drawbar Organ", "Brass Horns", "Metallic Mallet", "Electric Piano" };
+                    if (idx >= 0 && idx < 14) {
                         if (matchSearch(names[idx])) currentList.add({ true, idx, juce::File(), names[idx] });
                     }
                 }

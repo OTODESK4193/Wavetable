@@ -173,6 +173,54 @@ public:
                 case 9:
                     val = std::sin(p * 6.2831853f) * (1.0f - posMod) + (juce::Random::getSystemRandom().nextFloat() * 2.0f - 1.0f) * posMod;
                     break;
+                case 10: // Drawbar Organ (888000000 to 888888888 morph)
+                    {
+                        static const float harmonics[9] = { 0.5f, 1.5f, 1.0f, 2.0f, 3.0f, 4.0f, 5.0f, 6.0f, 8.0f };
+                        float d1 = 1.0f; // 16'
+                        float d2 = 1.0f; // 5-1/3'
+                        float d3 = 1.0f; // 8'
+                        float d4 = posMod;
+                        float d5 = posMod * 0.9f;
+                        float d6 = posMod * 0.8f;
+                        float d7 = posMod * posMod * 0.7f;
+                        float d8 = posMod * posMod * 0.6f;
+                        float d9 = posMod * posMod * posMod * 0.5f;
+                        float amps[9] = { d1, d2, d3, d4, d5, d6, d7, d8, d9 };
+                        val = 0.0f;
+                        for (int h = 0; h < 9; ++h)
+                            val += amps[h] * std::sin(p * harmonics[h] * 6.2831853f);
+                    }
+                    break;
+                case 11: // Brass Horns (lip reed & bell resonance formant morph)
+                    {
+                        val = 0.0f;
+                        float centerHarm = 1.0f + posMod * 14.0f;
+                        for (int h = 1; h <= 24; ++h) {
+                            float dist = std::abs((float)h - centerHarm);
+                            float bellWeight = std::exp(-dist * dist * 0.08f) * 1.5f;
+                            float baseWeight = 1.0f / (float)h;
+                            val += (baseWeight + bellWeight * posMod) * std::sin(p * h * 6.2831853f);
+                        }
+                    }
+                    break;
+                case 12: // Metallic Mallet (inharmonic bar vibrational modes 1.0, 2.756, 5.404, 8.933)
+                    {
+                        val = std::sin(p * 6.2831853f) * (1.0f - posMod * 0.3f);
+                        val += std::sin(p * 2.756f * 6.2831853f) * (0.6f * posMod);
+                        val += std::sin(p * 5.404f * 6.2831853f) * (0.35f * posMod * posMod);
+                        val += std::sin(p * 8.933f * 6.2831853f) * (0.2f * posMod * posMod * posMod);
+                    }
+                    break;
+                case 13: // Electric Piano (Sine base + tine strike 7th/14th harmonics + reed warmth)
+                    {
+                        float tineMix = posMod * 0.7f;
+                        val = std::sin(p * 6.2831853f) * (1.0f - posMod * 0.2f);
+                        val += std::sin(p * 2.0f * 6.2831853f) * (0.35f * posMod);
+                        val += std::sin(p * 3.0f * 6.2831853f) * (0.25f * posMod);
+                        val += std::sin(p * 7.0f * 6.2831853f) * (0.55f * tineMix);
+                        val += std::sin(p * 14.0f * 6.2831853f) * (0.30f * tineMix * tineMix);
+                    }
+                    break;
                 }
                 w[f * 2048 + i] = val;
             }
