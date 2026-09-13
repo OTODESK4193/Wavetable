@@ -66,6 +66,7 @@ private:
     ArcDialLookAndFeel lnf;
 
     // --- ヘッダー ---
+    juce::TextButton generateBtn     { "GENERATE" };
     juce::TextButton presetBrowseBtn { "PRESET" };
     juce::TextButton prevPresetBtn   { juce::String::fromUTF8("\xe2\x97\x80") };
     juce::Label      presetNameLabel;

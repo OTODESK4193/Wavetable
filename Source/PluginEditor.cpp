@@ -4,6 +4,7 @@
 #include "PluginProcessor.h"
 #include "PluginEditor.h"
 #include "Logic/FactoryPresets.h"
+#include "Logic/SoundGenerator.h"
 
 namespace
 {
@@ -82,12 +83,21 @@ WavetableAudioProcessorEditor::WavetableAudioProcessorEditor(WavetableAudioProce
     setLookAndFeel(&lnf);
 
     // --- ヘッダーボタン ---
-    for (auto* b : { &presetBrowseBtn, &prevPresetBtn, &nextPresetBtn, &wtBrowseBtn, &prevWaveBtn, &nextWaveBtn, &rndWaveBtn })
+    for (auto* b : { &generateBtn, &presetBrowseBtn, &prevPresetBtn, &nextPresetBtn, &wtBrowseBtn, &prevWaveBtn, &nextWaveBtn, &rndWaveBtn })
     {
         b->setColour(juce::TextButton::buttonColourId, WTColors::knobTrack);
         b->setColour(juce::TextButton::textColourOffId, WTColors::text);
         content.addAndMakeVisible(*b);
     }
+
+    generateBtn.setColour(juce::TextButton::buttonColourId, WTColors::accentOsc.withAlpha(0.20f));
+    generateBtn.setColour(juce::TextButton::textColourOffId, WTColors::accentOsc.brighter(0.3f));
+    generateBtn.onClick = [this]
+    {
+        juce::String name = SoundGenerator::generate(audioProcessor);
+        presetNameLabel.setText(name, juce::dontSendNotification);
+        content.repaint();
+    };
 
     presetNameLabel.setFont(juce::Font(juce::FontOptions(13.5f, juce::Font::bold)));
     presetNameLabel.setColour(juce::Label::backgroundColourId, WTColors::knobTrack.darker(0.2f));
@@ -623,7 +633,7 @@ void WavetableAudioProcessorEditor::paintContent(juce::Graphics& g)
 
     g.setColour(WTColors::textDim);
     g.setFont(juce::Font(juce::FontOptions(11.0f)));
-    g.drawText("OTODESK  |  Polyphonic Wavetable Synthesizer V1.1.0B023", 22, 40, 520, 14,
+    g.drawText("OTODESK  |  Polyphonic Wavetable Synthesizer V1.1.0B024", 22, 40, 520, 14,
                juce::Justification::centredLeft);
 
     // 現在のウェーブテーブル名
@@ -652,7 +662,8 @@ void WavetableAudioProcessorEditor::layoutContent()
 {
     const int w = kBaseW;
 
-    // ヘッダー: [Preset] [◀] [ プリセット名 ] [▶]        [WT BROWSE] [◀] [▶] [RND]
+    // ヘッダー: [GENERATE] [Preset] [◀] [ プリセット名 ] [▶]        [WT BROWSE] [◀] [▶] [RND]
+    generateBtn    .setBounds(412, 8, 82, 24);
     presetBrowseBtn.setBounds(500, 8, 76, 24);
     prevPresetBtn  .setBounds(580, 8, 28, 24);
     presetNameLabel.setBounds(612, 8, 196, 24);
