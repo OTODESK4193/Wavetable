@@ -87,9 +87,9 @@ public:
 
         // ★ キラー機能: ユークリッドリズム
         bool euclidEnable = false;
-        int euclidSteps = 16;       // 1..16
-        int euclidHits = 16;        // 1..16
-        int euclidOffset = 0;       // 0..15
+        int euclidSteps = 16;       // 1..32
+        int euclidHits = 16;        // 1..32
+        int euclidOffset = 0;       // 0..31
 
         // ★ キラー機能: ヒューマナイズ
         float humanizeVel = 0.0f;   // 0.0..1.0 (ベロシティランダム幅)

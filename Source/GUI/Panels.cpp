@@ -2360,7 +2360,7 @@ void ConfigPanel::panelTimerTick()
     lastScaleKey = key;
     lastScaleType = type;
     scaleNotesText = ScaleQuantizer::getNoteNames(key, type);
-    repaint(20, 190, 900, 34);
+    repaint(20, 196, 650, 44);
 }
 
 void ConfigPanel::paint(juce::Graphics& g)
@@ -2370,29 +2370,29 @@ void ConfigPanel::paint(juce::Graphics& g)
     drawSection(g, "TRIG.RAN",  360, 6, 110, WTColors::accentMod);
     drawSection(g, "PITCH BEND", 490, 6, 190, WTColors::accentMaster);
     drawSection(g, "OVERSAMPLING", 700, 6, 180, WTColors::accentMaster);
-    drawSection(g, "MASTER PITCH  /  SCALE QUANTIZE", 20, 132, 620, WTColors::accentMaster);
-    drawSection(g, "APPEARANCE & SCALE", 700, 132, 440, WTColors::accentMaster);
+    drawSection(g, "MASTER PITCH  /  SCALE QUANTIZE", 20, 126, 620, WTColors::accentMaster);
+    drawSection(g, "APPEARANCE & SCALE", 700, 126, 460, WTColors::accentMaster);
 
     // ★ Ver2.0: 選択中スケールの構成音
     g.setColour(WTColors::textDim.withAlpha(0.8f));
     g.setFont(juce::Font(juce::FontOptions(10.0f, juce::Font::bold)));
-    g.drawText("NOTES", 20, 194, 60, 14, juce::Justification::centredLeft);
+    g.drawText("NOTES", 20, 196, 60, 14, juce::Justification::centredLeft);
 
     g.setColour(WTColors::accentMaster);
     g.setFont(juce::Font(juce::FontOptions(15.0f, juce::Font::bold)));
-    g.drawText(scaleNotesText, 20, 208, 620, 20, juce::Justification::centredLeft);
+    g.drawText(scaleNotesText, 20, 210, 620, 20, juce::Justification::centredLeft);
 
     g.setColour(WTColors::textDim.withAlpha(0.75f));
     g.setFont(juce::Font(juce::FontOptions(10.5f)));
     g.drawText("Snaps the played MIDI note + M.PITCH (-24..+24 st) to the nearest note above.",
-               20, 236, 620, 16, juce::Justification::centredLeft);
+               20, 238, 620, 16, juce::Justification::centredLeft);
     g.drawText("Modulation routed to PRF: M.Pitch is quantised as well, giving stepped pitch runs.",
-               20, 252, 620, 16, juce::Justification::centredLeft);
+               20, 254, 620, 16, juce::Justification::centredLeft);
 
     g.drawText("Theme changes are display-only and never affect audio processing.",
-               700, 236, 460, 16, juce::Justification::centredLeft);
+               700, 238, 460, 16, juce::Justification::centredLeft);
     g.drawText("Reopen the plugin window if some elements keep the previous colours.",
-               700, 252, 460, 16, juce::Justification::centredLeft);
+               700, 254, 460, 16, juce::Justification::centredLeft);
 
     drawSignalFlow(g, { 20, 286, getWidth() - 40, 150 });
 }
@@ -2522,18 +2522,22 @@ void ConfigPanel::resized()
     placeCombo(oversamplingL, oversamplingC, 700, 34, 180);
 
 
-    // ★ Ver2.0: スケール量子化
-    scaleOn->setBounds(20, 158, 150, 26);
-    placeCombo(scaleKeyL,  scaleKeyC,  186, 152, 80);
-    scaleTypeL.setBounds(282, 134, 220, 16);
-    scaleSelector.setBounds(282, 152, 220, 22);
+    // ★ Ver2.0: スケール量子化 (横一線に美しく整列)
+    scaleOn->setBounds(20, 164, 145, 24);
 
-    placeCombo(themeL, themeC, 700, 152, 190);
+    scaleKeyL.setBounds(175, 148, 65, 14);
+    scaleKeyC.setBounds(175, 164, 65, 24);
 
-    scaleLabel.setBounds(910, 134, 230, 16);
-    const int btnW = 42, btnH = 22, gap = 4;
+    scaleTypeL.setBounds(250, 148, 320, 14);
+    scaleSelector.setBounds(250, 164, 320, 24);
+
+    themeL.setBounds(700, 148, 180, 14);
+    themeC.setBounds(700, 164, 180, 24);
+
+    scaleLabel.setBounds(900, 148, 230, 14);
+    const int btnW = 42, btnH = 24, gap = 4;
     for (int i = 0; i < 5; ++i)
-        scaleButtons[(size_t)i].setBounds(910 + i * (btnW + gap), 152, btnW, btnH);
+        scaleButtons[(size_t)i].setBounds(900 + i * (btnW + gap), 164, btnW, btnH);
 }
 
 void ConfigPanel::applyModRings(const float* mn, const float* mx, const float* lv)

@@ -130,7 +130,9 @@ namespace WTUI
         if (id == "shp_bit") return Unit::Bit;
         if (id == "dist_drive" || id == "shp_rate" || id == "osc_fm_ratio"
             || id == "mod1_speed" || id == "mod2_speed" || id == "mod3_speed") return Unit::Ratio;
-        if (id == "osc_uni" || id == "max_voices" || id == "cfg_velgate_n") return Unit::Int;
+        if (id == "osc_uni" || id == "max_voices" || id == "cfg_velgate_n"
+            || id.startsWith("main_arp_euclid_") || id == "main_arp_octaves"
+            || id == "main_arp_repeat" || id == "main_arp_offset") return Unit::Int;
         if (id == "osc_fm" || id == "color_spread") return Unit::Num2;
 
         return Unit::Raw;

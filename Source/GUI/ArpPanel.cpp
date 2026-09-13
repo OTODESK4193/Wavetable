@@ -46,6 +46,11 @@ ArpPanel::ArpPanel(juce::AudioProcessorValueTreeState& vts)
     addKnob(euclidHitsK,   euclidHitsL,   "HITS",   "main_arp_euclid_hits",   col);
     addKnob(euclidOffsetK, euclidOffsetL, "OFFSET", "main_arp_euclid_offset", col);
 
+    euclidStepsK.onValueChange  = [this] { repaint(); };
+    euclidHitsK.onValueChange   = [this] { repaint(); };
+    euclidOffsetK.onValueChange = [this] { repaint(); };
+    euclidOn.onClick            = [this] { repaint(); };
+
     addKnob(humanVelK,  humanVelL,  "RND VEL",  "main_arp_human_vel",  fx);
     addKnob(humanTimeK, humanTimeL, "RND TIME", "main_arp_human_time", fx);
 
@@ -134,10 +139,13 @@ void ArpPanel::resized()
     // =========================================================================
     // 4. 下部セクション: SCALE QUANTIZE (X = 16..1164, Y = 288..442)
     // =========================================================================
-    scaleOn.setBounds(24, 324, 140, 24);
-    placeCombo(scaleKeyL, scaleKeyC, 180, 320, 80);
-    scaleTypeL.setBounds(272, 320, 80, 14);
-    scaleSelector.setBounds(272, 336, 320, 24);
+    scaleOn.setBounds(24, 336, 140, 24);
+
+    scaleKeyL.setBounds(180, 320, 65, 14);
+    scaleKeyC.setBounds(180, 336, 65, 24);
+
+    scaleTypeL.setBounds(260, 320, 320, 14);
+    scaleSelector.setBounds(260, 336, 320, 24);
 }
 
 void ArpPanel::panelTimerTick()
@@ -198,21 +206,21 @@ void ArpPanel::paint(juce::Graphics& g)
     drawCard(g, juce::Rectangle<int>(16, 288, 1148, 154));
     drawSection(g, "SCALE QUANTIZE", 24, 296, 400, WTColors::accentMaster);
 
-    // 選択中スケールの構成音ハイライト表示
+    // 選択中スケールの構成音ハイライト表示 (コントロール行 y=336 と完全に揃える)
     g.setColour(WTColors::textDim);
     g.setFont(juce::Font(juce::FontOptions(10.0f, juce::Font::bold)));
-    g.drawText("NOTES", 620, 318, 60, 14, juce::Justification::centredLeft);
+    g.drawText("NOTES", 620, 320, 60, 14, juce::Justification::centredLeft);
 
     g.setColour(WTColors::accentMaster);
     g.setFont(juce::Font(juce::FontOptions(16.0f, juce::Font::bold)));
-    g.drawText(scaleNotesText, 620, 334, 530, 22, juce::Justification::centredLeft);
+    g.drawText(scaleNotesText, 620, 336, 530, 24, juce::Justification::centredLeft);
 
     g.setColour(WTColors::textDim);
     g.setFont(juce::Font(juce::FontOptions(11.0f)));
     g.drawText("When enabled, incoming MIDI notes and arpeggiator notes snap to the selected scale.",
-               620, 366, 530, 16, juce::Justification::centredLeft);
+               620, 368, 530, 16, juce::Justification::centredLeft);
     g.drawText("Choose from 82 scales categorized into Basic, Church Modes, Jazz, Ethnic, Synthetic, and Chords.",
-               620, 384, 530, 16, juce::Justification::centredLeft);
+               620, 386, 530, 16, juce::Justification::centredLeft);
 }
 
 void ArpPanel::drawEuclideanCircle(juce::Graphics& g, juce::Rectangle<float> area) const
@@ -221,13 +229,18 @@ void ArpPanel::drawEuclideanCircle(juce::Graphics& g, juce::Rectangle<float> are
     const float cy = area.getCentreY();
     const float r  = std::min(area.getWidth(), area.getHeight()) * 0.45f;
 
-    const int totalSteps = juce::jlimit(1, 16, (int)euclidStepsK.getValue());
-    const int hits       = juce::jlimit(1, 16, (int)euclidHitsK.getValue());
+    const int totalSteps = juce::jlimit(1, 32, (int)euclidStepsK.getValue());
+    const int hits       = juce::jlimit(1, 32, (int)euclidHitsK.getValue());
     const int offset     = (int)euclidOffsetK.getValue();
     const bool active    = euclidOn.getToggleState();
 
     g.setColour(WTColors::knobTrack.withAlpha(0.6f));
     g.drawEllipse(cx - r, cy - r, r * 2.0f, r * 2.0f, 1.5f);
+
+    // 最大32ステップでも各点が美しく際立つよう、ステップ数に応じてサイズを最適化
+    const float hitROuter = (totalSteps > 20) ? 3.5f : 4.5f;
+    const float hitRInner = (totalSteps > 20) ? 1.5f : 2.0f;
+    const float missR     = (totalSteps > 20) ? 1.8f : 2.5f;
 
     for (int i = 0; i < totalSteps; ++i)
     {
@@ -241,14 +254,14 @@ void ArpPanel::drawEuclideanCircle(juce::Graphics& g, juce::Rectangle<float> are
         if (isHit && active)
         {
             g.setColour(WTColors::accentColor);
-            g.fillEllipse(px - 4.5f, py - 4.5f, 9.0f, 9.0f);
+            g.fillEllipse(px - hitROuter, py - hitROuter, hitROuter * 2.0f, hitROuter * 2.0f);
             g.setColour(juce::Colours::white);
-            g.fillEllipse(px - 2.0f, py - 2.0f, 4.0f, 4.0f);
+            g.fillEllipse(px - hitRInner, py - hitRInner, hitRInner * 2.0f, hitRInner * 2.0f);
         }
         else
         {
             g.setColour(WTColors::textDim.withAlpha(0.4f));
-            g.fillEllipse(px - 2.5f, py - 2.5f, 5.0f, 5.0f);
+            g.fillEllipse(px - missR, py - missR, missR * 2.0f, missR * 2.0f);
         }
     }
 }

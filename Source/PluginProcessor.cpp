@@ -626,9 +626,9 @@ juce::AudioProcessorValueTreeState::ParameterLayout WavetableAudioProcessor::cre
     params.push_back(std::make_unique<juce::AudioParameterFloat>("main_arp_accent", "Main Arp Accent", -1.0f, 1.0f, 0.0f));
 
     params.push_back(std::make_unique<juce::AudioParameterBool>("main_arp_euclid_on", "Main Arp Euclid On", false));
-    params.push_back(std::make_unique<juce::AudioParameterInt>("main_arp_euclid_steps", "Main Arp Euclid Steps", 1, 16, 16));
-    params.push_back(std::make_unique<juce::AudioParameterInt>("main_arp_euclid_hits", "Main Arp Euclid Hits", 1, 16, 4));
-    params.push_back(std::make_unique<juce::AudioParameterInt>("main_arp_euclid_offset", "Main Arp Euclid Offset", 0, 15, 0));
+    params.push_back(std::make_unique<juce::AudioParameterInt>("main_arp_euclid_steps", "Main Arp Euclid Steps", 1, 32, 16));
+    params.push_back(std::make_unique<juce::AudioParameterInt>("main_arp_euclid_hits", "Main Arp Euclid Hits", 1, 32, 4));
+    params.push_back(std::make_unique<juce::AudioParameterInt>("main_arp_euclid_offset", "Main Arp Euclid Offset", 0, 31, 0));
 
     params.push_back(std::make_unique<juce::AudioParameterFloat>("main_arp_human_vel", "Main Arp Human Vel", 0.0f, 1.0f, 0.0f));
     params.push_back(std::make_unique<juce::AudioParameterFloat>("main_arp_human_time", "Main Arp Human Time", 0.0f, 1.0f, 0.0f));
@@ -1334,9 +1334,9 @@ void WavetableAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, juc
         arpParams.isPlaying = isHostPlaying;
 
         arpParams.euclidEnable = pMainArpEuclidOn ? (pMainArpEuclidOn->load(std::memory_order_relaxed) > 0.5f) : false;
-        arpParams.euclidSteps = pMainArpEuclidSteps ? juce::jlimit(1, 16, (int)pMainArpEuclidSteps->load(std::memory_order_relaxed)) : 16;
-        arpParams.euclidHits = pMainArpEuclidHits ? juce::jlimit(1, 16, (int)std::round(pMainArpEuclidHits->load(std::memory_order_relaxed) + modArpHits * 8.0f)) : 4;
-        arpParams.euclidOffset = pMainArpEuclidOffset ? juce::jlimit(0, 15, (int)pMainArpEuclidOffset->load(std::memory_order_relaxed)) : 0;
+        arpParams.euclidSteps = pMainArpEuclidSteps ? juce::jlimit(1, 32, (int)pMainArpEuclidSteps->load(std::memory_order_relaxed)) : 16;
+        arpParams.euclidHits = pMainArpEuclidHits ? juce::jlimit(1, 32, (int)std::round(pMainArpEuclidHits->load(std::memory_order_relaxed) + modArpHits * 16.0f)) : 4;
+        arpParams.euclidOffset = pMainArpEuclidOffset ? juce::jlimit(0, 31, (int)pMainArpEuclidOffset->load(std::memory_order_relaxed)) : 0;
 
         arpParams.humanizeVel = pMainArpHumanVel ? pMainArpHumanVel->load(std::memory_order_relaxed) : 0.0f;
         arpParams.humanizeTime = pMainArpHumanTime ? pMainArpHumanTime->load(std::memory_order_relaxed) : 0.0f;
