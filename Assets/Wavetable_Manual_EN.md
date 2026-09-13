@@ -17,9 +17,10 @@
 9. [COLOR tab](#9-color-tab)
 10. [DYN tab](#10-dyn-tab)
 11. [FX tab](#11-fx-tab)
-12. [CONFIG tab](#12-config-tab)
-13. [Presets](#13-presets)
-14. [Tips](#14-tips)
+12. [ARP tab](#12-arp-tab)
+13. [CONFIG tab](#13-config-tab)
+14. [Presets](#14-presets)
+15. [Tips](#15-tips)
 
 ---
 
@@ -27,7 +28,7 @@
 
 **OTODESK / Polyphonic Wavetable Synth (VST3 / Standalone)**
 
-WAVETABLE plays back a single wavetable through three Morph slots, a sub oscillator, dual filters, a full modulation section (LFO / MSEG / Mod Env / 18-slot Matrix), Color (IR-based tone shaping), OTT + Soothe dynamics, and a reorderable FX rack.
+WAVETABLE plays back a single wavetable through three Morph slots, a sub oscillator, dual filters, a full modulation section (LFO / MSEG / Mod Env / 18-slot Matrix), Color (IR-based tone shaping), OTT + Soothe dynamics, a reorderable FX rack, and a feature-packed Arpeggiator & 16-Step Sequencer.
 
 ### Installation
 
@@ -40,8 +41,10 @@ WAVETABLE plays back a single wavetable through three Morph slots, a sub oscilla
 ### First steps
 
 1. Play a MIDI keyboard — the plugin comes with a wavetable already loaded.
-2. Use **WT BROWSE** in the header to pick a different wavetable, or step through them with **◀ ▶**, or press **RND** for a random one.
-3. Click the preset name field (top centre) to open the preset browser and load a factory patch.
+2. Click the **GENERATE** button in the top-left header to instantly roll production-ready sounds across 7 musical categories.
+3. Use **WT BROWSE** in the header to pick a different wavetable, step through with **◀ ▶**, or press **RND** for a random table.
+4. Click the preset name field (top centre) to open the preset browser and load a curated favorite factory patch.
+5. Drag the bottom-right corner of the window to freely scale the GUI from **75% to 200%** with a fixed aspect ratio.
 
 ---
 
@@ -49,22 +52,23 @@ WAVETABLE plays back a single wavetable through three Morph slots, a sub oscilla
 
 At the top: **SOURCE / WAVETABLE SHAPE** always shows the currently selected wavetable's cycle, and **OUTPUT / DYNAMIC STREAM** shows the live output as a dot-matrix stream — this area switches to a filter curve on the FILTER tab, and to an OTT/Soothe visualizer on the DYN tab.
 
-Below that are **10 tabs**:
+Below that are **11 tabs**:
 
 | Tab | Contents |
 |-----|----------|
 | **MAIN** | Wavetable oscillator, Morph A/B/C, Distortion & Shaper, Amp Envelope, Routing table, Sub Osc, Performance |
 | **FILTER** | Routing (Serial/Parallel diagram + OSC/SUB), Filter A & B (9 types, 12/24 dB) |
-| **LFO** | LFO 1–3, each with waveform + live playhead display |
+| **LFO** | LFO 1–3, each with waveform + live playhead display, Smooth & Delay features |
 | **MSEG** | MSEG 1–2, drag-editable curve, 13 presets, Loop, live playhead |
 | **ENV** | Mod Envelope 1–3, Speed knob, 9 ADSR presets, live curve |
 | **MATRIX** | 18-slot modulation matrix, 2-column view, per-lane polarity |
 | **COLOR** | IR tone generator (8 types) + Learn + Sparkle Arp |
 | **DYN** | 3-band OTT + 12-band Soothe, each with OSC/SUB routing |
 | **FX** | Chorus / Delay / Reverb / Amp, drag to reorder, live visuals |
-| **CONFIG** | Velocity/Trig smoothing, Scale Quantizer, Colour Theme, Signal-flow diagram |
+| **ARP** | 25-pattern Arpeggiator, 32-step Euclidean rhythm generator, Humanize, 82-scale quantizer, 5-tier 16-step sequencer |
+| **CONFIG** | Velocity/Trig smoothing, 82-Scale Quantizer, 10 Colour Themes, Signal-flow diagram |
 
-> **Right double-click a knob** to reset it to its default value. **Double-click** to type an exact value. The tab order follows the actual signal path (… → COLOR → DYN → FX).
+> **Right double-click a knob** to reset it to its default value. **Double-click** to type an exact value. The tab order follows the actual signal path (… → COLOR → DYN → FX → ARP).
 
 ---
 
@@ -176,43 +180,122 @@ Four effects — **Chorus, Delay, Reverb, Amp** (cabinet simulator) — drag any
 
 ---
 
-## 12. CONFIG tab
+---
 
-- **VELOCITY / VEL>N / TRIG.RAN**: independent smoothing (and threshold, for Vel>n) for these three modulation sources
-- **MASTER PITCH / SCALE QUANTIZE**: turn on Scale Quantize and pick a Key + one of **70 scales** (western modes, pentatonics, Japanese/Asian scales, symmetric scales, chord tones) — Master Pitch and any modulation routed to `PRF: M.Pitch` snap to the nearest scale tone. The current scale's notes are shown live.
-- **APPEARANCE**: **10 colour themes** (Midnight, Sakura, Ocean, Forest, Sunset, Mono, Neon, Vaporwave, Amber, Arctic) — display-only, reopen the plugin window for a full refresh
-- **SIGNAL FLOW diagram**: shows the live OSC/SUB routing across every stage
+## 12. ARP tab
+
+<img src="ARP.jpg" width="700">
+
+A next-generation polyphonic and monophonic performance powerhouse locked directly to DAW transport (PPQ sync). It unites 25 arpeggiator patterns distilled from legendary synthesizers, an algorithmic 32-step Euclidean rhythm generator, humanization (velocity and timing micro-drift), 82-scale pitch quantization, and a 5-tier 16-step sequencer with custom sub-loop ranges.
+
+### 1. BASIC CONTROLS & PATTERNS (Left Section)
+
+- **ARP ON / LATCH / SYNC**:
+  - **ARP ON**: Master toggle for the arpeggiator.
+  - **LATCH**: Keeps arpeggios running continuously after releasing keys.
+  - **SYNC**: Locks tempo to the host DAW. When OFF, **RATE (Hz)** enables free-running rates from 1.0 to 30.0 Hz.
+- **25 Arpeggiator Patterns (PATTERN)**:
+  - Standard: `Up`, `Down`, `Up-Down`, `Down-Up`, `Up-Down (Incl)`
+  - Converging / Diverging: `Converge`, `Diverge`
+  - Pedal styles: `Pedal Low`, `Pedal High`
+  - Sequential / Generative: `As Played`, `Random`, `Random Walk`
+  - Chords & Classic Classics: `Chord`, `Inward`, `Outward`, `Thumb Bass` (rooted bass note with high lead lines), `Pinky Top` (anchored top note with climbing bass), `Zig-Zag`, `Spiral Up`, `Spiral Down`, `Brownian Walk` (smooth random motion), `Double Step Up`, `Double Step Down`, `Leapfrog`, `Strum` (guitar-style strumming).
+- **Performance Knobs**:
+  - **BEAT / RATE**: Synced divisions (13 stages: 1/1 to 1/32, including dotted and triplet) or free Hz.
+  - **GATE**: Note length ratio (10% to 200%) from tight staccato to overlapping legato.
+  - **SWING**: Shuffle / swing groove (-50% to +50%).
+  - **OCTAVES**: Octave expansion range (1 to 4 octaves).
+  - **OFFSET**: Global pitch transposition (-12 to +12 semitones).
+  - **REPEAT**: Note repetition per step (1 to 4 repeats).
+  - **ACCENT**: Dynamic emphasis on accented beats (-100% to +100%).
+
+### 2. EUCLIDEAN RHYTHM & HUMANIZE (Center Section)
+
+- **EUCLIDEAN RHYTHM (Geometric Polyrhythm Generator)**:
+  - **EUCLID ON**: Toggles Euclidean rhythm generation.
+  - **STEPS** (1–32) / **HITS** (1–32) / **OFFSET** (0–31): Algorithmic spacing of hits evenly across the step length. The circular radar display plots the geometric hit distribution and tracks playhead rotation in real time.
+  - **SYNC RND (Euclid)**: Automatically randomizes pattern OFFSET at designated host-synced musical intervals (1/1 to 1/32) to generate continuously evolving polyrhythms.
+- **HUMANIZE**:
+  - **HUMAN VEL** (0%–100%): Injects subtle, musical variations into keystroke velocity.
+  - **HUMAN TIME** (0%–100%): Adds micro-timing deviations to break up rigid quantization.
+
+### 3. SCALE QUANTIZE (Pitch Quantization)
+
+- **SCALE QUANTIZE ON / ROOT KEY / SCALE TYPE**:
+  - Automatically snaps all generated arpeggio and sequencer pitches to the selected musical scale.
+  - **82 Musical Scales**: Covers Western modes, natural/harmonic/melodic minors, pentatonics, Asian & Japanese traditional scales (Hirajoshi, In-Sen, Iwato, Kumoi, Yo), ethnic scales, symmetric scales, and chord triads/seventh intervals.
+  - Active scale tones are highlighted on-screen in real time.
+  - *Note: Fully synchronized bidirectionally with the CONFIG tab.*
+
+### 4. 16-STEP SEQUENCER (Right Section: 5-Tier Bar Graph Editor)
+
+- **STEP SEQ ON**: Activates the 16-step sequencer.
+- **5 Intuitive Editor Tiers**:
+  1. **LOOP Tier**: Drag loop start and loop end markers to set custom sub-loop lengths (e.g. 3, 5, 7, or 12 steps) for polymetric odd-meter loops.
+  2. **VELOCITY Tier**: 16 draggable bar graphs to dynamically paint volume per step.
+  3. **DURATION (Gate / Tie) Tier**: Adjust step gate length via vertical bars. Click the top area to enable **Tie**, creating smooth legato slides into the following note.
+  4. **OCTAVE Tier**: Transpose steps individually across -2, -1, 0, +1, or +2 octaves.
+  5. **STEP (Active) Tier**: Click to toggle individual steps between Note (active) and Rest (muted).
+- **SYNC RND (Step Seq)**:
+  - Automatically rolls new sequencer patterns at selected host intervals (1/1 to 1/32).
+  - When triggered, playback cleanly resets to the loop head and strictly respects defined LOOP boundaries without clicks or stutter.
+- **LED Playhead Tracking**: Visual indicators light up each active step as it plays.
+
+### 5. Independent Engine Architecture
+
+- The Euclidean Rhythm generator and the 16-Step Sequencer operate completely independently.
+- When both are engaged, they intertwine (e.g., a 12-step pitch sequence evaluated through a 7-over-16 Euclidean rhythm mask), forming rich polyrhythms that never sound repetitive.
+
+### 6. Micro-Crossfade De-Clicking
+
+- Built-in zero-latency micro-crossfading eliminates transient clicks and pops at note boundaries and loop cycles, preserving razor-sharp attack transients while keeping audio pristine.
 
 ---
 
-## 13. Presets
+## 13. CONFIG tab
+
+<img src="Config.jpg" width="700">
+
+- **VELOCITY / VEL>N / TRIG.RAN**: Independent smoothing (and threshold, for Vel>n) for these three modulation sources.
+- **MASTER PITCH / SCALE QUANTIZE**: Turn on Scale Quantize and pick a Root Key + one of **82 scales** — Master Pitch, Matrix modulations to `PRF: M.Pitch`, and Arpeggiator notes automatically snap to the nearest scale tone. Active scale notes are displayed live.
+- **APPEARANCE**: **10 colour themes** (Midnight, Sakura, Ocean, Forest, Sunset, Mono, Neon, Vaporwave, Amber, Arctic) — display-only, immediately updating all 11 tabs, dials, and visualizers.
+- **SIGNAL FLOW diagram**: Real-time interactive routing diagram showing OSC and SUB paths across each synthesis stage.
+
+---
+
+## 14. Presets
 
 Click the preset name field (top centre) to open the browser.
 
-- **29 factory presets** across 7 categories: Bass, Bell, Color Presets, Guitar, Lead, PAD, Synth
-- Click a row to load instantly; step with **▲▼** or the keyboard
-- **Saving**: type a name and Save. User presets are stored as `.xml` in `Documents/WavetablePresets/`
+- **23 Curated Favorite Presets**: Production-ready sounds across 9 categories (Bass, Brass, Arp, Color, Leads, Mallets, Organ, Pads, Plucks).
+- Click a row to load instantly; step through with **◀ ▶** or arrow keys.
+- **Saving**: Type a name and Save. User presets are stored as `.xml` in `Documents/WavetablePresets/`.
+- **GENERATE Button**: Located at the top-left of the header, algorithmically spawns new, acoustically balanced patches across 7 musical categories with one click.
 
 ---
 
-## 14. Tips
+## 15. Tips
 
-- **Fatten a bass:** enable the Sub Oscillator, set Detune Mode to Exp with 4–6 unison voices, and route a slow MSEG to `FLT A: Cutoff`.
+- **Instant Inspiration:** Hit the header **GENERATE** button to immediately get production-grade bass, lead, pad, or pluck sounds with proper acoustic balancing.
+- **Polymetric Rhythms with ARP:** Enable both **EUCLID** and **STEP SEQ**. Set Euclid to 7 hits over 16 steps and Step Seq Loop to 12 steps. The intersecting rhythms generate rich, evolving patterns that never feel static.
+- **Generative Ambient Sequences:** Turn on **STEP SEQ** and **SYNC RND** (set to 2 or 4 bars). Pair with a lush reverb and high delay feedback to create an ever-transforming ambient soundscape.
+- **Glitch-Free Acid Basslines:** Set Arp pattern to **Random Walk** or run the **16-Step Sequencer**, toggle **Tie** on selective steps, and route MSEG to Filter Cutoff. The built-in micro-crossfades ensure ultra-punchy attacks with zero clicks.
+- **Fatten a bass:** Enable the Sub Oscillator, set Detune Mode to Exp with 4–6 unison voices, and route a slow MSEG to `FLT A: Cutoff`.
 - **Glassy pads:** Morph Spec Gate or Odd/Even with a slow LFO on Amount, paired with the Glass Shimmer Color IR.
 - **Metallic/bell tones:** Morph Ring Lock or Harm Shift, paired with the Metallic Bar or Ring Sparkle Color IR.
-- **Smoother modulation without changing the shape:** raise LFO SMOOTH instead of switching waveform.
-- **Let the note breathe:** raise LFO/MSEG DELAY so movement only kicks in once the note has settled.
-- **In-key pitch runs:** turn on Scale Quantize and route a MSEG or Mod Env to `PRF: M.Pitch`.
-- **Keep the sub clean:** turn off SUB routing on Reverb/Delay/Color in the Routing table.
+- **Smoother modulation without changing the shape:** Raise LFO SMOOTH instead of switching waveform.
+- **Let the note breathe:** Raise LFO/MSEG DELAY so movement only kicks in once the note has settled.
+- **In-key pitch runs:** Turn on Scale Quantize and route a MSEG or Mod Env to `PRF: M.Pitch`.
+- **Keep the sub clean:** Turn off SUB routing on Reverb/Delay/Color in the Routing table.
 
 ### Audio drops out / high CPU
 
-- Lower **POLY** on the MAIN tab (e.g. 24 → 12)
-- Turn off unused Morph slots (Amount = 0 skips spectral processing entirely) and unused FX slots
+- Lower **POLY** on the MAIN tab (e.g. 24 → 12).
+- Turn off unused Morph slots (Amount = 0 skips spectral processing entirely) and unused FX slots.
 
-### Colour theme doesn't fully change
+### Resizing the Window
 
-- Knob accent colours are cached when the UI is built. Close and reopen the plugin window to apply a theme completely.
+- Drag the bottom-right corner of the plugin window to scale the GUI anywhere from **75% to 200%**. Aspect ratio is automatically locked, and all UI elements scale cleanly on 4K and Retina displays.
 
 ---
 

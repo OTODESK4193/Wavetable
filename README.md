@@ -1,6 +1,6 @@
 # WAVETABLE
 
-![Release](https://img.shields.io/badge/release-v1.0.0-blue)
+![Release](https://img.shields.io/badge/release-v1.1.0-blue)
 ![License](https://img.shields.io/badge/license-AGPLv3-green)
 ![JUCE](https://img.shields.io/badge/JUCE-8.0.x-blue)
 ![Platform](https://img.shields.io/badge/platform-Windows-lightgrey)
@@ -10,9 +10,11 @@
 
 ## Overview
 
-**WAVETABLE** is a polyphonic wavetable synthesiser VST3 that pairs a proven synth engine with a fast, readable interface: the DSP is carried over unchanged from OTODESK's **BassSynth**, and the GUI is rebuilt on **Granular**'s ArcDial / dot-matrix visual language, with 10 switchable colour themes.
+**WAVETABLE** is a polyphonic wavetable synthesiser VST3 that pairs a proven synth engine with a fast, readable interface: the DSP is carried over unchanged from OTODESK's **BassSynth**, and the GUI is rebuilt on **Granular**'s ArcDial / dot-matrix visual language, with 10 switchable colour themes and 11 functional tabs.
 
-At the core sits a single wavetable oscillator with three independent **Morph** slots. Each slot can run any of **19 processing modes** — from simple bending and PWM to FFT-based spectral effects like Spec Gate, Spec Mirror and Harm Shift — so one wavetable can be pushed from a clean tone into a completely different spectral shape without swapping the table itself. A sub oscillator, 5-mode unison/detune, dual multi-mode filters, a 3-source/18-slot modulation matrix, IR-based Color engine, 3-band OTT + 12-band Soothe dynamics, a reorderable 4-slot FX rack and a 70-scale pitch quantizer round out the signal path.
+At the core sits a single wavetable oscillator with three independent **Morph** slots. Each slot can run any of **19 processing modes** — from simple bending and PWM to FFT-based spectral effects like Spec Gate, Spec Mirror and Harm Shift — so one wavetable can be pushed from a clean tone into a completely different spectral shape without swapping the table itself. 
+
+V1.1.0 introduces a powerhouse **Arpeggiator & 16-Step Sequencer (ARP)** tab equipped with 25 arp patterns, a 32-step Euclidean rhythm generator with SyncRND, humanization, and a 5-tier sequencer with independent loop boundaries. An **Intelligent Sound Generator ("GENERATE")** button instantly rolls production-ready patches across 7 categories. Complete with sub oscillator, 5-mode unison/detune, dual multi-mode filters, a 3-source/18-slot modulation matrix, IR-based Color engine, 3-band OTT + 12-band Soothe dynamics, reorderable 4-slot FX rack, 82-scale pitch quantizer, micro-crossfade de-clicking, and 75%–200% scalable GUI, WAVETABLE delivers immense expressive depth.
 
 **Design goal:** BassSynth's low end, viewed and shaped through a modern modulation-first GUI.
 
@@ -23,6 +25,8 @@ At the core sits a single wavetable oscillator with three independent **Morph** 
 * **13 factory wavetables** (bass, growls, vocals, saws, digital/metallic shapes) loaded via drag-and-drop or the **WT BROWSE** panel; **◀ ▶** steps through the list, **RND** jumps to a random one.
 * **Formula Generator (Real-time Mathematical Wavetable Synthesizer)**: Built into the **WT BROWSE** panel, allowing custom wavetables to be built from math expressions. Supports advanced logic including **ternary operators (`? :`)**, **comparison operators (`<`, `>`, `<=`, `>=`, `==`, `!=`)**, and **logical operators (`&&`, `||`)**. Features **3 MOD slots** with 4-state link modes (**`x`** for phase slope, **`X`** for phase window × Pos link, **`y`** for static offset, **`Y`** for frame y-gradient) that dynamically inject modulation math into the formula with live mini-scope visualization and 1-click wavetable update / WAV export.
 * **3 independent Morph slots (A/B/C)**, each with **19 modes**: Bend, PWM, Sync, Mirror, Fold, Quantize, Saturate, Random Amp, Vocode, Harm Stretch, Spec Cut, Form Scale, Spec Blur, Odd/Even, Ring Lock, Harm Shift, Spec Gate, Spec Mirror. Every slot has its own AMOUNT and SHIFT.
+* **DSP Refinements & Click Elimination**: Mode 4 Asymmetry adopts Mirror Point mapping, Mode 3 Phase Repeat features windowed sync, Mode 8 Random Amp boundary alignment, Phase Bend CPU optimization, and Harm Stretch physical inverted functions for crystal-clear playback.
+* **Micro-Crossfade De-Clicking**: Zero-latency micro-crossfades on note onsets, cycle transitions, and arp step boundaries completely eradicate transient clicks.
 * **FM** with selectable modulator wave and continuous **FM RATIO** (phase-locked).
 * **High-power 5-mode unison/detune** (Classic / Linear / Exp / Drift / Chorus) up to 12 voices with **Hybrid Gain Compensation** (+3.5 dB boost at 12 voices), voice-scaled spread boost, and phase-cancellation prevention for massive super-saw and chorus soundscapes. Plus stereo WIDTH and slow analog DRIFT.
 * **Pitch envelope** (P.DECAY / P.TIME) for percussive pitch drop, independent of the amp envelope.
@@ -103,18 +107,49 @@ At the core sits a single wavetable oscillator with three independent **Morph** 
 * **PRESET** menus on every effect (Chorus: Subtle Width → Vibrato; Delay: Slapback → Ambient Wash; Reverb: Tight Room → Infinite Wash; Amp: Stack/Modern/Vintage variants).
 * Independent **OSC / SUB** routing per effect, so the sub bass can skip reverb/delay while the main voice keeps them.
 
+### Arpeggiator & 16-Step Sequencer (ARP Tab)
+
+<img src="Assets/ARP.jpg" width="700">
+
+* **Dedicated Performance Hub**: Complete polyphonic/monophonic arpeggiator and step sequencing suite tightly synced to DAW transport (PPQ lock).
+* **25 Arpeggiator Patterns**: Up, Down, Up-Down, Down-Up, Up-Down (Incl), Converge, Diverge, Pedal Low, Pedal High, As Played, Random, Random Walk, Chord, Inward, Outward, Thumb Bass, Pinky Top, Zig-Zag, Spiral Up, Spiral Down, Brownian Walk, Double Step Up, Double Step Down, Leapfrog, Strum.
+* **Basic Controls**: LATCH mode, DAW SYNC (13 divisions: 1/1 to 1/32, dotted & triplet) or free rate (1.0–30.0 Hz), GATE (1%–200%), SWING (-50% to +50%), OCTAVES (1–4), OFFSET (-12 to +12 st), REPEAT (1–4), and ACCENT.
+* **32-Step Euclidean Rhythm Generator**:
+  - Algorithmic geometric rhythm generation (STEPS 1–32, HITS 1–32, OFFSET 0–31) with real-time circular Euclidean radar display.
+  - **Euclid SyncRND**: Automatically re-rolls the rhythm offset at host-synced intervals (1/1 to 1/32) for ever-evolving polymetric grooves.
+* **Humanize**: Independent **HUMAN VEL** and **HUMAN TIME** knobs introduce natural timing deviations and velocity humanization.
+* **Integrated Scale Quantizer**:
+  - Snaps arpeggiated pitches to **82 musical scales** (Western modes, Pentatonics, Japanese/Asian traditional, Symmetric, and Chords) with real-time active scale tone readouts. Fully synchronized bidirectionally with the CONFIG tab.
+* **5-Tier 16-Step Sequencer**:
+  - **Loop**: Custom drag-adjustable loop start and loop end markers for arbitrary sub-loop lengths (e.g. 3, 5, 7, 12 steps).
+  - **Velocity**: Per-step dynamic velocity bar graph.
+  - **Duration (Gate / Tie)**: Per-step gate scaling with **Tie** mode for seamless legato slides.
+  - **Octave**: Per-step octave shifts (-2, -1, 0, +1, +2).
+  - **Step**: Individual step active toggle (Note / Rest).
+  - **Step Seq SyncRND**: Host-synced pattern randomization that strictly respects the defined LOOP range and smoothly resets playback to the loop head without stutter or clicks.
+* **Independent Engine Architecture**: Euclidean rhythm and 16-step sequencer run 100% independently or can be layered together for unprecedented polyrhythmic complexity.
+
+### Intelligent Sound Generator ("GENERATE" Button)
+
+* **1-Click Sound Design**: Located on the top-left of the header, the `GENERATE` button algorithmically synthesizes high-grade, production-ready presets across 7 categories (**Bass, Brass, Leads, Mallets, Organ, Pads, Plucks**).
+* Follows disciplined acoustic rules: safeguards low-end mono integrity on bass patches, dials in musical filter envelopes, bounds OTT to sweet spots, and keeps reverb/delay clean.
+
 ### CONFIG
 
 <img src="Assets/Config.jpg" width="700">
 
 * **Source smoothing**: independent one-pole smoothing for Velocity, Vel>n (gate) and Trig.Ran.
-* **Scale Quantizer** (from LIFT-X): **70 scales** — western modes, pentatonics, Japanese/Asian scales (Hirajoshi, In-Sen, Iwato, Kumoi, Yo…), symmetric/synth scales, chord tones — snapping Master Pitch (and any modulation routed to it) to the nearest scale tone, with the current key's notes shown live.
-* **10 colour themes**: Midnight, Sakura, Ocean, Forest, Sunset, Mono, Neon, Vaporwave, Amber, Arctic — display-only, never affects audio.
+* **Scale Quantizer**: **82 scales** — western modes, pentatonics, Japanese/Asian scales (Hirajoshi, In-Sen, Iwato, Kumoi, Yo…), symmetric/synth scales, chord tones — snapping Master Pitch and Arpeggiator notes to the nearest scale tone with live note visualization.
+* **10 colour themes**: Midnight, Sakura, Ocean, Forest, Sunset, Mono, Neon, Vaporwave, Amber, Arctic — follows all 11 tabs, knobs, and panels.
 * **Signal-flow diagram** showing the live OSC/SUB routing across every stage, from oscillator to limiter.
+
+### Scalable Interface
+
+* Resizable window from **75% to 200%** with fixed aspect ratio constraint (base size: 1180 × 800 px). Fully vector-rendered dials, scopes, and graphs maintain razor-sharp clarity on HiDPI / 4K displays.
 
 ### Preset Browser
 
-**29 factory presets** across 7 categories (Bass, Bell, Color Presets, Guitar, Lead, PAD, Synth), loaded instantly by click, stepped with **▲▼** or the keyboard, saved with a name via the browser. User presets are stored in **Documents/WavetablePresets/**.
+**23 curated favorite presets** across 9 categories (Bass, Brass, Arp, Color, Leads, Mallets, Organ, Pads, Plucks), loaded instantly by click, stepped with **◀ ▶** or the keyboard, saved with a name via the browser. User presets are stored in **Documents/WavetablePresets/**.
 
 ## Parameter Reference
 
@@ -199,14 +234,37 @@ At the core sits a single wavetable oscillator with three independent **Morph** 
 | Glide | 0 – 1000 ms | 0 ms | |
 | Ceiling | -24 – 0 dB | -1.0 dB | Limiter ceiling |
 
+### Arpeggiator (ARP)
+
+| Parameter | Range | Default | Description |
+|---|---|---|---|
+| ARP On / Latch / Sync | Off/On, Off/On, Off/On | Off / Off / On | Enable arpeggiator / sustain notes / tempo-sync |
+| Pattern | 25 types | Up | Up, Down, Up-Down, Down-Up, Converge, Diverge, Random, Walk, Chord, Strum... |
+| Rate | 1/1 – 1/32 (synced) or 1.0 – 30.0 Hz | 1/16 / 8.0 Hz | Sync mode follows host tempo (inc. dotted/triplet) |
+| Gate / Swing | 10% – 200% / -50% – +50% | 80% / 0% | Note duration percentage / swing groove |
+| Octaves / Offset | 1 – 4 oct / -12 – +12 st | 1 / 0 st | Arp octave span / semitone pitch offset |
+| Repeat / Accent | 1 – 4 / -100% – +100% | 1 / 0% | Note repeat per step / dynamic accentuation |
+| Euclid On / Steps / Hits | Off/On / 1 – 32 / 1 – 32 | Off / 16 / 16 | Algorithmic Euclidean rhythm generator |
+| Euclid Offset / Sync RND | 0 – 31 / Off/On | 0 / Off | Rhythm phase shift / auto-randomize offset on synced intervals |
+| Euclid Sync Rate | 1/1 – 1/32 | 1/4 | Interval for Euclid Sync RND |
+| Human Vel / Human Time | 0% – 100% / 0% – 100% | 0% / 0% | Micro-velocity humanization / timing drift |
+| Scale Quantize / Key / Scale | Off/On / C–B / 82 types | Off / C / Minor | Snaps notes to active scale; synced with CONFIG tab |
+| Step Seq On | Off/On | Off | 5-tier 16-step sequencer activation |
+| Loop Start / Loop End | Step 1 – 16 / Step 1 – 16 | 1 / 16 | Sub-loop range markers for arbitrary loop lengths |
+| Step Velocity (1–16) | 0.0 – 1.0 | 1.0 | Visual bar graph volume control per step |
+| Step Duration / Tie (1–16) | 0.0 – 1.0 / Off/On | 0.8 / Off | Step gate length / Tie to next step (legato slide) |
+| Step Octave (1–16) | -2 – +2 oct | 0 | Per-step octave shift |
+| Step Active (1–16) | Rest / Note | Note | Step trigger enable/mute |
+| Step Seq Sync RND / Rate | Off/On / 1/1 – 1/32 | Off / 1/4 | Auto-randomize sequencer pattern at synced beat intervals |
+
 ### FX
 
 | FX | Parameters |
 |---|---|
-| **Chorus** | Mix, Depth, Speed (0.05–8 Hz) |
-| **Delay** | Time (10ms–2s), Feedback (0–0.95), Mix, Damping, Ping-Pong |
-| **Reverb** | Mix, Size, Width, Decay |
-| **Amp** | Type (Stack/Modern/Vintage), Drive, Mix |
+| **Chorus** | Mix, Depth, Speed (0.05–8 Hz), Tone, Width |
+| **Delay** | Time (10ms–2s), Feedback (0–0.95), Mix, Damping, Duck, Ping-Pong, Sync |
+| **Reverb** | Mix, Size, Width, Decay, Damp, Pre-Delay |
+| **Amp** | Type (Stack/Modern/Vintage), Drive, Mix, Presence, Tone |
 
 ### CONFIG
 
@@ -214,14 +272,17 @@ At the core sits a single wavetable oscillator with three independent **Morph** 
 |---|---|---|---|
 | Vel / Vel>n / Trig.Ran Smooth | 0.0 – 1.0 | 0.2 | Source smoothing |
 | Vel>n Threshold | 1 – 127 | 120 | |
-| Scale Quantize | Off / On | Off | |
-| Key / Scale | C–B / 70 types | C / Natural Minor | Applied to Master Pitch (± any modulation on it) |
-| Color Theme | 10 themes | Midnight | Reopen the plugin window for full effect |
+| Scale Quantize | Off / On | Off | Snaps Master Pitch and Arp to scale tones |
+| Key / Scale | C–B / 82 types | C / Natural Minor | 82 scales (Western, Pentatonic, Asian, Symmetric, Chords) |
+| Color Theme | 10 themes | Midnight | Reopen plugin window or toggle tab for full refresh |
 
 ## Signal Flow
 
 ```
 MIDI In
+   │
+   ▼
+[Arpeggiator / Step Sequencer] (25 patterns, 32-step Euclid, 5-tier 16-step seq, Scale Quantize)
    │
    ▼
 ┌──────────────────────────────────────────────────────────┐
@@ -275,7 +336,7 @@ Quick manuals covering every tab and parameter, with starting points and trouble
    ```
 3. Rescan plugins in your DAW.
 
-`PLUGIN_CODE = Wvtb` and `PRODUCT_NAME = Wavetable1.0.0`, so it coexists with BassSynth in your DAW without conflicting.
+`PLUGIN_CODE = Wvtb` and `PRODUCT_NAME = Wavetable1.1.0`, so it coexists with BassSynth in your DAW without conflicting.
 
 ### Build Requirements
 
@@ -298,6 +359,10 @@ cmake --build build --config Release
 
 ## Tips
 
+* **Instant Patch Inspiration:** Hit the header **GENERATE** button to quickly spawn acoustic-guided patches across Bass, Brass, Leads, Mallets, Organ, Pads, and Plucks.
+* **Polymetric Rhythms with ARP:** Enable both **EUCLID** and **STEP SEQ**. Set Euclid to 7 hits over 16 steps and Step Seq Loop to 12 steps. The intersecting rhythms generate rich, evolving patterns that never feel static.
+* **Generative Ambient Sequences:** Turn on **STEP SEQ** and **SYNC RND** (set to 2 or 4 bars). Pair with a lush reverb and high delay feedback to create an ever-transforming ambient soundscape.
+* **Glitch-Free Acid Basslines:** Set Arp pattern to **Random Walk** or run the **16-Step Sequencer**, toggle **Tie** on selective steps, and route MSEG to Filter Cutoff. The built-in micro-crossfades ensure ultra-punchy attacks with zero clicks.
 * **Formula Wavetable Creation:** Open **WT BROWSE → Formula** mode. Try ternary conditional expressions like `x < 0.5 ? sin(t) : 0` (PWM Pulse Morph) or `abs(sin(t)) > 0.5 ? sgn(sin(t)) : sin(t)` (Threshold Clip). Toggle MOD slots to `X` mode for dynamic frame-scanning modulation!
 * **Fatten a bass patch:** turn on the Sub Oscillator, set Detune Mode to Exp with 4–6 voices (or 12 voices for max wall of sound), and route a slow MSEG to `FLT A: Cutoff`.
 * **Glassy pads:** Morph **Spec Gate** or **Odd/Even** with a slow LFO on Amount, paired with the **Glass Shimmer** Color IR.
