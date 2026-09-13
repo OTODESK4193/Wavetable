@@ -552,6 +552,7 @@ public:
             }
         }
         subPhase = 0.0f;
+        subDeclickPhase = 0.0f; // ★ ノートオン・再トリガー時に直前出力からのマイクロ・クロスフェードを開始
         triggerPitchDecay();
 
         for (int b = 0; b < MaxBlocks; ++b) {
@@ -1090,6 +1091,25 @@ public:
             }
             }
 
+            // ==========================================================
+            // ★ SUB専用 マイクロ・クロスフェード (De-click 兼 アタックスムーザー)
+            // ==========================================================
+            // 再トリガー時やボイススチール時に位相がリセットされても、
+            // 直前の出力値 (subLastOutput) から新しい位相の波形 (rs) へ
+            // 約2.5ms かけて滑らかなコサイン補間でクロスフェードさせる。
+            // これにより、連打時のDCステップ不連続ノイズ（プチプチ音）を数学的に根絶。
+            if (subDeclickPhase < 1.0f) {
+                subDeclickPhase += 1.0f / (0.0025f * (float)sampleRate);
+                if (subDeclickPhase >= 1.0f) {
+                    subDeclickPhase = 1.0f;
+                } else {
+                    const float fade = 0.5f - 0.5f * std::cos(subDeclickPhase * juce::MathConstants<float>::pi);
+                    rs = subLastOutput * (1.0f - fade) + rs * fade;
+                }
+            }
+            subLastOutput = rs;
+            // ==========================================================
+
             // ★ 250Hz 固定 LPF を完全撤廃！
             // PolyBLEP によりエイリアシングが数学的に排除されたため、
             // 高音域でも音がこもらず、サイン波の不当減衰・位相遅延もなく、
@@ -1112,6 +1132,8 @@ private:
     float morphAShift = 0.0f, morphBShift = 0.0f, morphCShift = 0.0f;
     float wtLevel = 1.0f, wtPitchOffset = 0.0f, pitchDecayAmt = 0.0f, pitchDecayCoef = 0.0f, pitchEnvState = 0.0f;
     int subWaveform = 0; float subVolume = 0.0f, subPitchOffset = -12.0f, subPhase = 0.0f, subLpfState = 0.0f;
+    float subLastOutput = 0.0f;     // ★ SUBディクリック用: 直前の出力値
+    float subDeclickPhase = 1.0f;   // ★ SUBディクリック用: フェード進捗 (0.0=開始, 1.0=完了)
     std::array<float, MaxLanes> driftPhase = { 0 }, driftRate = { 0 };
     std::array<float, MaxLanes> currentDrift = { 0 };
 
