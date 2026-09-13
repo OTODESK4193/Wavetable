@@ -34,6 +34,7 @@ public:
 
     void setStepGetter(std::function<int()> getter) { stepGetter = std::move(getter); }
     void setOffsetRndGetter(std::function<int()> getter) { offsetRndGetter = std::move(getter); }
+    void setStepPatternConsumer(std::function<bool(WavetableAudioProcessor::StepSeqRndPattern&)> consumer) { stepPatternConsumer = std::move(consumer); }
 
 private:
     void drawEuclideanCircle(juce::Graphics& g, juce::Rectangle<float> area) const;
@@ -46,6 +47,7 @@ private:
     juce::AudioProcessorValueTreeState& vtsRef;
     std::function<int()> stepGetter;
     std::function<int()> offsetRndGetter;
+    std::function<bool(WavetableAudioProcessor::StepSeqRndPattern&)> stepPatternConsumer;
 
     // --- 左セクション: BASIC CONTROLS ---
     GlowToggle arpOn { "ARP ON" }, arpLatch { "LATCH" }, arpSync { "SYNC" };
@@ -74,6 +76,8 @@ private:
 
     // --- 右セクション: 16-STEP SEQUENCER (5段構成) ---
     GlowToggle stepSeqOn { "STEP SEQ" };
+    GlowToggle stepSyncRnd { "SYNC RND" };
+    juce::ComboBox stepSyncRateC;
     juce::Rectangle<int> stepSeqBounds;
 
     enum class DragRow { None, Loop, Velocity, Duration, Octave, StepToggle };
@@ -84,6 +88,8 @@ private:
 
     std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> euclidSyncRndAtt;
     std::unique_ptr<juce::AudioProcessorValueTreeState::ComboBoxAttachment> euclidSyncRateAtt;
+    std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> stepSyncRndAtt;
+    std::unique_ptr<juce::AudioProcessorValueTreeState::ComboBoxAttachment> stepSyncRateAtt;
     std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment> loopStartAtt, loopEndAtt;
     std::array<std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment>, 16> stepVelAtts;
     std::array<std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment>, 16> stepGateAtts;

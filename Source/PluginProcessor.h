@@ -159,6 +159,24 @@ public:
     int getArpCurrentStep() const noexcept { return arpeggiator.getCurrentStep(); }
     int consumePendingRandomEuclidOffset() noexcept { return pendingRandomEuclidOffset.exchange(-1, std::memory_order_acq_rel); }
 
+    struct StepSeqRndPattern {
+        int loopStart = 1;
+        int loopEnd = 16;
+        std::array<float, 16> vel {};
+        std::array<float, 16> dur {};
+        std::array<int, 16> oct {};
+        std::array<bool, 16> act {};
+    };
+    bool consumePendingStepSeqPattern(StepSeqRndPattern& out) noexcept
+    {
+        if (pendingStepSeqRndFlag.exchange(false, std::memory_order_acq_rel))
+        {
+            out = pendingStepSeqPattern;
+            return true;
+        }
+        return false;
+    }
+
     // ★ 変更：ID（番号）ではなく、プリセットの「名前」を記憶する
     juce::String lastSelectedPresetName = "Init";
 
@@ -385,6 +403,12 @@ private:
     std::atomic<float>* pMainArpHumanVel = nullptr;
     std::atomic<float>* pMainArpHumanTime = nullptr;
     std::atomic<float>* pMainArpStepOn = nullptr;
+    std::atomic<float>* pMainArpStepSyncRnd = nullptr;
+    std::atomic<float>* pMainArpStepSyncRate = nullptr;
+    int64_t lastStepSyncCycle = -1;
+    double freeStepBeatAccum = 0.0;
+    std::atomic<bool> pendingStepSeqRndFlag { false };
+    StepSeqRndPattern pendingStepSeqPattern;
     std::atomic<float>* pMainArpLoopStart = nullptr;
     std::atomic<float>* pMainArpLoopEnd = nullptr;
     std::array<std::atomic<float>*, 16> pMainArpStepVel {}, pMainArpStepGate {}, pMainArpStepAct {}, pMainArpStepTie {}, pMainArpStepOct {};

@@ -164,6 +164,8 @@ WavetableAudioProcessor::WavetableAudioProcessor()
     pMainArpHumanVel = apvts.getRawParameterValue("main_arp_human_vel");
     pMainArpHumanTime = apvts.getRawParameterValue("main_arp_human_time");
     pMainArpStepOn = apvts.getRawParameterValue("main_arp_step_on");
+    pMainArpStepSyncRnd = apvts.getRawParameterValue("main_arp_step_sync_rnd");
+    pMainArpStepSyncRate = apvts.getRawParameterValue("main_arp_step_sync_rate");
     pMainArpLoopStart = apvts.getRawParameterValue("main_arp_loop_start");
     pMainArpLoopEnd = apvts.getRawParameterValue("main_arp_loop_end");
     for (int i = 0; i < 16; ++i) {
@@ -642,6 +644,9 @@ juce::AudioProcessorValueTreeState::ParameterLayout WavetableAudioProcessor::cre
     params.push_back(std::make_unique<juce::AudioParameterFloat>("main_arp_human_time", "Main Arp Human Time", 0.0f, 1.0f, 0.0f));
 
     params.push_back(std::make_unique<juce::AudioParameterBool>("main_arp_step_on", "Main Arp Step On", false));
+    params.push_back(std::make_unique<juce::AudioParameterBool>("main_arp_step_sync_rnd", "Main Arp Step Sync Rnd", false));
+    params.push_back(std::make_unique<juce::AudioParameterChoice>("main_arp_step_sync_rate", "Main Arp Step Sync Rate",
+        juce::StringArray { "1/4", "1/2", "1/1", "2/1", "4/1", "8/1" }, 2));
     params.push_back(std::make_unique<juce::AudioParameterInt>("main_arp_loop_start", "Main Arp Loop Start", 1, 16, 1));
     params.push_back(std::make_unique<juce::AudioParameterInt>("main_arp_loop_end", "Main Arp Loop End", 1, 16, 16));
     for (int i = 0; i < 16; ++i) {
@@ -1415,6 +1420,101 @@ void WavetableAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, juc
             sc.gateScale = pMainArpStepGate[(size_t)i] ? pMainArpStepGate[(size_t)i]->load(std::memory_order_relaxed) : 0.8f;
             sc.octaveOffset = pMainArpStepOct[(size_t)i] ? juce::jlimit(-2, 2, (int)pMainArpStepOct[(size_t)i]->load(std::memory_order_relaxed)) : 0;
             sc.ratchet = 1;
+        }
+
+        // ★ 新設: 16-Step Sequencer SyncRND (拍/小節周期で Vel/Dur/Oct/Step/Loop を自動スマートランダマイズ)
+        bool stepSyncRndOn = pMainArpStepSyncRnd ? (pMainArpStepSyncRnd->load(std::memory_order_relaxed) > 0.5f) : false;
+        if (stepSyncRndOn && arpParams.enable && arpParams.stepSeqEnable)
+        {
+            int rateIdx = pMainArpStepSyncRate ? juce::jlimit(0, 5, (int)pMainArpStepSyncRate->load(std::memory_order_relaxed)) : 2;
+            static constexpr double kStepPeriodBeats[6] = { 1.0, 2.0, 4.0, 8.0, 16.0, 32.0 };
+            double periodBeats = kStepPeriodBeats[rateIdx];
+
+            bool triggerRandom = false;
+            if (isHostPlaying)
+            {
+                int64_t curCycle = static_cast<int64_t>(std::floor(currentPpq / periodBeats));
+                if (lastStepSyncCycle < 0)
+                {
+                    lastStepSyncCycle = curCycle;
+                }
+                else if (curCycle != lastStepSyncCycle)
+                {
+                    lastStepSyncCycle = curCycle;
+                    triggerRandom = true;
+                }
+            }
+            else
+            {
+                double sr = getSampleRate() > 0.0 ? getSampleRate() : 44100.0;
+                double beatsInBlock = ((double)buffer.getNumSamples() / sr) * (currentBpm / 60.0);
+                freeStepBeatAccum += beatsInBlock;
+                if (freeStepBeatAccum >= periodBeats)
+                {
+                    while (freeStepBeatAccum >= periodBeats)
+                        freeStepBeatAccum -= periodBeats;
+                    triggerRandom = true;
+                }
+            }
+
+            if (triggerRandom)
+            {
+                auto& rng = juce::Random::getSystemRandom();
+                StepSeqRndPattern pat;
+
+                // 音楽的ループ範囲 (最低4ステップ長を保証)
+                static const std::pair<int, int> kCommonLoops[] = {
+                    {1, 4}, {1, 8}, {1, 8}, {1, 16}, {1, 16}, {1, 16}, {5, 12}, {9, 16}, {1, 12}
+                };
+                int loopChoice = rng.nextInt(9);
+                pat.loopStart = kCommonLoops[loopChoice].first;
+                pat.loopEnd   = kCommonLoops[loopChoice].second;
+
+                for (int i = 0; i < 16; ++i)
+                {
+                    // 1ステップ目・ループ開始点は必ずON、他は75%でON (全休符防止)
+                    pat.act[(size_t)i] = (i == 0 || i == pat.loopStart - 1) ? true : (rng.nextFloat() < 0.75f);
+
+                    // Velocity: アクセント拍は高め、ダイナミクスを付与
+                    if (i % 4 == 0)
+                        pat.vel[(size_t)i] = 0.85f + rng.nextFloat() * 0.15f;
+                    else
+                        pat.vel[(size_t)i] = 0.45f + rng.nextFloat() * 0.50f;
+
+                    // Duration: 0.30..0.95
+                    pat.dur[(size_t)i] = 0.30f + rng.nextFloat() * 0.65f;
+
+                    // Octave: 0 (60%), +1 (20%), -1 (12%), +2/-2 (8%)
+                    float octRnd = rng.nextFloat();
+                    int octVal = 0;
+                    if (octRnd < 0.60f)      octVal = 0;
+                    else if (octRnd < 0.80f) octVal = 1;
+                    else if (octRnd < 0.92f) octVal = -1;
+                    else if (octRnd < 0.96f) octVal = 2;
+                    else                     octVal = -2;
+                    pat.oct[(size_t)i] = octVal;
+                }
+
+                pendingStepSeqPattern = pat;
+                pendingStepSeqRndFlag.store(true, std::memory_order_release);
+
+                // 即座に当ブロックの arpParams にもアトミック反映 (Tearing防止)
+                arpParams.loopStart = pat.loopStart - 1;
+                arpParams.loopEnd   = pat.loopEnd - 1;
+                for (int i = 0; i < 16; ++i)
+                {
+                    auto& sc = arpParams.steps[(size_t)i];
+                    sc.active = pat.act[(size_t)i];
+                    sc.velocity = pat.vel[(size_t)i];
+                    sc.gateScale = pat.dur[(size_t)i];
+                    sc.octaveOffset = pat.oct[(size_t)i];
+                }
+            }
+        }
+        else
+        {
+            lastStepSyncCycle = -1;
+            freeStepBeatAccum = 0.0;
         }
 
         arpeggiator.process(midiMessages, buffer.getNumSamples(), arpParams);
