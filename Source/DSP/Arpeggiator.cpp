@@ -154,9 +154,10 @@ void Arpeggiator::process(juce::MidiBuffer& midi, int numSamples, const Params& 
         const double beatsToNextGrid = (gridPhaseBeats < 0.0001) ? 0.0 : (beats - gridPhaseBeats);
         samplesToNextGrid = (int)(beatsToNextGrid * samplesPerBeat);
 
-        // 小節頭からのステップ番号をDAWの拍位置にロック (Loop範囲内)
+        // 小節頭からのステップ番号をDAWの拍位置にロック (16-Step SEQ または Euclid 範囲内)
         const int lStart = p.stepSeqEnable ? juce::jlimit(0, 15, p.loopStart) : 0;
-        const int lEnd   = p.stepSeqEnable ? juce::jlimit(lStart, 15, p.loopEnd) : (kMaxSteps - 1);
+        const int lEnd   = p.stepSeqEnable ? juce::jlimit(lStart, 15, p.loopEnd)
+                                           : (p.euclidEnable ? juce::jlimit(1, 32, p.euclidSteps) - 1 : (kMaxSteps - 1));
         const int lLen   = lEnd - lStart + 1;
 
         const int barStep = lStart + ((int)std::floor(std::fmod(ppq, 4.0) / beats) % lLen);
@@ -199,14 +200,18 @@ void Arpeggiator::process(juce::MidiBuffer& midi, int numSamples, const Params& 
                 stepCfg = p.steps[(size_t)(currentStepIndex % kMaxSteps)];
             }
 
-            // ユークリッドリズム判定
-            bool euclidActive = true;
-            if (p.euclidEnable)
+            // 発音判定 (16-Step SEQ と Euclid の完全独立化)
+            bool shouldPlay = true;
+            if (p.stepSeqEnable)
             {
-                euclidActive = isEuclidHit(currentStepIndex, p.euclidSteps, p.euclidHits, p.euclidOffset);
+                // 16-Step Sequencer が有効な場合は、シーケンサーのStep設定(Active)のみに従う (Euclidに一切干渉されない)
+                shouldPlay = stepCfg.active;
             }
-
-            const bool shouldPlay = stepCfg.active && euclidActive;
+            else if (p.euclidEnable)
+            {
+                // 16-Step Sequencer が無効で Euclid が有効な場合は、ユークリッドリズム判定に従う
+                shouldPlay = isEuclidHit(currentStepIndex, p.euclidSteps, p.euclidHits, p.euclidOffset);
+            }
 
             if (shouldPlay)
             {
@@ -293,9 +298,10 @@ void Arpeggiator::process(juce::MidiBuffer& midi, int numSamples, const Params& 
                 }
             }
 
-            // 再生ステップのインクリメント (loopStart..loopEnd)
+            // 再生ステップのインクリメント (16-Step SEQ または Euclid 範囲内)
             const int lStart = p.stepSeqEnable ? juce::jlimit(0, 15, p.loopStart) : 0;
-            const int lEnd   = p.stepSeqEnable ? juce::jlimit(lStart, 15, p.loopEnd) : (kMaxSteps - 1);
+            const int lEnd   = p.stepSeqEnable ? juce::jlimit(lStart, 15, p.loopEnd)
+                                               : (p.euclidEnable ? juce::jlimit(1, 32, p.euclidSteps) - 1 : (kMaxSteps - 1));
             const int lLen   = lEnd - lStart + 1;
             currentStepIndex = lStart + ((currentStepIndex - lStart + 1) % lLen);
         }
