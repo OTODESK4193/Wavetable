@@ -239,9 +239,12 @@ public:
         if (!isLegato) {
             if (!wasActive) {
                 currentFrequency = targetFrequency;
+                glideFreqStage1 = targetFrequency;
                 oscillator.resetPhase();
                 vibPhase = 0.0f;
             }
+            // 新規ノートオン時はベロシティゲインをアタック開始値に即座に設定
+            currentVelGain_ = 1.0f - p.pVelSens->load(std::memory_order_relaxed) * (1.0f - currentVelocity);
             oscillator.triggerPitchDecay(); // ★ ボイス再利用時やリリース中再トリガーでも確実にピッチエンベロープを発動！
 
             // 新規ノートオン時はパラメータのスムージングを現在のターゲット値に瞬時ジャンプさせ、アタックの遅れを防ぐ
@@ -556,7 +559,9 @@ public:
         const int  scaleType_ = juce::jlimit(0, ScaleQuantizer::numScales() - 1,
                                              (int)p.pScaleType->load(std::memory_order_relaxed));
         // ★Velocity感度: sens=0で常にフル音量、sens=1で音量がVelocityに比例
-        float velGain_ = 1.0f - p.pVelSens->load(std::memory_order_relaxed) * (1.0f - currentVelocity);
+        const float targetVelGain = 1.0f - p.pVelSens->load(std::memory_order_relaxed) * (1.0f - currentVelocity);
+        // レガート時のベロシティ変化に伴う振幅ステップ段差を滑らかに補間 (時定数約 3.5ms)
+        const float velGainAlpha = std::exp(-1.0f / static_cast<float>(sampleRate * 0.0035));
 
         // ★新ソース用: スムーズノブ(0..1)→時定数(0.5ms..200ms)→1次係数。閾値は0..1へ正規化。
         auto smoothToAlpha = [&](float s) {
@@ -685,8 +690,8 @@ public:
                 subFilter.processStereo(bL, bR);
             }
 
-            // ボイス出力を加算ミックス（★Velocity感度を適用）
-            const float vg = aVal * velGain_;
+            // ボイス出力を加算ミックス（★Velocity感度を滑らかに適用）
+            const float vg = aVal * currentVelGain_;
             outL[i] += sL * vg;
             outR[i] += sR * vg;
             subOutL[i] += bL * vg;
@@ -704,7 +709,11 @@ public:
             if (ampEnv.popJustReset()) {
                 oscillator.resetPhase();
                 currentFrequency = targetFrequency;
+                glideFreqStage1 = targetFrequency;
             }
+
+            // ★ レガート時の振幅ステップジャンプを防止する滑らかなベロシティ追従
+            currentVelGain_ = currentVelGain_ * velGainAlpha + targetVelGain * (1.0f - velGainAlpha);
 
             // ★ Detune / Width / SubPitch: スムージング中のみ 16 サンプルごとに再計算
             if (oscParamsSmoothing && (i & 15) == 0) {
@@ -876,11 +885,13 @@ public:
             oscillator.setWavetableLevel(smoothedWtLevel.getNextValue());
             oscillator.setSubVolume(juce::jlimit(0.0f, 1.0f, smoothedSubVol.getNextValue() + destMods[45]));
 
-            // ピッチとグライド
+            // ピッチとグライド (★ 2-pole 臨界制動 S字カーブ平滑化: dω/dt の立ち上がり不連続と過渡スパイクを完全消滅)
             if (glideCoef > 0.0f) {
-                currentFrequency = targetFrequency + (currentFrequency - targetFrequency) * glideCoef;
+                glideFreqStage1 = targetFrequency + (glideFreqStage1 - targetFrequency) * glideCoef;
+                currentFrequency = glideFreqStage1 + (currentFrequency - glideFreqStage1) * glideCoef;
             }
             else {
+                glideFreqStage1 = targetFrequency;
                 currentFrequency = targetFrequency;
             }
             // ★①マスターピッチ(スムージング付き) + ★MasterPitch宛先(destMods[23], ±12半音=±1oct相当) + ★ピッチベンド + ★ビブラート(Mod Wheel)
@@ -1122,6 +1133,8 @@ private:
 
     float targetFrequency = 440.0f;
     float currentFrequency = 440.0f;
+    float glideFreqStage1 = 440.0f; // ★ 2-pole 臨界制動 S字カーブ Glide 用
+    float currentVelGain_ = 1.0f;   // ★ レガート時のベロシティ段差ジャンプ防止用
 
     WavetableOscillator oscillator;
     SpectralMorphProcessor spectralMorph;

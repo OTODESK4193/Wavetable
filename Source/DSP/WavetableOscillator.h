@@ -168,7 +168,7 @@ public:
                     val = std::sin(p * 6.2831853f) + posMod * std::sin(p * 3.14159265f);
                     break;
                 case 8:
-                    val = std::sin(p * 6.2831853f) + posMod * std::sin(p * 17.34f) + posMod * posMod * std::sin(p * 31.12f);
+                    val = std::sin(p * 6.2831853f) + posMod * std::sin(p * 3.0f * 6.2831853f) * 0.5f + posMod * posMod * std::sin(p * 5.0f * 6.2831853f) * 0.25f;
                     break;
                 case 9:
                     val = std::sin(p * 6.2831853f) * (1.0f - posMod) + (juce::Random::getSystemRandom().nextFloat() * 2.0f - 1.0f) * posMod;
@@ -203,12 +203,12 @@ public:
                         }
                     }
                     break;
-                case 12: // Metallic Mallet (inharmonic bar vibrational modes 1.0, 2.756, 5.404, 8.933)
+                case 12: // Metallic Mallet (harmonic overtone modes for clean cyclic wavetable)
                     {
                         val = std::sin(p * 6.2831853f) * (1.0f - posMod * 0.3f);
-                        val += std::sin(p * 2.756f * 6.2831853f) * (0.6f * posMod);
-                        val += std::sin(p * 5.404f * 6.2831853f) * (0.35f * posMod * posMod);
-                        val += std::sin(p * 8.933f * 6.2831853f) * (0.2f * posMod * posMod * posMod);
+                        val += std::sin(p * 3.0f * 6.2831853f) * (0.6f * posMod);
+                        val += std::sin(p * 5.0f * 6.2831853f) * (0.35f * posMod * posMod);
+                        val += std::sin(p * 9.0f * 6.2831853f) * (0.2f * posMod * posMod * posMod);
                     }
                     break;
                 case 13: // Electric Piano (Sine base + tine strike 7th/14th harmonics + reed warmth)
@@ -560,6 +560,10 @@ public:
                 fold_x1[b][i] = 0.0f;
             }
         }
+
+        // ★ ノートオン時のDCステップ応答クリックを完全根絶するためDCフィルター状態を初期化
+        dcFilterL_x1 = 0.0f; dcFilterL_y1 = 0.0f;
+        dcFilterR_x1 = 0.0f; dcFilterR_y1 = 0.0f;
 
         // ★ 完全フリーラン設計:
         // ドリフト状態変数はノートオン時にリセットせず継続させ、
@@ -1505,17 +1509,8 @@ private:
                     ? (p * w.asym_m_mul1)
                     : (1.0f - (p - w.asym_mirror_pos) * w.asym_m_mul2);
             }
-            // 境界での段差をゼロにするため端点フェードを安全に通過させる
         }
-
-        if (originalPhase < fadeWidth) {
-            float mix = originalPhase / fadeWidth;
-            return warped * mix + originalPhase * (1.0f - mix);
-        }
-        else if (originalPhase > 1.0f - fadeWidth) {
-            float mix = (1.0f - originalPhase) / fadeWidth;
-            return warped * mix + originalPhase * (1.0f - mix);
-        }
+        // 位相(読み出しインデックス)の線形クロスフェードは超高速逆スクラブによるジッパーノイズを誘発するため撤廃
         return warped;
     }
 
@@ -1663,12 +1658,26 @@ private:
     }
 
     inline float getHermiteSample(const float* ptr, size_t bOff, int fs, int pos, float t) const {
-        int mask = fs - 1;
-        int p0 = (pos - 1) & mask;
-        int p1 = pos & mask;
-        int p2 = (pos + 1) & mask;
-        int p3 = (pos + 2) & mask;
-        return hermite(t, ptr[bOff + static_cast<size_t>(p0)], ptr[bOff + static_cast<size_t>(p1)], ptr[bOff + static_cast<size_t>(p2)], ptr[bOff + static_cast<size_t>(p3)]);
+        if (fs <= 0) return 0.0f;
+        // 2の冪乗なら高速ビットマスク、それ以外は安全な剰余ラップアラウンド
+        if ((fs & (fs - 1)) == 0) {
+            int mask = fs - 1;
+            int p0 = (pos - 1) & mask;
+            int p1 = pos & mask;
+            int p2 = (pos + 1) & mask;
+            int p3 = (pos + 2) & mask;
+            return hermite(t, ptr[bOff + static_cast<size_t>(p0)], ptr[bOff + static_cast<size_t>(p1)], ptr[bOff + static_cast<size_t>(p2)], ptr[bOff + static_cast<size_t>(p3)]);
+        } else {
+            auto wrap = [fs](int p) {
+                p %= fs;
+                return p < 0 ? p + fs : p;
+            };
+            int p0 = wrap(pos - 1);
+            int p1 = wrap(pos);
+            int p2 = wrap(pos + 1);
+            int p3 = wrap(pos + 2);
+            return hermite(t, ptr[bOff + static_cast<size_t>(p0)], ptr[bOff + static_cast<size_t>(p1)], ptr[bOff + static_cast<size_t>(p2)], ptr[bOff + static_cast<size_t>(p3)]);
+        }
     }
 
     // ★候補E: フレーム補間。frameFrac==0 のときは第2フレームのHermite補間を省略（結果はビット一致）

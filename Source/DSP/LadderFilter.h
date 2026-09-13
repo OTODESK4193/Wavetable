@@ -18,6 +18,7 @@ public:
     void reset()
     {
         s1 = s2 = s3 = s4 = 0.0f;
+        counter = 0;
     }
 
     void setParameters(float cutoffHz, float resonance)
@@ -28,22 +29,36 @@ public:
         const float actualCutoff = juce::jlimit(20.0f, maxCutoff, cutoffHz);
 
         const float wc = 2.0f * std::numbers::pi_v<float> * actualCutoff / (float)currentSampleRate;
-        g = std::tan(wc * 0.5f);
+        const float targetG = std::tan(wc * 0.5f);
+        const float targetK = 4.0f * std::clamp(resonance, 0.0f, 0.98f);
 
-        k = 4.0f * std::clamp(resonance, 0.0f, 0.98f);
-        bassComp = 1.0f + (k * 0.35f); // アナログ Moog Ladder に即した自然な低域補正
+        // 初回またはリセット直後は直接設定
+        if (g == 0.0f || counter < 0) {
+            g = targetG;
+            k = targetK;
+            dG = 0.0f;
+            dK = 0.0f;
+            updatePrecomputed();
+            counter = 0;
+            return;
+        }
 
-        // ★ 毎サンプルの除算をゼロ化するための事前係数
-        inv1pG = 1.0f / (1.0f + g);
-        G  = g * inv1pG;
-        G2 = G * G;
-        G3 = G2 * G;
-        G4 = G3 * G;
-        D  = 1.0f / (1.0f + k * G4);
+        // 16サンプルかけて滑らかに線形補間（階段状係数ジャンプによるジッパーノイズを完全根絶）
+        constexpr float inv16 = 1.0f / 16.0f;
+        dG = (targetG - g) * inv16;
+        dK = (targetK - k) * inv16;
+        counter = 16;
     }
 
     inline float processSample(float input)
     {
+        if (counter > 0)
+        {
+            g += dG;
+            k += dK;
+            updatePrecomputed();
+            --counter;
+        }
         const float x = input * bassComp;
 
         // ★ 事前計算した inv1pG により、除算 4 回を乗算 4 回に高速化
@@ -73,8 +88,21 @@ public:
     }
 
 private:
+    inline void updatePrecomputed() noexcept
+    {
+        bassComp = 1.0f + (k * 0.35f);
+        inv1pG = 1.0f / (1.0f + g);
+        G  = g * inv1pG;
+        G2 = G * G;
+        G3 = G2 * G;
+        G4 = G3 * G;
+        D  = 1.0f / (1.0f + k * G4);
+    }
+
     float s1 = 0.0f, s2 = 0.0f, s3 = 0.0f, s4 = 0.0f;
     float g = 0.0f, k = 0.0f, bassComp = 1.0f;
+    float dG = 0.0f, dK = 0.0f;
+    int counter = 0;
     float inv1pG = 1.0f, G = 0.0f, G2 = 0.0f, G3 = 0.0f, G4 = 0.0f, D = 1.0f;
     double currentSampleRate = 44100.0;
 };
