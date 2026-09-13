@@ -278,6 +278,10 @@ void MainPanel::applyModRings(const float* mn, const float* mx, const float* lv)
     WTUI::applyModRing(shaperK, mn[16], mx[16], lv[16]);
     WTUI::applyModRing(rateK,   mn[17], mx[17], lv[17]);
     WTUI::applyModRing(bitK,    mn[18], mx[18], lv[18]);
+    // ★ Ver2.8: SUB Vol, OSC Detune, OSC Width
+    WTUI::applyModRing(subVolK, mn[45], mx[45], lv[45]);
+    WTUI::applyModRing(detuneK, mn[46], mx[46], lv[46]);
+    WTUI::applyModRing(widthK,  mn[47], mx[47], lv[47]);
 }
 
 // ==========================================================================
@@ -1939,6 +1943,19 @@ void FxPanel::drawFxVisual(juce::Graphics& g, int effectId, juce::Rectangle<int>
     }
 }
 
+void FxPanel::applyModRings(const float* mn, const float* mx, const float* lv)
+{
+    WTUI::applyModRing(choMixK,   mn[34], mx[34], lv[34]);
+    WTUI::applyModRing(choDepthK, mn[35], mx[35], lv[35]);
+    WTUI::applyModRing(dlyMixK,   mn[36], mx[36], lv[36]);
+    WTUI::applyModRing(dlyFbK,    mn[37], mx[37], lv[37]);
+    WTUI::applyModRing(revMixK,   mn[38], mx[38], lv[38]);
+    WTUI::applyModRing(revSizeK,  mn[39], mx[39], lv[39]);
+    WTUI::applyModRing(revDecayK, mn[40], mx[40], lv[40]);
+    WTUI::applyModRing(ampDriveK, mn[41], mx[41], lv[41]);
+    WTUI::applyModRing(ampMixK,   mn[42], mx[42], lv[42]);
+}
+
 // ==========================================================================
 // ColorPanel
 // ==========================================================================
@@ -2208,6 +2225,12 @@ void DynPanel::resized()
     sootheOn->setBounds(350, r3 + 6, 120, 26);
     placeRoutePair(sootheRoute, 486, r3 + 6, 62, 22, 4);
     soothePresetBtn.setBounds(350, r3 + 40, 120, 24);
+}
+
+void DynPanel::applyModRings(const float* mn, const float* mx, const float* lv)
+{
+    WTUI::applyModRing(ottDepthK,    mn[43], mx[43], lv[43]);
+    WTUI::applyModRing(sootheDepthK, mn[44], mx[44], lv[44]);
 }
 
 void ColorPanel::updateState(ColorIREngine::LearnState state, const juce::String& chordText, bool blinkFlag)

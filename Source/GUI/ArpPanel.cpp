@@ -378,3 +378,12 @@ void ArpPanel::mouseDrag(const juce::MouseEvent& e)
         }
     }
 }
+
+void ArpPanel::applyModRings(const float* mn, const float* mx, const float* lv)
+{
+    WTUI::applyModRing(gateK,       mn[30], mx[30], lv[30]);
+    WTUI::applyModRing(swingK,      mn[31], mx[31], lv[31]);
+    WTUI::applyModRing(euclidHitsK, mn[32], mx[32], lv[32]);
+    WTUI::applyModRing(rateHzK,     mn[33], mx[33], lv[33]);
+}
+

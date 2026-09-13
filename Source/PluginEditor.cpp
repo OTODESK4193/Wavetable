@@ -570,6 +570,9 @@ void WavetableAudioProcessorEditor::timerCallback()
     lfoPanel   .applyModRings(modMin, modMax, modLive);
     colorPanel .applyModRings(modMin, modMax, modLive);
     configPanel.applyModRings(modMin, modMax, modLive);
+    arpPanel   .applyModRings(modMin, modMax, modLive);
+    fxPanel    .applyModRings(modMin, modMax, modLive);
+    dynPanel   .applyModRings(modMin, modMax, modLive);
 
     // --- SOURCE 波形の更新 ---
     // ★ Ver2.5 (G2): ここは 512 点の Morph ワープ + Hermite 補間に加えて
@@ -603,7 +606,7 @@ void WavetableAudioProcessorEditor::paintContent(juce::Graphics& g)
 
     g.setColour(WTColors::textDim);
     g.setFont(juce::Font(juce::FontOptions(11.0f)));
-    g.drawText("OTODESK  |  Polyphonic Wavetable Synthesizer V1.1.0B015", 22, 40, 520, 14,
+    g.drawText("OTODESK  |  Polyphonic Wavetable Synthesizer V1.1.0B016", 22, 40, 520, 14,
                juce::Justification::centredLeft);
 
     // 現在のウェーブテーブル名

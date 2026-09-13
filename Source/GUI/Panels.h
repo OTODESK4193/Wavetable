@@ -343,6 +343,7 @@ public:
 
     void paint(juce::Graphics& g) override;
     void resized() override;
+    void applyModRings(const float* minD, const float* maxD, const float* live);
 
 private:
     // ★ WTPanel が既に juce::Timer を継承しているため、独自の Timer は継承せずフックを使う
@@ -446,6 +447,7 @@ public:
 
     void paint(juce::Graphics& g) override;
     void resized() override;
+    void applyModRings(const float* minD, const float* maxD, const float* live);
 
 private:
     void panelTimerTick() override;

@@ -30,6 +30,7 @@ public:
     void resized() override;
     void panelTimerTick() override;
     void refreshTheme() override;
+    void applyModRings(const float* minD, const float* maxD, const float* live);
 
     void setStepGetter(std::function<int()> getter) { stepGetter = std::move(getter); }
 

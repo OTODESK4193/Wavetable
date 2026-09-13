@@ -756,8 +756,12 @@ public:
         convEngineA.loadImpulseResponse(std::move(emptyA), 44100.0, juce::dsp::Convolution::Stereo::yes, juce::dsp::Convolution::Trim::no, juce::dsp::Convolution::Normalise::no);
         convEngineB.loadImpulseResponse(std::move(emptyB), 44100.0, juce::dsp::Convolution::Stereo::yes, juce::dsp::Convolution::Trim::no, juce::dsp::Convolution::Normalise::no);
 
-        preFilterL.setType(juce::dsp::StateVariableTPTFilterType::highpass); preFilterR.setType(juce::dsp::StateVariableTPTFilterType::highpass);
-        postFilterL.setType(juce::dsp::StateVariableTPTFilterType::highpass); postFilterR.setType(juce::dsp::StateVariableTPTFilterType::highpass);
+        preFilterL1.setType(juce::dsp::StateVariableTPTFilterType::highpass);
+        preFilterL2.setType(juce::dsp::StateVariableTPTFilterType::highpass);
+        preFilterR1.setType(juce::dsp::StateVariableTPTFilterType::highpass);
+        preFilterR2.setType(juce::dsp::StateVariableTPTFilterType::highpass);
+        postFilterL.setType(juce::dsp::StateVariableTPTFilterType::highpass);
+        postFilterR.setType(juce::dsp::StateVariableTPTFilterType::highpass);
     }
 
     ~ColorIREngine() {
@@ -770,12 +774,15 @@ public:
         currentSampleRate = std::max(1.0, sampleRate);
         juce::dsp::ProcessSpec spec{ currentSampleRate, (juce::uint32)samplesPerBlock, 2 };
         convEngineA.prepare(spec); convEngineB.prepare(spec);
-        preFilterL.prepare(spec); preFilterR.prepare(spec);
+        preFilterL1.prepare(spec); preFilterL2.prepare(spec);
+        preFilterR1.prepare(spec); preFilterR2.prepare(spec);
         postFilterL.prepare(spec); postFilterR.prepare(spec);
         ott.prepare(spec);
         soothe.prepare(sampleRate);
         sparkleArp.prepare(sampleRate);
-        wetBufferA.setSize(2, samplesPerBlock); wetBufferB.setSize(2, samplesPerBlock);
+        wetBufferA.setSize(2, samplesPerBlock);
+        wetBufferB.setSize(2, samplesPerBlock);
+        dryBuffer.setSize(2, samplesPerBlock);
     }
 
     LearnState getLearnState() const { return state.load(); }
@@ -917,8 +924,14 @@ public:
 
     void setParameters(float preCutoffHz, float postCutoffHz, float mixVal, float irVolDb)
     {
-        preFilterL.setCutoffFrequency(std::clamp(preCutoffHz, 20.0f, 2000.0f)); preFilterR.setCutoffFrequency(std::clamp(preCutoffHz, 20.0f, 2000.0f));
-        postFilterL.setCutoffFrequency(std::clamp(postCutoffHz, 20.0f, 2000.0f)); postFilterR.setCutoffFrequency(std::clamp(postCutoffHz, 20.0f, 2000.0f));
+        const float safePre = std::clamp(preCutoffHz, 20.0f, 2000.0f);
+        preFilterL1.setCutoffFrequency(safePre); preFilterL2.setCutoffFrequency(safePre);
+        preFilterR1.setCutoffFrequency(safePre); preFilterR2.setCutoffFrequency(safePre);
+        preFilterL1.setResonance(0.7071f); preFilterL2.setResonance(0.7071f);
+        preFilterR1.setResonance(0.7071f); preFilterR2.setResonance(0.7071f);
+
+        const float safePost = std::clamp(postCutoffHz, 20.0f, 2000.0f);
+        postFilterL.setCutoffFrequency(safePost); postFilterR.setCutoffFrequency(safePost);
         mix = std::clamp(mixVal, 0.0f, 1.0f);
         irVolumeLinear = juce::Decibels::decibelsToGain(irVolDb);
     }
@@ -929,14 +942,31 @@ public:
 
         const int numSamples = buffer.getNumSamples();
         if (wetBufferA.getNumSamples() < numSamples) {
-            wetBufferA.setSize(2, numSamples, false, false, true); wetBufferB.setSize(2, numSamples, false, false, true);
+            wetBufferA.setSize(2, numSamples, false, false, true);
+            wetBufferB.setSize(2, numSamples, false, false, true);
+            dryBuffer.setSize(2, numSamples, false, false, true);
         }
 
-        for (int ch = 0; ch < 2; ++ch) wetBufferA.copyFrom(ch, 0, buffer, ch, 0, numSamples);
+        auto* inL = buffer.getReadPointer(0);
+        auto* inR = buffer.getReadPointer(1);
+        auto* dryL = dryBuffer.getWritePointer(0);
+        auto* dryR = dryBuffer.getWritePointer(1);
+        auto* wAL = wetBufferA.getWritePointer(0);
+        auto* wAR = wetBufferA.getWritePointer(1);
 
-        auto* wAL = wetBufferA.getWritePointer(0); auto* wAR = wetBufferA.getWritePointer(1);
+        // ★ 24dB/oct (4次) 急峻ハイパスを入力（DryおよびWet両方）に適用
+        //   これにより、PreHPF を上げた際に元音の低域が確実に遮断され、
+        //   Wobble 等の強烈な低音によるコード感のマスキングを完全解消！
         for (int i = 0; i < numSamples; ++i) {
-            wAL[i] = preFilterL.processSample(0, wAL[i]); wAR[i] = preFilterR.processSample(1, wAR[i]);
+            float sL = preFilterL1.processSample(0, inL[i]);
+            sL = preFilterL2.processSample(0, sL);
+            float sR = preFilterR1.processSample(1, inR[i]);
+            sR = preFilterR2.processSample(1, sR);
+
+            dryL[i] = sL;
+            dryR[i] = sR;
+            wAL[i] = sL;
+            wAR[i] = sR;
         }
 
         for (int ch = 0; ch < 2; ++ch) wetBufferB.copyFrom(ch, 0, wetBufferA, ch, 0, numSamples);
@@ -962,23 +992,32 @@ public:
             wetBufferB.clear();
         }
 
-        auto* inL = buffer.getReadPointer(0); auto* inR = buffer.getReadPointer(1);
-        auto* outL = buffer.getWritePointer(0); auto* outR = buffer.getWritePointer(1);
-        auto* wBL = wetBufferB.getReadPointer(0); auto* wBR = wetBufferB.getReadPointer(1);
+        auto* outL = buffer.getWritePointer(0);
+        auto* outR = buffer.getWritePointer(1);
+        auto* wBL = wetBufferB.getReadPointer(0);
+        auto* wBR = wetBufferB.getReadPointer(1);
 
         float fadeInc = 1.0f / static_cast<float>(currentSampleRate * 0.05);
         for (int i = 0; i < numSamples; ++i) {
             if (fadeVolA < fadeTargetA) fadeVolA = std::min(fadeVolA + fadeInc, fadeTargetA); else if (fadeVolA > fadeTargetA) fadeVolA = std::max(fadeVolA - fadeInc, fadeTargetA);
             if (fadeVolB < fadeTargetB) fadeVolB = std::min(fadeVolB + fadeInc, fadeTargetB); else if (fadeVolB > fadeTargetB) fadeVolB = std::max(fadeVolB - fadeInc, fadeTargetB);
 
-            float currentWetL = std::tanh(wAL[i] * fadeVolA + wBL[i] * fadeVolB);
-            float currentWetR = std::tanh(wAR[i] * fadeVolA + wBR[i] * fadeVolB);
+            // ★ 和音共鳴の倍音ピークが潰れず鮮明に響くよう、適度なヘッドルームを確保しつつ
+            //   コードの存在感を高めるソフトサチュレーション
+            float rawL = (wAL[i] * fadeVolA + wBL[i] * fadeVolB) * 1.5f;
+            float rawR = (wAR[i] * fadeVolA + wBR[i] * fadeVolB) * 1.5f;
 
-            currentWetL = postFilterL.processSample(0, currentWetL); currentWetR = postFilterR.processSample(1, currentWetR);
+            float currentWetL = std::tanh(rawL * 0.75f) * 1.33f;
+            float currentWetR = std::tanh(rawR * 0.75f) * 1.33f;
 
-            currentWetL *= irVolumeLinear; currentWetR *= irVolumeLinear;
+            currentWetL = postFilterL.processSample(0, currentWetL);
+            currentWetR = postFilterR.processSample(1, currentWetR);
 
-            outL[i] = inL[i] * (1.0f - mix) + currentWetL * mix; outR[i] = inR[i] * (1.0f - mix) + currentWetR * mix;
+            currentWetL *= irVolumeLinear;
+            currentWetR *= irVolumeLinear;
+
+            outL[i] = dryL[i] * (1.0f - mix) + currentWetL * mix;
+            outR[i] = dryR[i] * (1.0f - mix) + currentWetR * mix;
         }
     }
 
@@ -1004,8 +1043,9 @@ private:
     juce::ThreadPool threadPool{ 1 };
     std::atomic<int> irGenJobId{ 0 };
 
-    juce::AudioBuffer<float> wetBufferA, wetBufferB;
-    juce::dsp::StateVariableTPTFilter<float> preFilterL, preFilterR, postFilterL, postFilterR;
+    juce::AudioBuffer<float> wetBufferA, wetBufferB, dryBuffer;
+    juce::dsp::StateVariableTPTFilter<float> preFilterL1, preFilterL2, preFilterR1, preFilterR2;
+    juce::dsp::StateVariableTPTFilter<float> postFilterL, postFilterR;
     OttMultiband ott;
     SootheResonance soothe;
     SparkleArp sparkleArp;
