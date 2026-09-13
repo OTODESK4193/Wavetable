@@ -714,9 +714,19 @@ void WavetableAudioProcessor::setStateInformation(const void* data, int sizeInBy
             if (customPath.startsWith("embedded://")) {
                 loadEmbeddedWavetable(customPath.substring(11));
                 ok = true;
-            } else if (juce::File(customPath).existsAsFile()) {
-                loadCustomWavetable(juce::File(customPath));
-                ok = true;
+            } else {
+                juce::String fn = juce::File(customPath).getFileName();
+                if (fn.containsIgnoreCase("Simple Formant"))    { loadEmbeddedWavetable("ESW_Digital_Simple_Formant.wav"); ok = true; }
+                else if (fn.containsIgnoreCase("Roar"))         { loadEmbeddedWavetable("ESW_Growl_Roar.wav"); ok = true; }
+                else if (fn.containsIgnoreCase("FM 13"))        { loadEmbeddedWavetable("FM_13.wav"); ok = true; }
+                else if (fn.containsIgnoreCase("D Saw"))        { loadEmbeddedWavetable("ESW_D_Saw.wav"); ok = true; }
+                else if (fn.containsIgnoreCase("Organ 01"))     { loadEmbeddedWavetable("ESW_Real_Organ_01.wav"); ok = true; }
+                else if (fn.containsIgnoreCase("Deep_Saw"))     { loadEmbeddedWavetable("Deep_Saw.wav"); ok = true; }
+                else if (fn.containsIgnoreCase("Digital_Bell")) { loadEmbeddedWavetable("Digital_Bell_03.wav"); ok = true; }
+                else if (juce::File(customPath).existsAsFile()) {
+                    loadCustomWavetable(juce::File(customPath));
+                    ok = true;
+                }
             }
 
             if (ok) {
@@ -860,6 +870,11 @@ void WavetableAudioProcessor::loadEmbeddedWavetable(const juce::String& name) {
     else if (name == "Electric_Guitar.wav") { resData = BinaryData::Electric_Guitar_wav; resSize = BinaryData::Electric_Guitar_wavSize; }
     else if (name == "Deep_Saw.wav") { resData = BinaryData::Deep_Saw_wav; resSize = BinaryData::Deep_Saw_wavSize; }
     else if (name == "Saw_Collection.wav") { resData = BinaryData::Saw_Collection_wav; resSize = BinaryData::Saw_Collection_wavSize; }
+    else if (name == "ESW_Digital_Simple_Formant.wav") { resData = BinaryData::ESW_Digital_Simple_Formant_wav; resSize = BinaryData::ESW_Digital_Simple_Formant_wavSize; }
+    else if (name == "ESW_Growl_Roar.wav") { resData = BinaryData::ESW_Growl_Roar_wav; resSize = BinaryData::ESW_Growl_Roar_wavSize; }
+    else if (name == "FM_13.wav") { resData = BinaryData::FM_13_wav; resSize = BinaryData::FM_13_wavSize; }
+    else if (name == "ESW_D_Saw.wav") { resData = BinaryData::ESW_D_Saw_wav; resSize = BinaryData::ESW_D_Saw_wavSize; }
+    else if (name == "ESW_Real_Organ_01.wav") { resData = BinaryData::ESW_Real_Organ_01_wav; resSize = BinaryData::ESW_Real_Organ_01_wavSize; }
 
     if (resData != nullptr && resSize > 0) {
         voiceManager.loadEmbeddedWavetable(resData, resSize);

@@ -108,7 +108,7 @@ public:
         prepareDrift();
         lastCalcFreq = -1.0f;
         lastPitchDecayTimeMs = -1.0f;  // ★ Ver2.5: exp キャッシュも無効化
-        lastPitchMultInput = std::numeric_limits<float>::quiet_NaN();
+        lastPitchMultInput = -999999.0f;
         recalculate();
     }
 
@@ -511,6 +511,12 @@ public:
     void setSubVolume(float vol) { subVolume = vol; }
     void setSubPitchOffset(float semitones) { subPitchOffset = semitones; }
 
+    // ★ P.Decay (ピッチエンベロープ) をノートオン時に確実にトリガー
+    void triggerPitchDecay() noexcept {
+        pitchEnvState = 1.0f;
+        lastPitchMultInput = -999999.0f; // キャッシュ強制更新
+    }
+
     void resetPhase() {
         // 黄金比（共役黄金比: (sqrt(5) - 1) / 2）
         // 低食い違い数列（Weyl sequence）により、円周 [0, 1) 上に最も均等に位相を決定論的分散
@@ -546,7 +552,7 @@ public:
             }
         }
         subPhase = 0.0f;
-        pitchEnvState = 1.0f;
+        triggerPitchDecay();
 
         for (int b = 0; b < MaxBlocks; ++b) {
             for (int i = 0; i < SimdWidth; ++i) {
@@ -1039,7 +1045,7 @@ public:
         outL = nextL; outR = nextR;
 
         if (subOn && subVolume > 1.0e-5f) {
-            // ★ P.Decay (ピッチエンベロープ) を SubOsc にも完全同期適用！
+            // ★ Sub Pitch: OSC の Pitch からは独立、M.Pitch (baseFreq に反映済み) の影響は受ける
             const float subPitchSemi = subPitchOffset + (pitchDecayAmt * pitchEnvState);
             const float subFreq = baseFreq * std::exp2(subPitchSemi * 0.0833333f);
             const float dt = juce::jlimit(0.00001f, 0.49f, subFreq / (float)sampleRate);
@@ -1149,7 +1155,7 @@ private:
 
     // ★ Ver2.5 CPU: 毎サンプルの exp / exp2 をスキップするためのキャッシュ
     float lastPitchDecayTimeMs = -1.0f;
-    float lastPitchMultInput = std::numeric_limits<float>::quiet_NaN();
+    float lastPitchMultInput = -999999.0f;
     float cachedPitchMult = 1.0f;
     // ★ Ver2.5 CPU: recalculate() 分割用。exp2(cents*p/1200) をここに保持する。
     std::array<float, MaxLanes> detuneRatio = { 0 };

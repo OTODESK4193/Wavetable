@@ -5998,6 +5998,11 @@ const char* getNamedResource (const char* resourceNameUTF8, int& numBytes)
         case 0x88b0e619:  numBytes = 524424; return Electric_Guitar_wav;
         case 0x67c97d43:  numBytes = 2097288; return Deep_Saw_wav;
         case 0x55b8f521:  numBytes = 90248; return Saw_Collection_wav;
+        case 0x189d4e80:  numBytes = 90248; return ESW_Digital_Simple_Formant_wav;
+        case 0x80e3def7:  numBytes = 2097288; return ESW_Growl_Roar_wav;
+        case 0xc179f5c7:  numBytes = 2089096; return FM_13_wav;
+        case 0xca856d25:  numBytes = 204936; return ESW_D_Saw_wav;
+        case 0xc123c147:  numBytes = 1138824; return ESW_Real_Organ_01_wav;
         default: break;
     }
 
@@ -6019,7 +6024,12 @@ const char* namedResourceList[] =
     "Digital_Bell_03_wav",
     "Electric_Guitar_wav",
     "Deep_Saw_wav",
-    "Saw_Collection_wav"
+    "Saw_Collection_wav",
+    "ESW_Digital_Simple_Formant_wav",
+    "ESW_Growl_Roar_wav",
+    "FM_13_wav",
+    "ESW_D_Saw_wav",
+    "ESW_Real_Organ_01_wav"
 };
 
 const char* originalFilenames[] =
@@ -6036,7 +6046,12 @@ const char* originalFilenames[] =
     "Digital_Bell_03.wav",
     "Electric_Guitar.wav",
     "Deep_Saw.wav",
-    "Saw_Collection.wav"
+    "Saw_Collection.wav",
+    "ESW_Digital_Simple_Formant.wav",
+    "ESW_Growl_Roar.wav",
+    "FM_13.wav",
+    "ESW_D_Saw.wav",
+    "ESW_Real_Organ_01.wav"
 };
 
 const char* getNamedResourceOriginalFilename (const char* resourceNameUTF8);

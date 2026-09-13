@@ -242,6 +242,7 @@ public:
                 oscillator.resetPhase();
                 vibPhase = 0.0f;
             }
+            oscillator.triggerPitchDecay(); // ★ ボイス再利用時やリリース中再トリガーでも確実にピッチエンベロープを発動！
 
             // 新規ノートオン時はパラメータのスムージングを現在のターゲット値に瞬時ジャンプさせ、アタックの遅れを防ぐ
             smoothedWtLevel.setCurrentAndTargetValue(p.pOscLevel->load(std::memory_order_relaxed));
@@ -476,6 +477,7 @@ public:
         bool  lfoSync_[3];
         float lfoAmt_[3], lfoAlpha_[3];
         bool  modOn_[3], lfoOn_[3];
+        float modAmt_[3]; // ★ Mod Env AMT ノブの値を反映
         float lfoSmooth_[3], lfoDelay_[3]; // ★ Ver2.4
         for (int m = 0; m < 3; ++m) {
             lfoWave_[m] = (int)p.pLfoWave[m]->load(std::memory_order_relaxed);
@@ -484,6 +486,7 @@ public:
             lfoAmt_[m]  = p.pLfoAmt[m]->load(std::memory_order_relaxed);
             lfoTrig_[m] = (int)p.pLfoTrig[m]->load(std::memory_order_relaxed);
             modOn_[m]   = p.pModOn[m]->load(std::memory_order_relaxed) > 0.5f;
+            modAmt_[m]  = (p.pModAmt[m] != nullptr) ? p.pModAmt[m]->load(std::memory_order_relaxed) : 1.0f;
             lfoOn_[m]   = p.pLfoOn[m]->load(std::memory_order_relaxed) > 0.5f;
             lfoSmooth_[m] = p.pLfoSmooth[m] != nullptr ? p.pLfoSmooth[m]->load(std::memory_order_relaxed) : 0.0f; // ★ Ver2.4
             lfoDelay_[m]  = p.pLfoDelay[m]  != nullptr ? p.pLfoDelay[m]->load(std::memory_order_relaxed)  : 0.0f; // ★ Ver2.4
@@ -753,9 +756,9 @@ public:
             //     MATRIX で未使用でも従来どおり必ず進める（1 本 1〜2ns と十分軽い）。
             float rawSources[kNumSources] = {
                 0.0f,
-                (modOn_[0] ? modEnvs[0].getNextSample() : 0.0f),
-                (modOn_[1] ? modEnvs[1].getNextSample() : 0.0f),
-                (modOn_[2] ? modEnvs[2].getNextSample() : 0.0f),
+                (modOn_[0] ? modEnvs[0].getNextSample() * modAmt_[0] : 0.0f),
+                (modOn_[1] ? modEnvs[1].getNextSample() * modAmt_[1] : 0.0f),
+                (modOn_[2] ? modEnvs[2].getNextSample() * modAmt_[2] : 0.0f),
                 lfoVal_[0],
                 lfoVal_[1],
                 lfoVal_[2],

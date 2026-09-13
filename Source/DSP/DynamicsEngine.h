@@ -399,8 +399,12 @@ public:
                 g = coef * g + (1.0f - coef) * target;
 
                 // --- 4) 逆相減算補正量の集計 ---
-                const float cut = 1.0f - g;
-                if (cut > 1.0e-4f)
+                // ★ TPT SVF のユニティゲイン Bell 型 Peaking EQ カット
+                // bp の中心ゲインは Q (= 1/R2) なので、R2 * bp の中心ゲインが厳密に 1.0 になる。
+                // (1.0f - g) * R2 * bp を原信号から引くことで、中心周波数が厳密に g 倍に減衰し、
+                // 両肩での位相回転によるコムフィルタ干渉・不自然なピーク強調（耳障りな強調）が完全に解消される！
+                const float cut = (1.0f - g) * R2;
+                if (cut > 1.0e-5f)
                 {
                     corrL += bandL[b] * cut;
                     corrR += bandR[b] * cut;

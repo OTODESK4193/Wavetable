@@ -139,6 +139,11 @@ juce_add_binary_data(WavetableFactoryTables
         Assets/Wavetables_Factory/Electric_Guitar.wav
         Assets/Wavetables_Factory/Deep_Saw.wav
         Assets/Wavetables_Factory/Saw_Collection.wav
+        Assets/Wavetables_Factory/ESW_Digital_Simple_Formant.wav
+        Assets/Wavetables_Factory/ESW_Growl_Roar.wav
+        Assets/Wavetables_Factory/FM_13.wav
+        Assets/Wavetables_Factory/ESW_D_Saw.wav
+        Assets/Wavetables_Factory/ESW_Real_Organ_01.wav
 )
 
 juce_generate_juce_header(Wavetable)
