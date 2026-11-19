@@ -165,8 +165,8 @@ public:
             }
 
             auto applyComplexModesDisplay = [&](int m, float a, float s) {
-                if (m == 10) applyComplexHarmStretch(dWS.data(), dnB, a, s, 0);
-                else if (m == 16) applyHarmShift(dWS.data(), dnB, a, s, 0);
+                if (m == 10) applyComplexHarmStretch(dWS.data(), dnB, a, s);
+                else if (m == 16) applyHarmShift(dWS.data(), dnB, a, s);
                 else if (m == 18) applyComplexSpecMirror(dWS.data(), dnB, a, s);
             };
             applyComplexModesDisplay(mA, aA, sA);
@@ -254,116 +254,58 @@ private:
     void processSTFTFrame(int mA, float aA, float sA, int mB, float aB, float sB, int mC, float aC, float sC)
     {
         const int readPos = (fifoWritePos - (int)fftSize + fifoSize) & fifoMask;
-        // ★ 重大バグ修正: 出力書き込み位置を readPos (fifoWritePos - 2048) ではなく
-        //   (fifoWritePos - hopSize) にすることで、リングバッファ1周待ち(4096サンプル=92.9ms遅延)を解消し、
-        //   理論最小の 2048サンプル(46.4ms) へレイテンシを半減！
-        const int outWritePos = (fifoWritePos - hopSize + fifoSize) & fifoMask;
-        stftFrameParity ^= 1;
+        // ★ 正しい COLA 出力書き込み位置は現在の fifoWritePos（未来方向の [fifoWritePos, fifoWritePos + fftSize)）。
+        //   ・今回フレームの前半 [0..1023] が前回フレームの後半 [1024..2047] と [fifoWritePos .. fifoWritePos+1023] で重なり、
+        //     直後の process() ループで即座に読み出される（sin^2 + cos^2 = 1 の完全再構成）。
+        //   ・今回フレームの後半 [1024..2047] は [fifoWritePos+1024 .. fifoWritePos+2047] に書かれ、1024サンプル後の次回フレーム前半と重なる。
+        const int outWritePos = fifoWritePos & fifoMask;
 
-        float stereoDiff = 0.0f;
         for (size_t i = 0; i < fftSize; ++i)
         {
             const size_t idx = (size_t)((readPos + (int)i) & fifoMask);
-            const float inL = inputFifoL[idx];
-            const float inR = inputFifoR[idx];
-            stereoDiff = juce::jmax(stereoDiff, std::abs(inL - inR));
-            fftWorkspaceL[i] = inL * sineWindow[i];
-            fftWorkspaceR[i] = inR * sineWindow[i];
+            fftWorkspaceL[i] = inputFifoL[idx] * sineWindow[i];
+            fftWorkspaceR[i] = inputFifoR[idx] * sineWindow[i];
         }
-        const bool isMono = (stereoDiff <= 1.0e-7f);
+        for (size_t i = fftSize; i < fftSize * 2; ++i) { fftWorkspaceL[i] = 0.0f; fftWorkspaceR[i] = 0.0f; }
 
-        for (size_t i = fftSize; i < fftSize * 2; ++i) fftWorkspaceL[i] = 0.0f;
         forwardFFT.performRealOnlyForwardTransform(fftWorkspaceL.data());
+        forwardFFT.performRealOnlyForwardTransform(fftWorkspaceR.data());
 
-        if (!isMono)
+        // ★ 位相は一切求めない。振幅のみ sqrt で取り出す。
+        for (size_t k = 1; k < nBins; ++k)
         {
-            for (size_t i = fftSize; i < fftSize * 2; ++i) fftWorkspaceR[i] = 0.0f;
-            forwardFFT.performRealOnlyForwardTransform(fftWorkspaceR.data());
+            const float reL = fftWorkspaceL[k * 2], imL = fftWorkspaceL[k * 2 + 1];
+            const float reR = fftWorkspaceR[k * 2], imR = fftWorkspaceR[k * 2 + 1];
+            srcL[k] = magL[k] = std::sqrt(reL * reL + imL * imL);
+            srcR[k] = magR[k] = std::sqrt(reR * reR + imR * imR);
         }
 
-        const bool actA = isSpectralMode(mA) && (std::abs(aA) > 0.0005f);
-        const bool actB = isSpectralMode(mB) && (std::abs(aB) > 0.0005f);
-        const bool actC = isSpectralMode(mC) && (std::abs(aC) > 0.0005f);
+        if (isSpectralMode(mA)) { applyMorph(magL.data(), tempMag.data(), 0, mA, aA, sA, nBins); applyMorph(magR.data(), tempMag.data(), 1, mA, aA, sA, nBins); }
+        if (isSpectralMode(mB)) { applyMorph(magL.data(), tempMag.data(), 0, mB, aB, sB, nBins); applyMorph(magR.data(), tempMag.data(), 1, mB, aB, sB, nBins); }
+        if (isSpectralMode(mC)) { applyMorph(magL.data(), tempMag.data(), 0, mC, aC, sC, nBins); applyMorph(magR.data(), tempMag.data(), 1, mC, aC, sC, nBins); }
 
-        const bool needMag = (actA && isMagDependentMode(mA))
-                          || (actB && isMagDependentMode(mB))
-                          || (actC && isMagDependentMode(mC));
-
-        const bool hasPureGain = (actA && isPureGainFilterMode(mA))
-                              || (actB && isPureGainFilterMode(mB))
-                              || (actC && isPureGainFilterMode(mC));
-
-        if (!needMag)
+        // ★ 複素数へ直接ゲインを掛ける（位相は完全に保存される、除算保護クランプ付き）
+        for (size_t k = 1; k < nBins; ++k)
         {
-            // ★ 超高速パス: 入力振幅に依存しないモードのみのとき、sqrt と除算を完全スキップし L/R 共通ゲインを1回だけ計算
-            if (hasPureGain)
-            {
-                magL.fill(1.0f);
-                if (actA && isPureGainFilterMode(mA)) applyMorph(magL.data(), tempMag.data(), 0, mA, aA, sA, nBins);
-                if (actB && isPureGainFilterMode(mB)) applyMorph(magL.data(), tempMag.data(), 0, mB, aB, sB, nBins);
-                if (actC && isPureGainFilterMode(mC)) applyMorph(magL.data(), tempMag.data(), 0, mC, aC, sC, nBins);
-
-                for (size_t k = 1; k < nBins; ++k)
-                {
-                    const float g = juce::jlimit(0.0f, 16.0f, magL[k]);
-                    fftWorkspaceL[k * 2] *= g; fftWorkspaceL[k * 2 + 1] *= g;
-                    if (!isMono) { fftWorkspaceR[k * 2] *= g; fftWorkspaceR[k * 2 + 1] *= g; }
-                }
-            }
-        }
-        else
-        {
-            for (size_t k = 1; k < nBins; ++k)
-            {
-                const float reL = fftWorkspaceL[k * 2], imL = fftWorkspaceL[k * 2 + 1];
-                srcL[k] = magL[k] = std::sqrt(reL * reL + imL * imL);
-            }
-            if (!isMono)
-            {
-                for (size_t k = 1; k < nBins; ++k)
-                {
-                    const float reR = fftWorkspaceR[k * 2], imR = fftWorkspaceR[k * 2 + 1];
-                    srcR[k] = magR[k] = std::sqrt(reR * reR + imR * imR);
-                }
-            }
-
-            auto runMorphSlot = [&](int m, float a, float s, bool act) {
-                if (!act) return;
-                applyMorph(magL.data(), tempMag.data(), 0, m, a, s, nBins);
-                if (!isMono)
-                    applyMorph(magR.data(), tempMag.data(), 1, m, a, s, nBins);
-            };
-            runMorphSlot(mA, aA, sA, actA);
-            runMorphSlot(mB, aB, sB, actB);
-            runMorphSlot(mC, aC, sC, actC);
-
-            for (size_t k = 1; k < nBins; ++k)
-            {
-                const float gL = (srcL[k] > 1.0e-7f) ? juce::jlimit(0.0f, 16.0f, magL[k] / srcL[k]) : 0.0f;
-                fftWorkspaceL[k * 2] *= gL; fftWorkspaceL[k * 2 + 1] *= gL;
-            }
-            if (!isMono)
-            {
-                for (size_t k = 1; k < nBins; ++k)
-                {
-                    const float gR = (srcR[k] > 1.0e-7f) ? juce::jlimit(0.0f, 16.0f, magR[k] / srcR[k]) : 0.0f;
-                    fftWorkspaceR[k * 2] *= gR; fftWorkspaceR[k * 2 + 1] *= gR;
-                }
-            }
+            const float gL = (srcL[k] > 1.0e-7f) ? juce::jlimit(0.0f, 16.0f, magL[k] / srcL[k]) : 0.0f;
+            const float gR = (srcR[k] > 1.0e-7f) ? juce::jlimit(0.0f, 16.0f, magR[k] / srcR[k]) : 0.0f;
+            fftWorkspaceL[k * 2] *= gL; fftWorkspaceL[k * 2 + 1] *= gL;
+            fftWorkspaceR[k * 2] *= gR; fftWorkspaceR[k * 2 + 1] *= gR;
         }
 
+        // ★ 複素スペクトル直接転送モード (10: Harm Stretch, 16: Harm Shift, 18: Spec Mirror)
         auto applyComplexModes = [&](int m, float a, float s) {
             if (m == 10) {
-                applyComplexHarmStretch(fftWorkspaceL.data(), nBins, a, s, stftFrameParity);
-                if (!isMono) applyComplexHarmStretch(fftWorkspaceR.data(), nBins, a, s, stftFrameParity);
+                applyComplexHarmStretch(fftWorkspaceL.data(), nBins, a, s);
+                applyComplexHarmStretch(fftWorkspaceR.data(), nBins, a, s);
             }
             else if (m == 16) {
-                applyHarmShift(fftWorkspaceL.data(), nBins, a, s, stftFrameParity);
-                if (!isMono) applyHarmShift(fftWorkspaceR.data(), nBins, a, s, stftFrameParity);
+                applyHarmShift(fftWorkspaceL.data(), nBins, a, s);
+                applyHarmShift(fftWorkspaceR.data(), nBins, a, s);
             }
             else if (m == 18) {
                 applyComplexSpecMirror(fftWorkspaceL.data(), nBins, a, s);
-                if (!isMono) applyComplexSpecMirror(fftWorkspaceR.data(), nBins, a, s);
+                applyComplexSpecMirror(fftWorkspaceR.data(), nBins, a, s);
             }
         };
         applyComplexModes(mA, aA, sA);
@@ -371,27 +313,13 @@ private:
         applyComplexModes(mC, aC, sC);
 
         inverseFFT.performRealOnlyInverseTransform(fftWorkspaceL.data());
-        if (!isMono)
+        inverseFFT.performRealOnlyInverseTransform(fftWorkspaceR.data());
+
+        for (size_t i = 0; i < fftSize; ++i)
         {
-            inverseFFT.performRealOnlyInverseTransform(fftWorkspaceR.data());
-            for (size_t i = 0; i < fftSize; ++i)
-            {
-                const size_t wIdx = (size_t)((outWritePos + (int)i) & fifoMask);
-                outputFifoL[wIdx] += fftWorkspaceL[i] * sineWindow[i] * gainCorrection;
-                outputFifoR[wIdx] += fftWorkspaceR[i] * sineWindow[i] * gainCorrection;
-            }
-        }
-        else
-        {
-            formGain[1] = formGain[0];
-            blurHeld[1] = blurHeld[0];
-            for (size_t i = 0; i < fftSize; ++i)
-            {
-                const size_t wIdx = (size_t)((outWritePos + (int)i) & fifoMask);
-                const float outVal = fftWorkspaceL[i] * sineWindow[i] * gainCorrection;
-                outputFifoL[wIdx] += outVal;
-                outputFifoR[wIdx] += outVal;
-            }
+            const size_t wIdx = (size_t)((outWritePos + (int)i) & fifoMask);
+            outputFifoL[wIdx] += fftWorkspaceL[i] * sineWindow[i] * gainCorrection;
+            outputFifoR[wIdx] += fftWorkspaceR[i] * sineWindow[i] * gainCorrection;
         }
     }
 
@@ -567,18 +495,19 @@ private:
         {
             // ------------------------------------------------------------
             // ★ Mode 12: Form Scale: スペクトル包絡の伸縮とフォルマントQ制御
-            //   減衰下限を 0.02 (-34dB)、上限を 8.0 (+18dB) に拡張し、元のフォルマント残留を解消
+            //   ・増幅上限を 4.0 (+12dB) に抑え、時間平滑 (smooth = 0.65) とフロア保護でフレーム間のチリチリノイズを完全防止
+            //   ・減衰下限を 0.05 (-26dB) にすることで元のフォルマントの居座りを解消
             // ------------------------------------------------------------
             const float scale = std::exp2(amt);
             const float shiftNorm = (-shift + 1.0f) * 0.5f;
             const int rad = juce::jlimit(2, (int)nB / 8,
-                              (int)((float)nB * (0.008f + shiftNorm * 0.047f)));
+                              (int)((float)nB * (0.010f + shiftNorm * 0.045f)));
 
             prefix[0] = 0.0f;
             for (size_t k = 0; k < nB; ++k) prefix[k + 1] = prefix[k] + mag[k];
 
             const float meanMag = prefix[nB] * invNB;
-            const float floorEnv = juce::jmax(1.0e-7f, meanMag * 0.015f);
+            const float floorEnv = juce::jmax(1.0e-7f, meanMag * 0.025f);
 
             auto envAt = [&](int c)
             {
@@ -591,8 +520,7 @@ private:
 
             const float invScale = 1.0f / scale;
             const bool  useSmoothing = (ch == 0 || ch == 1);
-            constexpr float smooth = 0.55f;
-            const float peakBoost = (shift > 0.0f) ? (1.0f + shift * 0.6f) : 1.0f;
+            constexpr float smooth = 0.65f;
 
             for (size_t k = 1; k < nB; ++k)
             {
@@ -606,8 +534,7 @@ private:
                 }
 
                 const float oldEnv = juce::jmax(floorEnv, tMag[k]);
-                float ratio = (newEnv / oldEnv) * peakBoost;
-                float g = juce::jlimit(0.02f, 8.0f, ratio);
+                float g = juce::jlimit(0.05f, 4.0f, juce::jmax(newEnv, floorEnv * 0.05f) / oldEnv);
 
                 if (useSmoothing)
                 {
@@ -621,48 +548,53 @@ private:
         else if (mode == 13)
         {
             // ------------------------------------------------------------
-            // ★ Mode 13: Spec Blur: 周波数方向スミア（定Q移動平均）＋ 時間方向ホールド
-            //   ch == 2（GUI波形表示）でも定常音でも周波数スミアが動作するように刷新
+            // ★ Mode 13: Spec Blur
+            //   ・STFT側 (ch == 0, 1): サイドローブの谷間ビンを過大ブーストしてチリチリ音が出ないよう、
+            //     純粋な時間方向ホールド + 緩やかな上限保護で滑らかにフリーズ/パッド化。
+            //   ・GUI表示側 (ch == 2): 単一サイクル上で定Q周波数ブラーを計算し、ノブ操作を波形表示へ反映。
             // ------------------------------------------------------------
             const float a = juce::jlimit(0.0f, 1.0f, std::abs(amt));
             if (a < 0.001f) return;
 
-            prefix[0] = 0.0f;
-            for (size_t k = 0; k < nB; ++k) prefix[k + 1] = prefix[k] + mag[k];
-
-            const float maxRadScale = 0.015f + a * 0.10f;
-            for (size_t k = 1; k < nB; ++k)
+            if (ch == 0 || ch == 1)
             {
-                const int rad = juce::jlimit(1, (int)nB / 6, (int)((float)k * maxRadScale + 1.0f));
-                const int lo = juce::jlimit(1, (int)nB - 1, (int)k - rad);
-                const int hi = juce::jlimit(1, (int)nB - 1, (int)k + rad);
-                tMag[k] = (prefix[(size_t)hi + 1] - prefix[(size_t)lo]) / (float)(hi - lo + 1);
-            }
+                const float decay = 0.55f + a * 0.445f; // 0.55 .. 0.995
+                auto& held = blurHeld[(size_t)ch];
 
-            const bool hasTimeState = (ch == 0 || ch == 1);
-            const float decay = 0.55f + a * 0.445f;
-
-            for (size_t k = 1; k < nB; ++k)
-            {
-                const float t = (float)k * invNB;
-                const float bandW = juce::jlimit(0.0f, 1.0f, 1.0f + shift * (2.0f * t - 1.0f));
-                const float w = a * bandW;
-
-                float target = (amt >= 0.0f)
-                    ? tMag[k]
-                    : juce::jmax(mag[k], tMag[k] * 1.35f);
-
-                if (hasTimeState)
+                for (size_t k = 1; k < nB; ++k)
                 {
-                    auto& held = blurHeld[(size_t)ch];
-                    float h = held[k] * decay;
-                    const float inVal = mag[k] * (1.0f - 0.5f * a) + target * (0.5f * a);
-                    if (inVal > h) h = inVal;
-                    held[k] = h;
-                    target = target * 0.35f + h * 0.65f;
-                }
+                    const float t = (float)k * invNB;
+                    const float w = a * juce::jlimit(0.0f, 1.0f, 1.0f + shift * (2.0f * t - 1.0f));
 
-                mag[k] = mag[k] * (1.0f - w) + target * w;
+                    float h = held[k] * decay;
+                    if (mag[k] > h) h = mag[k];
+                    held[k] = h;
+
+                    // 現在のビン振幅が極小（サイドローブの谷）のときに最大16倍ブーストされてチリチリ鳴るのを防ぐ上限保護
+                    const float safeH = juce::jmin(h, mag[k] * 4.0f);
+                    mag[k] = mag[k] * (1.0f - w) + safeH * w;
+                }
+            }
+            else
+            {
+                // 表示用 (ch == 2): 単一サイクル倍音列に対する定Q移動平均ブラー
+                prefix[0] = 0.0f;
+                for (size_t k = 0; k < nB; ++k) prefix[k + 1] = prefix[k] + mag[k];
+
+                const float maxRadScale = 0.02f + a * 0.12f;
+                for (size_t k = 1; k < nB; ++k)
+                {
+                    const int rad = juce::jlimit(1, (int)nB / 6, (int)((float)k * maxRadScale + 1.0f));
+                    const int lo = juce::jlimit(1, (int)nB - 1, (int)k - rad);
+                    const int hi = juce::jlimit(1, (int)nB - 1, (int)k + rad);
+                    tMag[k] = (prefix[(size_t)hi + 1] - prefix[(size_t)lo]) / (float)(hi - lo + 1);
+                }
+                for (size_t k = 1; k < nB; ++k)
+                {
+                    const float t = (float)k * invNB;
+                    const float w = a * juce::jlimit(0.0f, 1.0f, 1.0f + shift * (2.0f * t - 1.0f));
+                    mag[k] = mag[k] * (1.0f - w) + tMag[k] * w;
+                }
             }
         }
         else if (mode == 17)
@@ -727,62 +659,45 @@ private:
     }
 
     // ==========================================================================
-    // ★ Mode 16: Harm Shift（連続浮動小数点シフト＋窓中心位相＆ホップパリティ整合）
+    // ★ Mode 16: Harm Shift（偶数ビン量子化により 50% 重なり STFT での位相反転・ザラつきを完全防止）
     // ==========================================================================
-    void applyHarmShift(float* ws, size_t nB, float amt, float shift, int stftParity = 0)
+    void applyHarmShift(float* ws, size_t nB, float amt, float shift)
     {
-        const float clampedAmt = juce::jlimit(-1.0f, 1.0f, amt);
-        if (std::abs(clampedAmt) < 0.001f) return;
-
-        const float dFloat = clampedAmt * (float)nB * 0.05f;
-        if (std::abs(dFloat) < 0.01f) return;
+        int d = juce::roundToInt(juce::jlimit(-1.0f, 1.0f, amt) * (float)nB * 0.06f);
+        d &= ~1; // ★ hop = fftSize/2 の STFT でフレーム間位相回転 pi*d を 2*pi の整数倍に揃え、ザラつきを根絶
+        if (d == 0) return;
 
         const int top = (int)nB;
         const float uShift = juce::jlimit(0.0f, 1.0f, (shift + 1.0f) * 0.5f);
-        const int pivot = juce::jlimit(1, top / 4, 1 + (int)(uShift * uShift * (float)nB * 0.08f));
-        const float fPivot = (float)pivot;
+        const int pivot = juce::jlimit(1, top / 4, 1 + (int)(uShift * uShift * (float)nB * 0.12f));
 
-        for (int k = 0; k < top * 2; ++k) tempWS[(size_t)k] = 0.0f;
-        for (int k = 1; k < pivot; ++k)
+        if (d > 0)
         {
-            tempWS[(size_t)(k * 2)]     = ws[k * 2];
-            tempWS[(size_t)(k * 2 + 1)] = ws[k * 2 + 1];
-        }
-
-        for (int k = pivot; k < top; ++k)
-        {
-            const float src = (float)k - dFloat;
-            if (src >= fPivot && src < (float)(top - 1))
+            for (int k = top - 1; k >= pivot; --k)
             {
-                const int k0 = (int)src;
-                const float f = src - (float)k0;
-                const int dom = (f < 0.5f) ? k0 : (k0 + 1);
-                const float s = (((k ^ k0) ^ (stftParity & (k ^ dom))) & 1) ? -1.0f : 1.0f;
-
-                tempWS[(size_t)(k * 2)]     = (ws[k0 * 2]     * (1.0f - f) - ws[(k0 + 1) * 2]     * f) * s;
-                tempWS[(size_t)(k * 2 + 1)] = (ws[k0 * 2 + 1] * (1.0f - f) - ws[(k0 + 1) * 2 + 1] * f) * s;
-            }
-            else if (src >= fPivot - 1.0f && src < fPivot && pivot < top)
-            {
-                const float f = src - (fPivot - 1.0f);
-                const float s = (((k ^ pivot) ^ (stftParity & (k ^ pivot))) & 1) ? -1.0f : 1.0f;
-                tempWS[(size_t)(k * 2)]     = ws[pivot * 2]     * f * s;
-                tempWS[(size_t)(k * 2 + 1)] = ws[pivot * 2 + 1] * f * s;
+                const int src = k - d;
+                if (src >= pivot) { ws[k * 2] = ws[src * 2]; ws[k * 2 + 1] = ws[src * 2 + 1]; }
+                else              { ws[k * 2] = 0.0f;        ws[k * 2 + 1] = 0.0f; }
             }
         }
-
-        for (int k = pivot; k < top; ++k)
+        else
         {
-            ws[k * 2]     = tempWS[(size_t)(k * 2)];
-            ws[k * 2 + 1] = tempWS[(size_t)(k * 2 + 1)];
+            const int ad = -d;
+            for (int k = pivot; k < top; ++k)
+            {
+                const int src = k + ad;
+                if (src < top) { ws[k * 2] = ws[src * 2]; ws[k * 2 + 1] = ws[src * 2 + 1]; }
+                else           { ws[k * 2] = 0.0f;        ws[k * 2 + 1] = 0.0f; }
+            }
         }
     }
 
     // ★ Mode 10: 複素スペクトル直接転送による Harmonic Stretch
-    //   1) amt > 0: 有理分散関数により std::pow / std::sqrt を完全ゼロ化（約40倍高速化）
-    //   2) amt < 0: 低域ピボット＋順写像 (Forward Scatter) で低域消失バグと奇数倍音スキップを根絶
-    //   3) ドライ音との二重ミックス濁りを撤廃し、窓中心位相補間＋ホップパリティ補正で位相整合
-    void applyComplexHarmStretch(float* ws, size_t nB, float amt, float shift, int stftParity = 0)
+    //   ・k0 と k0+1 のうち出力ビン k と同じ偶奇（移動距離 k - dom が必ず偶数）のビンの位相を優先採用することで、
+    //     50% オーバーラップ STFT におけるフレーム間位相反転（ジリジリ・ザラつきノイズ）を根絶！
+    //   ・amt > 0: 有理分散関数により毎ビンの std::pow を完全ゼロ化
+    //   ・amt < 0: 低域ピボットにより 5.5kHz 以下消失バグを解消
+    void applyComplexHarmStretch(float* ws, size_t nB, float amt, float shift)
     {
         const float a = juce::jlimit(0.0f, 1.0f, std::abs(amt));
         if (a < 0.001f) return;
@@ -791,36 +706,50 @@ private:
         const float top = (float)(nB - 1);
         const float uShift = juce::jlimit(0.0f, 1.0f, (shift + 1.0f) * 0.5f);
 
+        for (size_t k = 1; k < nB; ++k)
+        {
+            const float re = ws[k * 2], im = ws[k * 2 + 1];
+            tempMag[k] = std::sqrt(re * re + im * im);
+        }
+
+        auto transferEvenPhase = [&](size_t k, float src) noexcept
+        {
+            if (src < 1.0f || src >= top) return;
+            const int k0 = (int)src;
+            const int k1 = k0 + 1;
+            const float f = src - (float)k0;
+            const float mag0 = tempMag[(size_t)k0];
+            const float mag1 = tempMag[(size_t)k1];
+            const float interpMag = mag0 * (1.0f - f) + mag1 * f;
+
+            // k0 と k1 は連続する2整数なので、必ず片方は出力ビン k と同じ偶奇（移動距離が偶数＝STFT位相回転差 0 mod 2pi）を持つ
+            const int evenDom = ((((int)k ^ k0) & 1) == 0) ? k0 : k1;
+            const int oddDom  = (evenDom == k0) ? k1 : k0;
+            const float evenMag = (evenDom == k0) ? mag0 : mag1;
+            const float oddMag  = (evenDom == k0) ? mag1 : mag0;
+
+            // 同パリティ側に有効な振幅があればそちらの位相を使い、フレーム間位相反転ノイズを完全防止
+            const int dom = (evenMag >= oddMag * 0.2f && evenMag > 1.0e-7f) ? evenDom : oddDom;
+            const float domMag = (dom == k0) ? mag0 : mag1;
+            if (domMag > 1.0e-7f)
+            {
+                const float sc = interpMag / domMag;
+                tempWS[k * 2]     = ws[dom * 2]     * sc;
+                tempWS[k * 2 + 1] = ws[dom * 2 + 1] * sc;
+            }
+        };
+
         if (amt < 0.0f)
         {
             const float str = std::exp2(juce::jlimit(-1.0f, 0.0f, amt)); // 0.5 .. 1.0
             const float pivot = 1.0f + uShift * uShift * (float)nB * 0.08f;
-            const float gain = 0.75f + 0.25f * str;
+            const float inv = 1.0f / str;
 
             for (size_t k = 1; k < nB; ++k)
             {
                 const float fk = (float)k;
-                const float dst = (fk <= pivot) ? fk : (pivot + (fk - pivot) * str);
-                if (dst >= 1.0f && dst < top)
-                {
-                    const int d0 = (int)dst;
-                    const float f = dst - (float)d0;
-                    const int dDom = (f < 0.5f) ? d0 : (d0 + 1);
-                    const float s0 = ((((int)k ^ d0) ^ (stftParity & ((int)k ^ dDom))) & 1) ? -1.0f : 1.0f;
-                    const float s1 = -s0;
-
-                    const float g = (fk <= pivot) ? 1.0f : gain;
-                    const float re = ws[k * 2]     * g;
-                    const float im = ws[k * 2 + 1] * g;
-
-                    const float w0 = (1.0f - f) * s0;
-                    const float w1 = f * s1;
-
-                    tempWS[(size_t)(d0 * 2)]         += re * w0;
-                    tempWS[(size_t)(d0 * 2 + 1)]     += im * w0;
-                    tempWS[(size_t)((d0 + 1) * 2)]     += re * w1;
-                    tempWS[(size_t)((d0 + 1) * 2 + 1)] += im * w1;
-                }
+                const float src = (fk <= pivot) ? fk : (pivot + (fk - pivot) * inv);
+                transferEvenPhase(k, src);
             }
         }
         else
@@ -833,38 +762,31 @@ private:
             {
                 const float d = (float)k - 1.0f;
                 const float src = 1.0f + (d * (d + kc)) / (d * onePlusS + kc);
-
-                if (src >= 1.0f && src < top)
-                {
-                    const int k0 = (int)src;
-                    const float f = src - (float)k0;
-                    const int dom = (f < 0.5f) ? k0 : (k0 + 1);
-                    const float s = ((((int)k ^ k0) ^ (stftParity & ((int)k ^ dom))) & 1) ? -1.0f : 1.0f;
-
-                    tempWS[k * 2]     = (ws[k0 * 2]     * (1.0f - f) - ws[(k0 + 1) * 2]     * f) * s;
-                    tempWS[k * 2 + 1] = (ws[k0 * 2 + 1] * (1.0f - f) - ws[(k0 + 1) * 2 + 1] * f) * s;
-                }
+                transferEvenPhase(k, src);
             }
         }
 
         for (size_t k = 1; k < nB; ++k)
         {
-            ws[k * 2]     = tempWS[k * 2];
-            ws[k * 2 + 1] = tempWS[k * 2 + 1];
+            ws[k * 2]     = ws[k * 2]     * (1.0f - a) + tempWS[k * 2]     * a;
+            ws[k * 2 + 1] = ws[k * 2 + 1] * (1.0f - a) + tempWS[k * 2 + 1] * a;
         }
     }
 
     // ★ Mode 18: 複素スペクトル直接転送による Spec Mirror
-    //   1) 整数ピボット補間により移動距離 d = 2*(k - P) を常に偶数ビンに保ち、STFTフレーム間位相反転を根絶
-    //   2) 毎ビン2回の std::sqrt と除算を完全にゼロ化
-    //   3) amt > 0: 基音(k <= pivot)を保持したまま高域へカレイドスコープ鏡面反射を展開
-    //      amt < 0: ピボットを中心に低域と高域を対称反転
+    //   ・整数ピボット P による鏡面反射距離 2*(k - P) は常に偶数ビン（STFTフレーム間位相反転ゼロ）
+    //   ・2つの異なるビンの複素数を直接足し算することによる位相干渉を排除し、振幅補間＋偶数距離ビンの位相保持に統一
     void applyComplexSpecMirror(float* ws, size_t nB, float amt, float shift)
     {
         const float a = juce::jlimit(0.0f, 1.0f, std::abs(amt));
         if (a < 0.001f) return;
 
         for (size_t i = 0; i < nB * 2; ++i) tempWS[i] = 0.0f;
+        for (size_t k = 1; k < nB; ++k)
+        {
+            const float re = ws[k * 2], im = ws[k * 2 + 1];
+            tempMag[k] = std::sqrt(re * re + im * im);
+        }
 
         const int maxB = (int)nB - 1;
         const float pivotF = juce::jlimit(2.0f, (float)(maxB / 2),
@@ -897,9 +819,18 @@ private:
                 {
                     const int src0 = reflectKaleidoscope(k, p0);
                     const int src1 = reflectKaleidoscope(k, p1);
+                    const float mag0 = tempMag[(size_t)src0];
+                    const float mag1 = tempMag[(size_t)src1];
                     const float atten = 1.0f / (1.0f + (float)(k - p0) / (float)juce::jmax(4, p0 * 2));
-                    tempWS[k * 2]     = (ws[src0 * 2]     * (1.0f - pf) + ws[src1 * 2]     * pf) * atten;
-                    tempWS[k * 2 + 1] = (ws[src0 * 2 + 1] * (1.0f - pf) + ws[src1 * 2 + 1] * pf) * atten;
+                    const float interpMag = (mag0 * (1.0f - pf) + mag1 * pf) * atten;
+                    const int dom = (pf < 0.5f) ? src0 : src1;
+                    const float domMag = (dom == src0) ? mag0 : mag1;
+                    if (domMag > 1.0e-7f)
+                    {
+                        const float sc = interpMag / domMag;
+                        tempWS[k * 2]     = ws[dom * 2]     * sc;
+                        tempWS[k * 2 + 1] = ws[dom * 2 + 1] * sc;
+                    }
                 }
             }
         }
@@ -909,19 +840,17 @@ private:
             {
                 const int src0 = 2 * p0 - k;
                 const int src1 = 2 * p1 - k;
-                float re = 0.0f, im = 0.0f;
-                if (src0 >= 1 && src0 <= maxB)
+                const float mag0 = (src0 >= 1 && src0 <= maxB) ? tempMag[(size_t)src0] : 0.0f;
+                const float mag1 = (src1 >= 1 && src1 <= maxB) ? tempMag[(size_t)src1] : 0.0f;
+                const float interpMag = mag0 * (1.0f - pf) + mag1 * pf;
+                const int dom = (pf < 0.5f) ? src0 : src1;
+                const float domMag = (dom == src0) ? mag0 : mag1;
+                if (dom >= 1 && dom <= maxB && domMag > 1.0e-7f)
                 {
-                    re += ws[src0 * 2]     * (1.0f - pf);
-                    im += ws[src0 * 2 + 1] * (1.0f - pf);
+                    const float sc = interpMag / domMag;
+                    tempWS[k * 2]     = ws[dom * 2]     * sc;
+                    tempWS[k * 2 + 1] = ws[dom * 2 + 1] * sc;
                 }
-                if (src1 >= 1 && src1 <= maxB)
-                {
-                    re += ws[src1 * 2]     * pf;
-                    im += ws[src1 * 2 + 1] * pf;
-                }
-                tempWS[k * 2]     = re;
-                tempWS[k * 2 + 1] = im;
             }
         }
 
