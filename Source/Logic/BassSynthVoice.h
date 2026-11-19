@@ -242,6 +242,8 @@ public:
                 glideFreqStage1 = targetFrequency;
                 oscillator.resetPhase();
                 vibPhase = 0.0f;
+                spectralMorph.reset();
+                spLatchA = spLatchB = spLatchC = false;
             }
             // 新規ノートオン時はベロシティゲインをアタック開始値に即座に設定
             currentVelGain_ = 1.0f - p.pVelSens->load(std::memory_order_relaxed) * (1.0f - currentVelocity);
@@ -708,6 +710,7 @@ public:
         for (int i = 0; i < numSamples; ++i) {
             if (ampEnv.popJustReset()) {
                 oscillator.resetPhase();
+                spectralMorph.reset();
                 currentFrequency = targetFrequency;
                 glideFreqStage1 = targetFrequency;
             }
@@ -862,7 +865,7 @@ public:
             float modFormantB = juce::jlimit(0.0f, 1.0f, smoothedFltBFormant.getNextValue() + destMods[28]);
 
             // ★ Ver2.5: Morph モードはループ前で読み済み（ブロック内で不変）
-            if (i == 0) { stft_aA = aA; stft_sA = sA; stft_aB = aB; stft_sB = sB; stft_aC = aC; stft_sC = sC; }
+            stft_aA = aA; stft_sA = sA; stft_aB = aB; stft_sB = sB; stft_aC = aC; stft_sC = sC;
 
             oscillator.setWavetablePosition(modPos);
             oscillator.setFMAmount(modFm);

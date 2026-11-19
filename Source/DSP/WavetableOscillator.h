@@ -401,26 +401,26 @@ public:
                 getHermiteSample(ptr, f1_base, set->frameSize, pos, frac) * frameFrac);
             val *= (syncA * syncB * syncC);
 
-            // ★ Ver2.2: Odd/Even（表示用。レベル 0 のテーブルを半周期ずらして読む）
+            // ★ Ver2.2: Odd/Even（表示用。calcOddEvenPhase / combineOddEven で実音と完全一致）
             auto oeDisp = [&](float in, int mode, const WarpPrecomputed& w)
             {
-                if (mode != 14) return in;
-                float ph2 = tp + w.oe_offset;
+                if (mode != 14 || std::abs(w.oe_amt) < 1.0e-5f) return in;
+                float ph2 = calcOddEvenPhase(tp, w);
                 ph2 -= std::floor(ph2);
                 const float fp2 = ph2 * set->frameSize;
                 const int   p2  = (int)fp2;
                 const float fr2 = fp2 - (float)p2;
                 const float v2 = getHermiteSample(ptr, f0_base, set->frameSize, p2, fr2) * (1.0f - frameFrac)
                                + getHermiteSample(ptr, f1_base, set->frameSize, p2, fr2) * frameFrac;
-                return (in + v2 * w.oe_amt) * w.oe_norm;
+                return combineOddEven(in, v2, w);
             };
             val = oeDisp(val, morphAMode, warpA);
             val = oeDisp(val, morphBMode, warpB);
             val = oeDisp(val, morphCMode, warpC);
 
-            val = applyAmpWarp(val, morphAMode, warpA, originalPhase);
-            val = applyAmpWarp(val, morphBMode, warpB, originalPhase);
-            val = applyAmpWarp(val, morphCMode, warpC, originalPhase);
+            val = applyAmpWarp(val, morphAMode, warpA, tp);
+            val = applyAmpWarp(val, morphBMode, warpB, tp);
+            val = applyAmpWarp(val, morphCMode, warpC, tp);
             displayBuffer[i] = val;
         }
     }
@@ -555,9 +555,11 @@ public:
         subDeclickPhase = 0.0f; // ★ ノートオン・再トリガー時に直前出力からのマイクロ・クロスフェードを開始
         triggerPitchDecay();
 
-        for (int b = 0; b < MaxBlocks; ++b) {
-            for (int i = 0; i < SimdWidth; ++i) {
-                fold_x1[b][i] = 0.0f;
+        for (int m = 0; m < 3; ++m) {
+            for (int b = 0; b < MaxBlocks; ++b) {
+                for (int i = 0; i < SimdWidth; ++i) {
+                    fold_x1[m][b][i] = 1.0e20f; // ★ 初回サンプル判定用センチネル (ノートオン時のADAAジャンプ防止)
+                }
             }
         }
 
@@ -648,11 +650,13 @@ public:
         const int   morphModes[3] = { morphAMode, morphBMode, morphCMode };
         const WarpPrecomputed* const morphWarps[3] = { &warpA, &warpB, &warpC };
         int pwIdx[3]; int numPhaseWarps = 0;   // 位相ワープが要るスロット
+        int oeIdx[3]; int numOeWarps    = 0;   // Odd/Even が要るスロット (amt != 0 のみ)
         int awIdx[3]; int numAmpWarps   = 0;   // 振幅ワープが要るスロット
         if (hasMorph) {   // ★ Morph 未使用時はこの準備自体も不要
             for (int k = 0; k < 3; ++k) {
                 const int md = morphModes[k];
                 if (md >= 1 && md <= 13)              pwIdx[numPhaseWarps++] = k;
+                if (md == 14 && std::abs(morphWarps[k]->oe_amt) > 1.0e-5f) oeIdx[numOeWarps++] = k;
                 if ((md >= 5 && md <= 7) || md == 15) awIdx[numAmpWarps++]   = k;
             }
         }
@@ -663,9 +667,6 @@ public:
             }
             warpSlope = std::clamp(warpSlope, 1.0f, 8.0f);
         }
-
-        // ★ Ver2.2: Odd/Even を使っているスロットがあるときだけ 2 回目のテーブル読みを行う
-        const bool oeActive = (morphAMode == 14 || morphBMode == 14 || morphCMode == 14);
 
         bool fmActive = (std::abs(fmAmount) > 1.0e-6f); // ★候補D: FMオフ時はFM変調の計算を丸ごとスキップ(出力は完全一致)
 
@@ -919,26 +920,49 @@ public:
                     }
                 }
 
-                // --- (3) 振幅系 ---
-                for (int i = 0; i < lanes; ++i) {
-                    const int vIdx = b * SimdWidth + i;
-                    const int lvl0 = cachedLvl0[vIdx];
-                    const float originalPhase = origPh[i];
-                    const float tp = wTp[i];
-                    float val = valA[i] * sgain[i];
+                // --- (3) 振幅系 & Odd/Even AVX2 一括第2テーブル読み出し ---
+                for (int i = 0; i < lanes; ++i) valA[i] *= sgain[i];
 
-                    // ★ Ver2.2: Odd/Even はテーブルをもう一度読む必要があるため
-                    //   振幅ワープより先に適用する（使っていなければ読みは発生しない）
-                    if (oeActive) {
-                        val = applyOddEven(val, morphAMode, warpA, levelPtr, frameSizeL, f0_base, f1_base, frameFrac, lvl0, lvlFracA[i], tp);
-                        val = applyOddEven(val, morphBMode, warpB, levelPtr, frameSizeL, f0_base, f1_base, frameFrac, lvl0, lvlFracA[i], tp);
-                        val = applyOddEven(val, morphCMode, warpC, levelPtr, frameSizeL, f0_base, f1_base, frameFrac, lvl0, lvlFracA[i], tp);
+                for (int k = 0; k < numOeWarps; ++k) {
+                    const WarpPrecomputed& w = *morphWarps[oeIdx[k]];
+                    alignas(32) float oeTp[SimdWidth]  = {};
+                    alignas(32) float valOe[SimdWidth] = {};
+                    for (int i = 0; i < lanes; ++i)
+                        oeTp[i] = calcOddEvenPhase(wTp[i], w);
+
+                    bool oeSimdDone = false;
+#if defined(__AVX2__)
+                    {
+                        const int lvlB = lanesShareLevel(b, lanes);
+                        if (lvlB >= 0) {
+                            const int lvlOe = (w.oe_amt >= 0.0f) ? std::min(lvlB + 1, NumLevels - 2) : lvlB;
+                            bool anyLvlFrac = false;
+                            for (int i = 0; i < lanes; ++i) if (lvlFracA[i] > 0.0f) anyLvlFrac = true;
+                            simdReadLanes(oeTp, lvlOe, lvlFracA, anyLvlFrac, valOe);
+                            oeSimdDone = true;
+                        }
                     }
+#endif
+                    if (!oeSimdDone) {
+                        for (int i = 0; i < lanes; ++i) {
+                            const int vIdx  = b * SimdWidth + i;
+                            const int lvl0  = cachedLvl0[vIdx];
+                            const int lvlOe = (w.oe_amt >= 0.0f) ? std::min(lvl0 + 1, NumLevels - 2) : lvl0;
+                            valOe[i] = readTableAt(levelPtr, frameSizeL, f0_base, f1_base, frameFrac, lvlOe, lvlFracA[i], oeTp[i]);
+                        }
+                    }
+                    for (int i = 0; i < lanes; ++i)
+                        valA[i] = combineOddEven(valA[i], valOe[i], w);
+                }
 
-                    // ★ Ver2.6 (T1-2): 効くスロットだけ呼ぶ（順序は A -> B -> C のまま）
+                for (int i = 0; i < lanes; ++i) {
+                    const float tp = wTp[i];
+                    float val = valA[i];
+
+                    // ★ Ver2.6 (T1-2): 効くスロットだけ呼ぶ（順序は A -> B -> C のまま、スロット別 fold_x1 で競合根絶）
                     for (int k = 0; k < numAmpWarps; ++k) {
                         const int m = awIdx[k];
-                        val = applyAmpWarp(val, morphModes[m], *morphWarps[m], originalPhase, &fold_x1[b][i]);
+                        val = applyAmpWarp(val, morphModes[m], *morphWarps[m], tp, &fold_x1[m][b][i]);
                     }
 
                     vAmp[i] = oscOn ? val * amp[b][i] : 0.0f;
@@ -1198,7 +1222,7 @@ private:
     std::array<int, MaxLanes> cachedLvl0 = { 0 };
     std::array<float, MaxLanes> cachedLvlFrac = { 0 };
     int sampleCounter = 0;
-    alignas(32) float fold_x1[MaxBlocks][SimdWidth] = {}; // ★ Mode 5 1次ADAA用前回値
+    alignas(32) float fold_x1[3][MaxBlocks][SimdWidth] = {}; // ★ スロット別(A/B/C) 1次ADAA用前回入力値
 
     // ★ PolyBLEP (Polynomial Band-Limited Step) 補正関数
     // 不連続点（0..dt および 1-dt..1）における高次多項式平滑化
@@ -1214,6 +1238,12 @@ private:
         return 0.0f;
     }
 
+    static inline float triangleFold(float x) noexcept {
+        float y = (x + 1.0f) * 0.25f;
+        y -= std::floor(y);
+        return 1.0f - 4.0f * std::abs(y - 0.5f);
+    }
+
     static inline float triangleAntiderivative(float x) noexcept {
         float y = (x + 1.0f) * 0.25f;
         float z = y - std::floor(y);
@@ -1221,54 +1251,99 @@ private:
         return 4.0f * g;
     }
 
-    static inline float tanhAntiderivative(float x) noexcept {
-        float ax = std::abs(x);
-        if (ax < 16.0f) {
-            return std::log(std::cosh(ax));
+    // ★ Mode 7 (amt >= 0): 代数シグモイド x / sqrt(1 + x^2)
+    static inline float algebraicSaturate(float x) noexcept {
+        return x / std::sqrt(1.0f + x * x);
+    }
+
+    // ★ Mode 7 (amt < 0): 3次ソフトクリッパー (|x|>=1 で折り返さず ±1 にクランプ)
+    static inline float cubicClip(float x) noexcept {
+        const float c = std::clamp(x, -1.0f, 1.0f);
+        return c * (1.5f - 0.5f * c * c);
+    }
+
+    static inline float cubicClipAntiderivative(float x) noexcept {
+        const float ax = std::abs(x);
+        if (ax < 1.0f) {
+            const float x2 = x * x;
+            return x2 * (0.75f - 0.125f * x2);
         }
-        return ax - 0.69314718056f; // ln(2)
+        return ax - 0.375f; // C^2連続接続 (0.75 - 0.125 = 0.625 = 1.0 - 0.375)
     }
 
     struct WarpPrecomputed {
-        float max_slope = 1.0f; // ★ 3-1: ミップマップ選択用の最大位相傾斜
-        float bend_b = 1.0f;
-        float bend_sym = 0.5f;
-        std::array<float, 129> bend_lut{}; // ★ Mode 1 高速化用 LUT (128区間)
-        float sync_c = 0.5f;
-        float sync_pw = 0.5f;
-        float sync_pw_recip = 2.0f;
-        float sync_pw_inv_recip = 2.0f;
-        float asym_pt = 0.5f;
-        float asym_mirror_pos = 0.5f;
-        float asym_m_mul1 = 1.0f;
-        float asym_m_mul2 = 1.0f;
-        float asym_abs_amt = 0.0f;
-        float asym_one_minus_amt = 1.0f;
-        bool asym_amt_neg = false;
-        
-        float fold_drive = 1.0f;   // ★Ver2.0
-        float fold_centre = 0.0f;  // ★Ver2.0
-        float fold_abs_amt = 0.0f;
-        float fold_one_minus_amt = 1.0f;
-        
-        float quant_st = 4.0f;
-        float quant_st_recip = 0.25f;
-        float quant_abs_amt = 0.0f;
-        float quant_one_minus_amt = 1.0f;
-        
-        float sat_dr_mul = 1.0f;
-        float sat_shift_half = 0.0f;
-        float sat_abs_amt = 0.0f;        // ★Ver2.0
-        float sat_one_minus_amt = 1.0f;  // ★Ver2.0
-        bool sat_amt_pos = true;
+        float max_slope = 1.0f; // ★ ミップマップ選択用の最大位相傾斜
 
-        // ★ Ver2.2 モード 14: Odd/Even（偶数・奇数倍音バランス）
-        float oe_offset = 0.5f;   // 2 回目に読む位相のオフセット
-        float oe_amt    = 0.0f;   // 符号つき混合量（- で奇数寄り / + で偶数寄り）
-        float oe_norm   = 1.0f;   // 音量の正規化係数
+        // Mode 1: Bend (+/-) — 区分双一次（Möbius）有理変換
+        float bend_b   = 1.0f;  // 双一次ワープ係数 a = exp(-2 * amt)
+        float bend_sym = 0.5f;  // ピボット位置 s
+        float bend_k1  = 0.0f;  // (1 - a) / s
+        float bend_k2  = 0.0f;  // (1 - a) / (1 - s)
 
-        // ★ Ver2.2 モード 15: Ring Lock（音程に同期したリングモジュレーション）
-        float ring_ratio         = 1.0f;
+        // Mode 2: PWM — ピボット固定 C^1 PolyBLAMP PWM
+        float sync_c            = 0.5f;
+        float sync_pw           = 0.5f;
+        float pwm_m             = 1.0f;
+        float pwm_d             = 0.0f;
+        float pwm_offset        = 0.0f;
+        float pwm_eps           = 0.01f;
+        float pwm_one_minus_eps = 0.99f;
+        float pwm_half_inv_eps  = 0.0f;
+
+        // Mode 3: Sync — 両端対称エルミート窓 Windowed Sync
+        float sync_ratio     = 1.0f;
+        float sync_inv_w     = 1.0f;
+        float sync_win_depth = 0.0f;
+        float sync_phase_off = 0.0f;
+        float sync_abs_amt   = 0.0f;
+
+        // Mode 4: Mirror — 有界スロープ Mirror Point 方式
+        float asym_pt            = 0.5f;
+        float asym_mirror_pos    = 0.5f;
+        float asym_m_mul1        = 1.0f;
+        float asym_m_mul2        = 1.0f;
+        float asym_abs_amt       = 0.0f;
+        float asym_one_minus_amt = 0.0f; // 周期境界ディクリック窓の重み 4*|amt|*(1-|amt|)
+        bool  asym_amt_neg       = false;
+
+        // Mode 5: Fold — Triangle / West Coast Sine デュアル・ウェーブフォルダ
+        float fold_drive         = 1.0f;
+        float fold_centre        = 0.0f;
+        float fold_abs_amt       = 0.0f;
+        float fold_wet           = 0.0f;
+        float fold_one_minus_wet = 1.0f;
+        bool  fold_amt_pos       = true;
+
+        // Mode 6: Quantize — Amplitude Bitcrush (+) / Phase S&H (-)
+        float quant_st            = 32.0f;
+        float quant_st_recip      = 1.0f / 32.0f;
+        float quant_abs_amt       = 0.0f;
+        float quant_wet           = 0.0f;
+        float quant_one_minus_wet = 1.0f;
+        float quant_shift_off     = 0.0f;
+        bool  quant_amt_pos       = true;
+
+        // Mode 7: Saturate — 共役有理化ADAA Tube (+) / 4次多項式ADAA Cubic Clipper (-)
+        float sat_dr_mul        = 1.0f;
+        float sat_shift_half    = 0.0f;
+        float sat_abs_amt       = 0.0f;
+        float sat_wet           = 0.0f;
+        float sat_one_minus_wet = 1.0f;
+        float sat_dc_comp       = 0.0f;
+        float sat_norm          = 1.0f;
+        bool  sat_amt_pos       = true;
+
+        // Mode 14: Odd/Even — 偶数倍音生成 v(2p) (+) / 奇数倍音抽出 (-)
+        float oe_offset = 0.5f;
+        float oe_amt    = 0.0f;
+        float oe_norm   = 1.0f;
+
+        // Mode 15: Ring Lock — 連続倍音クロスフェード & 直交 Sine/Cosine 位相
+        float ring_k0            = 1.0f;
+        float ring_k1            = 2.0f;
+        float ring_w0            = 1.0f;
+        float ring_w1            = 0.0f;
+        float ring_phase_off     = 0.0f;
         float ring_abs_amt       = 0.0f;
         float ring_one_minus_amt = 1.0f;
     };
@@ -1317,137 +1392,181 @@ private:
         w.max_slope = 1.0f;
         if (mode == 0) return;
         if (mode == 1) {
-            w.bend_sym = std::clamp(0.5f + shift * 0.49f, 0.01f, 0.99f);
-            w.bend_b = std::exp(-std::clamp(amt, -0.99f, 0.99f) * 2.0f);
-            w.max_slope = std::clamp(std::max(w.bend_b, 1.0f / w.bend_b), 1.0f, 4.0f);
-            constexpr int kLutSize = 128;
-            constexpr float invSize = 1.0f / (float)kLutSize;
-            w.bend_lut[0] = 0.0f;
-            w.bend_lut[kLutSize] = 1.0f;
-            const float invSym = 1.0f / w.bend_sym;
-            const float invOneMinusSym = 1.0f / (1.0f - w.bend_sym);
-            for (int i = 1; i < kLutSize; ++i) {
-                float x = (float)i * invSize;
-                if (x < w.bend_sym) {
-                    float u = x * invSym;
-                    w.bend_lut[(size_t)i] = w.bend_sym * std::pow(u, w.bend_b);
-                } else {
-                    float u = (1.0f - x) * invOneMinusSym;
-                    w.bend_lut[(size_t)i] = w.bend_sym + (1.0f - w.bend_sym) * (1.0f - std::pow(u, w.bend_b));
-                }
-            }
+            // ★ Mode 1: Phase Bend - 区分双一次（Möbius）有理変換の係数事前計算
+            //   std::pow 127回および LUT を完全廃止し、LFO高速変調時のCPU負荷を極小化。
+            //   中心 p = bend_sym で傾き a、両端 p = 0, 1 で傾き 1/a となり全周期 C^1 連続。
+            w.bend_sym = std::clamp(0.5f + shift * 0.45f, 0.05f, 0.95f);
+            w.bend_b   = std::exp(-std::clamp(amt, -0.99f, 0.99f) * 2.0f);
+            const float oneMinusA = 1.0f - w.bend_b;
+            w.bend_k1  = oneMinusA / w.bend_sym;
+            w.bend_k2  = oneMinusA / (1.0f - w.bend_sym);
+            w.max_slope = std::clamp(std::max(w.bend_b, 1.0f / w.bend_b), 1.0f, 8.0f);
         }
         else if (mode == 2) {
-            w.sync_c = std::clamp(0.5f + shift * 0.4f, 0.1f, 0.9f);
-            w.sync_pw = std::clamp(0.01f + (amt * 0.5f + 0.5f) * 0.98f, 0.01f, 0.99f);
-            w.sync_pw_recip = 0.5f / w.sync_pw;
-            w.sync_pw_inv_recip = 0.5f / (1.0f - w.sync_pw);
-            w.max_slope = std::clamp(std::max(w.sync_pw_recip, w.sync_pw_inv_recip) * 0.5f, 1.0f, 6.0f);
+            // ★ Mode 2: Pivot-Locked C^1 PolyBLAMP PWM
+            //   SHIFT: 波形上のピボット位相 c ∈ [0.1, 0.9] (shift=0 で 0.5)
+            //   AMT  : 時間軸上の分割点 w ∈ [0.02, 0.98] (amt=0 で w == c となり完全素通し)
+            const float c = std::clamp(0.5f + shift * 0.4f, 0.1f, 0.9f);
+            w.sync_c = c;
+
+            constexpr float kMinPW = 0.02f;
+            constexpr float kMaxPW = 0.98f;
+            const float a = std::clamp(amt, -1.0f, 1.0f);
+            const float pw = (a < 0.0f) ? (c + a * (c - kMinPW))
+                                        : (c + a * (kMaxPW - c));
+            w.sync_pw = std::clamp(pw, kMinPW, kMaxPW);
+
+            const float eps = std::max(1.0e-5f, 0.35f * std::min(w.sync_pw * (1.0f - c), c * (1.0f - w.sync_pw)));
+            const float denom = std::max(1.0e-5f, 2.0f * w.sync_pw * (1.0f - w.sync_pw) - eps);
+
+            w.pwm_eps           = eps;
+            w.pwm_one_minus_eps = 1.0f - eps;
+            w.pwm_half_inv_eps  = 0.5f / eps;
+            w.pwm_d             = (w.sync_pw - c) / denom;
+            w.pwm_m             = 1.0f - w.pwm_d * (1.0f - 2.0f * w.sync_pw);
+            w.pwm_offset        = -w.pwm_d * (w.sync_pw - 0.5f * eps);
+
+            const float s1 = w.pwm_m - w.pwm_d;
+            const float s2 = w.pwm_m + w.pwm_d;
+            w.max_slope = std::clamp(std::max(s1, s2), 1.0f, 8.0f);
         }
         else if (mode == 3) {
-            w.quant_abs_amt = std::abs(amt);
-            w.quant_st = 1.0f + w.quant_abs_amt * 7.0f;
-            w.sat_shift_half = shift * 0.5f;
-            w.max_slope = std::clamp(w.quant_st, 1.0f, 8.0f);
+            // ★ Mode 3: Windowed Sync (Serum / Vital 方式)
+            //   amt > 0 : Tight / Edge Sync (両端8% Tukey窓 — ハードシンクの鋭いバイト感と太さを維持)
+            //   amt < 0 : Formant / Full Windowed Sync (周期全体 50% Hann型窓 — 滑らかなボーカルフォルマント)
+            //   shift   : スレーブ開始アンカー位相オフセット (-0.5 .. +0.5周期)
+            w.sync_abs_amt   = std::abs(amt);
+            w.sync_ratio     = std::exp2(w.sync_abs_amt * 3.0f); // 1.0x .. 8.0x (3オクターブ対数等間隔)
+            w.sync_phase_off = shift * 0.5f;
+
+            const float targetW = (amt >= 0.0f) ? 0.08f : 0.50f;
+            w.sync_inv_w = 1.0f / targetW;
+
+            const float tDepth = std::clamp(w.sync_abs_amt * 12.5f, 0.0f, 1.0f); // |amt|>=0.08 で 1.0 に飽和
+            w.sync_win_depth = tDepth * tDepth * (3.0f - 2.0f * tDepth);
+
+            w.max_slope = std::clamp(w.sync_ratio, 1.0f, 8.0f);
         }
         else if (mode == 4) {
-            // ★ Mode 4: Mirror (Asymmetry) - Mirror Point 方式
-            // 周期境界での位相不連続（クリックノイズ）を完全に解消
-            w.asym_abs_amt = std::abs(amt);
+            // ★ Mode 4: Mirror - 有界スロープ Mirror Point 方式
+            //   折り返し区間のスロープを最終ピボット位置 asym_pt 基準の定数に固定することで、
+            //   amt が 0 付近のときの超高速逆再生（200〜2000倍フライバック）と
+            //   amt = 0 を挟んだ正負の不連続ジャンプ・ミップマップ急変を数学的に完全根絶。
+            w.asym_abs_amt = std::clamp(std::abs(amt), 0.0f, 1.0f);
             w.asym_amt_neg = (amt < 0.0f);
-            w.asym_pt = std::clamp(0.5f + shift * 0.45f, 0.05f, 0.95f);
+            w.asym_pt = std::clamp(0.5f + shift * 0.35f, 0.15f, 0.85f);
+
+            w.asym_one_minus_amt = 4.0f * w.asym_abs_amt * (1.0f - w.asym_abs_amt);
+
             if (w.asym_amt_neg) {
-                w.asym_mirror_pos = std::clamp(w.asym_pt * w.asym_abs_amt, 0.0001f, 0.9999f);
-                w.asym_m_mul1 = 1.0f / w.asym_mirror_pos;
-                w.asym_m_mul2 = 1.0f / (1.0f - w.asym_mirror_pos);
+                w.asym_mirror_pos = w.asym_pt * w.asym_abs_amt;
+                w.asym_m_mul1 = 1.0f / w.asym_pt;
+                w.asym_m_mul2 = 1.0f / std::max(0.05f, 1.0f - w.asym_mirror_pos);
+                const float effMul1 = 1.0f + w.asym_abs_amt * (w.asym_m_mul1 - 1.0f);
+                w.max_slope = std::clamp(std::max(effMul1, w.asym_m_mul2), 1.0f, 8.0f);
             } else {
-                w.asym_mirror_pos = std::clamp(1.0f - (1.0f - w.asym_pt) * w.asym_abs_amt, 0.0001f, 0.9999f);
-                w.asym_m_mul1 = 1.0f / w.asym_mirror_pos;
-                w.asym_m_mul2 = 1.0f / (1.0f - w.asym_mirror_pos);
+                w.asym_mirror_pos = 1.0f - (1.0f - w.asym_pt) * w.asym_abs_amt;
+                w.asym_m_mul1 = 1.0f / std::max(0.05f, w.asym_mirror_pos);
+                w.asym_m_mul2 = 1.0f / (1.0f - w.asym_pt);
+                const float effMul2 = 1.0f + w.asym_abs_amt * (w.asym_m_mul2 - 1.0f);
+                w.max_slope = std::clamp(std::max(w.asym_m_mul1, effMul2), 1.0f, 8.0f);
             }
-            w.max_slope = std::clamp(std::max(w.asym_m_mul1, w.asym_m_mul2), 1.0f, 4.0f);
         }
         else if (mode == 5) {
-            // ★ Ver2.0 差し替え: 旧 "Flip" は SHIFT=0 で厳密に -v（極性反転）となり
-            //   単体では聴感上まったく変化せず、SHIFT!=0 では出力が ±1 を超えて
-            //   クランプもされていなかった。三角折り返しの本物のウェーブフォルダに置換。
-            w.fold_drive = 1.0f + std::abs(amt) * 3.0f; // 1..4
-            w.fold_centre = shift;
+            // ★ Mode 5: Wavefolder
+            //   amt >= 0: Triangle Wavefolder (最大8倍ドライブ = 4回折り返し)
+            //   amt <  0: West Coast Sine Wavefolder (最大2周期 = 8回折り返し、和積消約ADAA)
             w.fold_abs_amt = std::abs(amt);
-            w.fold_one_minus_amt = 1.0f - w.fold_abs_amt;
+            w.fold_amt_pos = (amt >= 0.0f);
+            w.fold_drive   = w.fold_amt_pos
+                           ? (1.0f + w.fold_abs_amt * 7.0f)
+                           : (0.25f + w.fold_abs_amt * 1.75f);
+            w.fold_centre  = shift * 0.5f * w.fold_abs_amt;
+            w.fold_wet           = std::min(1.0f, w.fold_abs_amt * 5.0f);
+            w.fold_one_minus_wet = 1.0f - w.fold_wet;
+            w.max_slope          = std::clamp(1.0f + w.fold_abs_amt * 2.0f, 1.0f, 3.0f);
         }
         else if (mode == 6) {
-            w.quant_st = std::pow(2.0f, 2.0f + (1.0f - std::abs(amt)) * 14.0f);
-            w.quant_st_recip = 1.0f / w.quant_st;
+            // ★ Mode 6: Quantize
+            //   amt >= 0: Amplitude Quantize (対称Mid-Tread Bitcrush: 32段 -> 1.41段[3値])
+            //   amt <  0: Phase Quantize (Sample & Hold Decimator: 64段/周期 -> 2段/周期)
             w.quant_abs_amt = std::abs(amt);
-            w.quant_one_minus_amt = 1.0f - w.quant_abs_amt;
-            // ★ Ver2.0 修正: mode 3 と同様、SHIFT が無視されていたため設定を追加
-            w.sat_shift_half = shift * 0.5f;
+            w.quant_amt_pos = (amt >= 0.0f);
+            if (w.quant_amt_pos) {
+                w.quant_st = std::exp2(0.5f + (1.0f - w.quant_abs_amt) * 4.5f);
+            } else {
+                w.quant_st = std::exp2(1.0f + (1.0f - w.quant_abs_amt) * 5.0f);
+            }
+            w.quant_st_recip      = 1.0f / w.quant_st;
+            w.quant_wet           = std::min(1.0f, w.quant_abs_amt * 5.0f);
+            w.quant_one_minus_wet = 1.0f - w.quant_wet;
+            w.quant_shift_off     = shift * 0.5f * w.quant_abs_amt;
         }
         else if (mode == 7) {
-            w.sat_dr_mul = 1.0f + std::abs(amt) * 4.0f;
-            w.sat_shift_half = shift * 0.5f;
-            w.sat_amt_pos = (amt >= 0.0f);
-            // ★ Ver2.0 修正: Amount によるブレンド係数が無く、Amount=0 でも
-            //   tanh(v) が掛かって音が変わっていた（他モードは全てブレンド済み）
-            w.sat_abs_amt = std::abs(amt);
-            w.sat_one_minus_amt = 1.0f - w.sat_abs_amt;
+            // ★ Mode 7: Saturate
+            //   amt >= 0: Analog Tube/Tape Algebraic Saturator (共役有理化ADAA, 超越関数ゼロ)
+            //   amt <  0: Cubic Soft-to-Hard Clipper (4次多項式ADAA, 折り返しバグ完全解消)
+            w.sat_abs_amt    = std::abs(amt);
+            w.sat_amt_pos    = (amt >= 0.0f);
+            w.sat_dr_mul     = 1.0f + w.sat_abs_amt * 7.0f;
+            w.sat_shift_half = shift * 0.45f * w.sat_abs_amt;
+            w.sat_wet           = std::min(1.0f, w.sat_abs_amt * 4.0f);
+            w.sat_one_minus_wet = 1.0f - w.sat_wet;
+
+            const float x0 = w.sat_shift_half * w.sat_dr_mul;
+            const float xp = (1.0f + w.sat_shift_half) * w.sat_dr_mul;
+            const float xm = (-1.0f + w.sat_shift_half) * w.sat_dr_mul;
+            if (w.sat_amt_pos) {
+                w.sat_dc_comp = algebraicSaturate(x0);
+                const float yp = std::abs(algebraicSaturate(xp) - w.sat_dc_comp);
+                const float ym = std::abs(algebraicSaturate(xm) - w.sat_dc_comp);
+                w.sat_norm = 1.0f / std::max(0.001f, std::max(yp, ym));
+            } else {
+                w.sat_dc_comp = cubicClip(x0);
+                const float yp = std::abs(cubicClip(xp) - w.sat_dc_comp);
+                const float ym = std::abs(cubicClip(xm) - w.sat_dc_comp);
+                w.sat_norm = 1.0f / std::max(0.001f, std::max(yp, ym));
+            }
         }
-        // ==================================================================
-        // ★ Ver2.2 追加モード
-        // ==================================================================
         else if (mode == 14) {
-            // ------------------------------------------------------------
-            // Odd/Even : 偶数倍音・奇数倍音のバランス
-            //
-            //   半周期ずらした自分自身を足し引きすると倍音の偶奇が分離できる。
-            //     even = (v(p) + v(p+0.5)) / 2   （矩形など奇数のみの波では 0 になる）
-            //     odd  = (v(p) - v(p+0.5)) / 2
-            //   「バランス」の形に書き直すと項が綺麗に消えて
-            //     out = even*(1+amt) + odd*(1-amt) = v(p) + v(p+0.5) * amt
-            //   となるので、テーブル読み 1 回の追加だけで済む（amt=0 で完全に素通し）。
-            //
-            //   SHIFT はずらす量そのもの。0.5 から離すと 1 タップのコムフィルターに
-            //   なり、ノッチが倍音列を掃く。0 / 1 では 2 回の読みが一致して
-            //   単なるゲインになってしまうため 0.15..0.85 に制限する。
-            // ------------------------------------------------------------
-            w.oe_offset = std::clamp(0.5f + shift * 0.35f, 0.15f, 0.85f);
-            w.oe_amt    = std::clamp(amt, -1.0f, 1.0f);
-            // 係数 0.65 は実測で決めた値。全 amt / shift の組み合わせで
-            // ピークが入力の 1.10 倍までに収まる（0.5 だと 1.21 倍まで出た）。
-            w.oe_norm   = 1.0f / (1.0f + std::abs(w.oe_amt) * 0.65f);
+            // ★ Mode 14: Odd/Even
+            //   amt >= 0 (Even): 2倍位相 q = frac(2*tp) + 半周期2次スキューにより、
+            //                    鋸歯状波では旧式と代数的に一致しつつ、サイン・三角・50%矩形波でも
+            //                    無音にならず100%純粋な偶数倍音 (2f0, 4f0...) を生成。
+            //   amt <  0 (Odd) : 半周期(+SHIFT)ずらした自身を引くことで偶数倍音を相殺し奇数倍音を抽出。
+            w.oe_amt = std::clamp(amt, -1.0f, 1.0f);
+            if (w.oe_amt >= 0.0f) {
+                w.oe_offset = std::clamp(shift * 0.85f, -0.85f, 0.85f);
+                w.oe_norm   = 1.0f + 0.55f * w.oe_amt * (1.0f - w.oe_amt);
+            } else {
+                w.oe_offset = std::clamp(0.5f + shift * 0.35f, 0.15f, 0.85f);
+                w.oe_norm   = 1.0f / (1.0f + std::abs(w.oe_amt) * 0.65f);
+            }
         }
         else if (mode == 15) {
-            // ------------------------------------------------------------
-            // Ring Lock : 音程に同期したリングモジュレーション
-            //
-            //   掛ける正弦の位相をオシレーター自身の位相から作るため、
-            //   通常のリングモジュレーターのような不快なうねりが出ない。
-            //   SHIFT は比率で、聴いて意味のある 8 段にスナップさせる。
-            // ------------------------------------------------------------
-            static const float kRatios[8] = { 1.0f, 1.5f, 2.0f, 3.0f, 4.0f, 5.0f, 7.0f, 8.0f };
-            const int idx = std::clamp((int)((shift + 1.0f) * 0.5f * 7.999f), 0, 7);
-            w.ring_ratio         = kRatios[idx];
+            // ★ Mode 15: Ring Lock
+            //   連続比率 r ∈ [1.0, 8.0] を隣接する整数倍音 k0, k1 の等パワークロスフェードで合成。
+            //   周期境界でのC0/C1不連続（旧1.5fでの折れ）を数学的にゼロにしつつ、
+            //   SHIFT の LFO/ENV モジュレーション時に階段ジャンプのない完全連続モーフィングを実現。
+            const float r = std::clamp(1.0f + (shift + 1.0f) * 0.5f * 7.0f, 1.0f, 8.0f);
+            const int k0  = std::clamp((int)std::floor(r), 1, 7);
+            const int k1  = k0 + 1;
+            const float alpha = r - (float)k0;
+
+            const float powerNorm = 1.25f / std::sqrt((1.0f - alpha) * (1.0f - alpha) + alpha * alpha);
+            w.ring_k0            = (float)k0;
+            w.ring_k1            = (float)k1;
+            w.ring_w0            = (1.0f - alpha) * powerNorm;
+            w.ring_w1            = alpha * powerNorm;
+            w.ring_phase_off     = (amt >= 0.0f) ? 0.0f : 0.25f;
             w.ring_abs_amt       = std::abs(amt);
-            w.ring_one_minus_amt = 1.0f - std::abs(amt);
-            w.max_slope          = std::clamp(1.0f + w.ring_ratio * w.ring_abs_amt, 1.0f, 8.0f);
+            w.ring_one_minus_amt = 1.0f - w.ring_abs_amt;
+            w.max_slope          = std::clamp(1.0f + 0.15f * r * w.ring_abs_amt, 1.0f, 2.2f);
         }
     }
 
     // ==========================================================================
     // ★ Ver2.2: sin(2*pi*x) の近似（x は 0..1）。放物線 + 補正項。
-    //
-    //   FM 変調器やドリフトが使っている 5 次テイラー展開
-    //     -(z*6.2831853 - z^3*41.341702 + z^5*81.605249),  z = x - 0.5
-    //   は z = ±0.5（= 位相 0 と 1）で誤差が 0.524 も出る（THD 18%）。
-    //   FM の変調波やごく低速の LFO なら気にならないが、Ring Lock では
-    //   1 周期ごとに 0.52 の段差が乗ってバリバリとノイズになるため使えない。
-    //
-    //   放物線 q = 4u(1-|u|) （u = 2x-1）は位相 0 / 0.5 / 1 で厳密に 0 になり
-    //   段差が出ない。補正項 0.775q + 0.225q|q| を足すと最大誤差 0.0011・
-    //   THD 0.078% まで下がる（数値検証済み）。乗算 5 回で済むので軽い。
-    //
-    //   ※ 既存の FM / ドリフト側の式は音が変わってしまうため触っていない。
     // ==========================================================================
     static inline float fastSineNorm(float x) noexcept {
         x -= std::floor(x);
@@ -1456,137 +1575,205 @@ private:
         return -(0.775f * q + 0.225f * q * std::abs(q)); // = sin(2*pi*x)
     }
 
+    // ★ Mode 5 (amt < 0): 和積消約 ADAA Sine Wavefolder 用の高速 sinc(u) = sin(u)/u
+    static inline float fastSinc(float u) noexcept {
+        const float au = std::abs(u);
+        if (au <= 1.2f) {
+            const float u2 = u * u;
+            return 1.0f - u2 * (0.16666667f - u2 * (0.008333333f - u2 * 0.0001984127f));
+        }
+        return fastSineNorm(u * 0.159154943f) / u; // 1 / (2*pi)
+    }
+
     inline float applyPhaseWarp(float p, int mode, const WarpPrecomputed& w, float& sOut, float originalPhase, float fadeWidth) const {
-        if (mode == 0) return p;
-        // ★ Ver2.2: 追加モード（14 以降）は位相を触らないので、
-        //   フレーム端のクロスフェードにも掛けずそのまま返す。
-        if (mode >= 14) return p;
+        if (mode == 0 || mode >= 14) return p;
 
         float warped = p;
         if (mode == 1) {
-            // ★ Mode 1: Phase Bend - 128点 LUT + 線形補間
-            // オーディオスレッドでの std::pow を完全排除し、大幅高速化
-            // 両端 (0と1) が数学的に完全に保証されているため直接 return
-            constexpr float kScale = 128.0f;
-            float pos = p * kScale;
-            int i0 = (int)pos;
-            if (i0 < 0) return 0.0f;
-            if (i0 >= 128) return 1.0f;
-            float frac = pos - (float)i0;
-            return w.bend_lut[(size_t)i0] * (1.0f - frac) + w.bend_lut[(size_t)i0 + 1] * frac;
+            // ★ Mode 1: Phase Bend - 区分双一次（Möbius）有理関数による C^1 連続ワープ
+            if (p < w.bend_sym) {
+                return p / (w.bend_k1 * p + w.bend_b);
+            } else {
+                const float q = 1.0f - p;
+                return 1.0f - q / (w.bend_k2 * q + w.bend_b);
+            }
         }
         else if (mode == 2) {
-            float ps = p + (0.5f - w.sync_c);
-            if (ps >= 1.0f) ps -= 1.0f; else if (ps < 0.0f) ps += 1.0f;
-            float wVal = (ps < w.sync_pw) ? (ps * w.sync_pw_recip) : (0.5f + (ps - w.sync_pw) * w.sync_pw_inv_recip);
-            warped = wVal + (w.sync_c - 0.5f);
-            if (warped >= 1.0f) warped -= 1.0f; else if (warped < 0.0f) warped += 1.0f;
+            // ★ Mode 2: Pivot-Locked C^1 PolyBLAMP PWM (分岐ゼロ・ラップアラウンド不要)
+            const float eps = w.pwm_eps;
+            const float ax  = std::abs(p - w.sync_pw);
+            const float uw  = std::max(0.0f, eps - ax);
+            const float u0  = std::max(0.0f, eps - p);
+            const float u1  = std::max(0.0f, p - w.pwm_one_minus_eps);
+            const float bp  = ax + (uw * uw - u0 * u0 - u1 * u1) * w.pwm_half_inv_eps;
+            warped = w.pwm_m * p + w.pwm_d * bp + w.pwm_offset;
         }
         else if (mode == 3) {
-            float res = (p + w.sat_shift_half) * w.quant_st;
+            // ★ Mode 3: Windowed Sync (std::cos 完全排除・両端対称C1連続エルミート窓)
+            if (w.sync_abs_amt <= 0.0001f) return p;
+
+            float res = p * w.sync_ratio + w.sync_phase_off;
             res -= std::floor(res);
-            // ★ マスター周期終端での Windowed Sync: スレーブ各周期を破壊せずフォルマントを100%保持
-            if (w.quant_abs_amt > 0.001f) {
-                const float syncFade = std::max(0.02f, fadeWidth * 2.0f);
-                if (originalPhase > (1.0f - syncFade)) {
-                    float norm = (1.0f - originalPhase) / syncFade;
-                    float win = 0.5f * (1.0f - std::cos(3.14159265f * norm)); // Hann半窓
-                    sOut *= ((1.0f - w.quant_abs_amt) + w.quant_abs_amt * win);
-                }
-            }
-            warped = res - w.sat_shift_half;
-            warped -= std::floor(warped);
+            warped = res;
+
+            const float d = 0.5f - std::abs(originalPhase - 0.5f);
+            const float invW = std::min(w.sync_inv_w, 1.0f / std::max(0.04f, fadeWidth * 2.5f));
+            const float u = std::min(1.0f, d * invW);
+            const float win = u * u * (3.0f - 2.0f * u);
+
+            const float winDepth = w.sync_win_depth;
+            sOut *= (1.0f - winDepth + winDepth * win);
         }
         else if (mode == 4) {
-            // ★ Mode 4: Mirror (Asymmetry) - Mirror Point 方式
+            // ★ Mode 4: Mirror - 有界スロープ Mirror Point 方式 + 中間境界エルミート窓
             if (w.asym_abs_amt < 0.001f) return p;
             if (w.asym_amt_neg) {
                 warped = (p < w.asym_mirror_pos)
-                    ? (1.0f - p * w.asym_m_mul1)
+                    ? ((w.asym_mirror_pos - p) * w.asym_m_mul1)
                     : ((p - w.asym_mirror_pos) * w.asym_m_mul2);
             } else {
                 warped = (p < w.asym_mirror_pos)
                     ? (p * w.asym_m_mul1)
                     : (1.0f - (p - w.asym_mirror_pos) * w.asym_m_mul2);
             }
+            if (w.asym_one_minus_amt > 0.001f) {
+                const float syncFade = std::max(0.02f, fadeWidth * 2.0f);
+                const float d = 0.5f - std::abs(p - 0.5f);
+                if (d < syncFade) {
+                    const float u = d / syncFade;
+                    const float win = u * u * (3.0f - 2.0f * u);
+                    sOut *= (1.0f - w.asym_one_minus_amt) + w.asym_one_minus_amt * win;
+                }
+            }
         }
-        // 位相(読み出しインデックス)の線形クロスフェードは超高速逆スクラブによるジッパーノイズを誘発するため撤廃
+        else if (mode == 6) {
+            // ★ Mode 6 (amt < 0): Phase Quantize (ピッチ同期 Sample & Hold)
+            if (w.quant_amt_pos || w.quant_abs_amt < 0.0001f) return p;
+            const float sc = (p + w.quant_shift_off) * w.quant_st;
+            const float bs = std::floor(sc);
+            const float fr = sc - bs;
+            constexpr float ed = 0.08f;
+            const float sm = (fr > 1.0f - ed) ? (fr - (1.0f - ed)) * (1.0f / ed) : 0.0f;
+            const float qSc = bs + sm * sm * (3.0f - 2.0f * sm) + 0.5f * (1.0f - ed);
+            const float mixedSc = sc + (qSc - sc) * w.quant_wet;
+            warped = mixedSc * w.quant_st_recip - w.quant_shift_off;
+            warped -= std::floor(warped);
+        }
         return warped;
     }
 
-    inline float applyAmpWarp(float v, int mode, const WarpPrecomputed& w, float originalPhase, float* x1Ptr = nullptr) const {
-        // ★ Ver2.2: 15 (Ring Lock) も振幅側で処理する。
-        //   14 (Odd/Even) はテーブルを 2 回読む必要があるため、
-        //   レンダーループ側の applyOddEven() で処理している。
+    inline float applyAmpWarp(float v, int mode, const WarpPrecomputed& w, float tp, float* x1Ptr = nullptr) const {
         if (mode < 5 || (mode > 7 && mode != 15)) return v;
 
         float warped = v;
         if (mode == 5) {
-            // ★ Mode 5: 1次 ADAA によるウェーブフォルダ (特異点の中点Taylor近似付き)
-            const float x = (v - w.fold_centre) * w.fold_drive;
-            float outVal;
+            float v1 = v;
             if (x1Ptr != nullptr) {
-                float x1 = *x1Ptr;
-                float delta = x - x1;
+                v1 = *x1Ptr;
+                if (v1 > 1.0e10f) v1 = v;
+                *x1Ptr = v;
+            }
+            if (w.fold_abs_amt < 0.0001f) return v;
+
+            float outVal;
+            if (w.fold_amt_pos) {
+                // [amt >= 0] 1次 ADAA Triangle Wavefolder
+                const float x  = (v  - w.fold_centre) * w.fold_drive;
+                const float x1 = (v1 - w.fold_centre) * w.fold_drive;
+                const float delta = x - x1;
                 if (std::abs(delta) > 1.0e-3f) {
                     outVal = (triangleAntiderivative(x) - triangleAntiderivative(x1)) / delta;
                 } else {
-                    float mid = 0.5f * (x + x1);
-                    float y = (mid + 1.0f) * 0.25f;
-                    y -= std::floor(y);
-                    outVal = 1.0f - 4.0f * std::abs(y - 0.5f);
+                    outVal = triangleFold(0.5f * (x + x1));
                 }
-                *x1Ptr = x;
             } else {
-                float y = (x + 1.0f) * 0.25f;
-                y -= std::floor(y);
-                outVal = 1.0f - 4.0f * std::abs(y - 0.5f);
+                // [amt < 0] 和積消約 1次 ADAA West Coast Sine Wavefolder (std::sin/cos ゼロ・桁落ちゼロ)
+                const float phi  = (v  - w.fold_centre) * w.fold_drive;
+                const float phi1 = (v1 - w.fold_centre) * w.fold_drive;
+                const float phiMid = 0.5f * (phi + phi1);
+                const float u = juce::MathConstants<float>::pi * (phi - phi1);
+                outVal = fastSineNorm(phiMid) * fastSinc(u);
             }
-            warped = v * w.fold_one_minus_amt + outVal * w.fold_abs_amt;
+            warped = v * w.fold_one_minus_wet + outVal * w.fold_wet;
         }
         else if (mode == 6) {
-            float sc = (v + w.sat_shift_half * 2.0f) * w.quant_st, bs = std::floor(sc), fr = sc - bs, ed = 0.1f, sm = (fr > 1.0f - ed) ? (fr - (1.0f - ed)) / ed : 0.0f;
-            warped = v * w.quant_one_minus_amt + ((bs + (sm * sm * (3.0f - 2.0f * sm))) * w.quant_st_recip - w.sat_shift_half * 2.0f) * w.quant_abs_amt;
+            // [amt < 0] は applyPhaseWarp 側で位相S&H処理済み
+            if (!w.quant_amt_pos || w.quant_abs_amt < 0.0001f) return v;
+
+            // [amt >= 0] 対称 Mid-Tread 振幅量子化 (DCオフセット完全ゼロ)
+            constexpr float ed = 0.12f;
+            constexpr float centerOffset = 0.5f - 0.5f * ed;
+            const float shiftOff = w.quant_shift_off * 2.0f;
+            const float sc = (v + shiftOff) * w.quant_st;
+            const float u  = sc + centerOffset;
+            const float bs = std::floor(u);
+            const float fr = u - bs;
+            const float sm = (fr > 1.0f - ed) ? (fr - (1.0f - ed)) * (1.0f / ed) : 0.0f;
+            const float qVal = (bs + sm * sm * (3.0f - 2.0f * sm)) * w.quant_st_recip - shiftOff;
+            warped = v * w.quant_one_minus_wet + qVal * w.quant_wet;
         }
         else if (mode == 7) {
-            // ★ Mode 7: 1次 ADAA によるサチュレーション（エイリアス大幅低減）
-            float dr = (v + w.sat_shift_half) * w.sat_dr_mul;
+            float v1 = v;
+            if (x1Ptr != nullptr) {
+                v1 = *x1Ptr;
+                if (v1 > 1.0e10f) v1 = v;
+                *x1Ptr = v;
+            }
+            if (w.sat_abs_amt < 0.0001f) return v;
+
+            const float dr  = (v  + w.sat_shift_half) * w.sat_dr_mul;
+            const float dr1 = (v1 + w.sat_shift_half) * w.sat_dr_mul;
             float outVal;
             if (w.sat_amt_pos) {
-                if (x1Ptr != nullptr) {
-                    float x1 = *x1Ptr;
-                    float delta = dr - x1;
-                    if (std::abs(delta) > 1.0e-3f) {
-                        outVal = (tanhAntiderivative(dr) - tanhAntiderivative(x1)) / delta;
-                    } else {
-                        float mid = 0.5f * (dr + x1);
-                        outVal = SineShaper::fastTanh(mid);
-                    }
-                    *x1Ptr = dr;
-                } else {
-                    outVal = SineShaper::fastTanh(dr);
-                }
+                // [amt >= 0] 共役有理化 1次 ADAA 代数サチュレーター (log/cosh/expゼロ・分岐ゼロ・桁落ちゼロ)
+                outVal = (dr + dr1) / (std::sqrt(1.0f + dr * dr) + std::sqrt(1.0f + dr1 * dr1));
             } else {
-                outVal = std::sin(dr * 1.570796f);
-                if (x1Ptr != nullptr) *x1Ptr = dr;
+                // [amt < 0] 1次 ADAA 3次ソフト〜ハードクリッパー (折り返しバグ完全解消)
+                const float delta = dr - dr1;
+                if (std::abs(delta) > 1.0e-3f) {
+                    outVal = (cubicClipAntiderivative(dr) - cubicClipAntiderivative(dr1)) / delta;
+                } else {
+                    outVal = cubicClip(0.5f * (dr + dr1));
+                }
             }
-            outVal -= w.sat_shift_half;
-            warped = v * w.sat_one_minus_amt + outVal * w.sat_abs_amt;
+            outVal = (outVal - w.sat_dc_comp) * w.sat_norm;
+            warped = v * w.sat_one_minus_wet + outVal * w.sat_wet;
         }
         else if (mode == 15) {
-            // ★ Ver2.2 Ring Lock: オシレーター自身の位相から作った正弦を掛ける。
-            const float ringed = v * fastSineNorm(originalPhase * w.ring_ratio);
+            // ★ Ring Lock: ワープ後位相 tp に完全同期した隣接整数倍音クロスフェード正弦波
+            float mod = w.ring_w0 * fastSineNorm(tp * w.ring_k0 + w.ring_phase_off);
+            if (w.ring_w1 > 1.0e-5f)
+                mod += w.ring_w1 * fastSineNorm(tp * w.ring_k1 + w.ring_phase_off);
+            const float ringed = v * mod;
             warped = v * w.ring_one_minus_amt + ringed * w.ring_abs_amt;
         }
 
-        // 端点ゼロフェードは波形端にディップを作りチリチリ音の原因となるため撤廃
         return warped;
     }
 
     // ==========================================================================
-    // ★ Ver2.2 モード 14 (Odd/Even) 用: 位相をずらしてテーブルをもう一度読む。
-    //   帯域制限レベル (lvl0 / lvlFrac) は本読みと共用するのでエイリアスは増えない。
+    // ★ Mode 14 (Odd/Even) 用: 位相算出 & 合成ヘルパー
     // ==========================================================================
+    static inline float calcOddEvenPhase(float tp, const WarpPrecomputed& w) noexcept {
+        if (w.oe_amt >= 0.0f) {
+            float q = 2.0f * tp;
+            q -= std::floor(q);
+            return q + w.oe_offset * q * (1.0f - q);
+        } else {
+            float ph2 = tp + w.oe_offset;
+            ph2 -= std::floor(ph2);
+            return ph2;
+        }
+    }
+
+    static inline float combineOddEven(float v, float v2, const WarpPrecomputed& w) noexcept {
+        if (w.oe_amt >= 0.0f) {
+            return ((1.0f - w.oe_amt) * v + w.oe_amt * v2) * w.oe_norm;
+        } else {
+            return (v + w.oe_amt * v2) * w.oe_norm;
+        }
+    }
+
     inline float readTableAt(const float* const* levelPtr, int fs, size_t f0b, size_t f1b, float frameFrac,
                              int lvl0, float lvlFrac, float ph) const {
         ph -= std::floor(ph);
@@ -1595,7 +1782,7 @@ private:
         const int   pos  = (int)fPos;
         const float frac = fPos - (float)pos;
 
-        const float* q0 = levelPtr[lvl0];   // ★ Ver2.5: 解決済みポインタ
+        const float* q0 = levelPtr[lvl0];
         float v = sampleLevel(q0, f0b, f1b, fs, pos, frac, frameFrac);
         if (lvlFrac > 0.0f) {
             const float* q1 = levelPtr[lvl0 + 1];
@@ -1607,9 +1794,11 @@ private:
     inline float applyOddEven(float v, int mode, const WarpPrecomputed& w,
                               const float* const* levelPtr, int fs, size_t f0b, size_t f1b, float frameFrac,
                               int lvl0, float lvlFrac, float tp) const {
-        if (mode != 14) return v;
-        const float v2 = readTableAt(levelPtr, fs, f0b, f1b, frameFrac, lvl0, lvlFrac, tp + w.oe_offset);
-        return (v + v2 * w.oe_amt) * w.oe_norm;
+        if (mode != 14 || std::abs(w.oe_amt) < 1.0e-5f) return v;
+        const float ph2 = calcOddEvenPhase(tp, w);
+        const int lvlOe = (w.oe_amt >= 0.0f) ? std::min(lvl0 + 1, NumLevels - 2) : lvl0;
+        const float v2 = readTableAt(levelPtr, fs, f0b, f1b, frameFrac, lvlOe, lvlFrac, ph2);
+        return combineOddEven(v, v2, w);
     }
 
 #if defined(__AVX2__)
