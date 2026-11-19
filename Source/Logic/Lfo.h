@@ -265,7 +265,7 @@ private:
     inline float getWaveformValue(float p) const {
         float out = 0.0f;
         switch (waveform) {
-        case 0: out = std::sin(p * 2.0f * std::numbers::pi_v<float>); break;
+        case 0: out = -std::cos(p * 2.0f * std::numbers::pi_v<float>); break;
         case 1: out = 1.0f - 2.0f * p; break;
         case 2: out = p < 0.5f ? 1.0f : -1.0f; break;
         case 3: out = lastRandomVal; break;

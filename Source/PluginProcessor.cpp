@@ -608,7 +608,7 @@ juce::AudioProcessorValueTreeState::ParameterLayout WavetableAudioProcessor::cre
         params.push_back(std::make_unique<juce::AudioParameterInt>("matrix_src_" + sIdx, nm + "Src", 0, 11, 0));
         params.push_back(std::make_unique<juce::AudioParameterInt>("matrix_dest_" + sIdx, nm + "Dest", 0, 47, 0));
         params.push_back(std::make_unique<juce::AudioParameterFloat>("matrix_amt_" + sIdx, nm + "Amt", -1.0f, 1.0f, 0.0f));
-        params.push_back(std::make_unique<juce::AudioParameterBool>("matrix_bip_" + sIdx, nm + "Bipolar", true));
+        params.push_back(std::make_unique<juce::AudioParameterBool>("matrix_bip_" + sIdx, nm + "Bipolar", false));
     }
 
     params.push_back(std::make_unique<juce::AudioParameterInt>("max_voices", "Max Voices", 1, 24, 12));

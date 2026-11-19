@@ -657,7 +657,7 @@ float LfoCurveDisplay::waveValue(int waveform, float p)
     p -= std::floor(p);
     switch (waveform)
     {
-        case 0: return std::sin(p * juce::MathConstants<float>::twoPi);
+        case 0: return -std::cos(p * juce::MathConstants<float>::twoPi);
         case 1: return 1.0f - 2.0f * p;
         case 2: return p < 0.5f ? 1.0f : -1.0f;
         case 3: // Random は実際の乱数列を持てないので、S&H であることが分かる階段を描く
