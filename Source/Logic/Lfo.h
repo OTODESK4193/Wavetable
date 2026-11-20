@@ -134,6 +134,8 @@ public:
         if (trigMode == 0) {
             // Free: 位相はリセットしない。ただしグローバル・クロックへは合わせる。
             if (globalRef != nullptr) syncToGlobal(*globalRef);
+            // ★ Phase 3: SMOOTH LPF 状態も新位相の初期値へ同期（前ノートの残留値ワープを防止）
+            smoothedOut = (delayTime > 0.0f) ? 0.0f : (getWaveformValue((float)phase) * depth);
             return;
         }
 
@@ -141,6 +143,8 @@ public:
         oneShotDone = false;
         lastRandomVal = nextRandomVal;
         nextRandomVal = juce::Random::getSystemRandom().nextFloat() * 2.0f - 1.0f;
+        // ★ Phase 3: Retrig / OneShot 時の SMOOTH LPF 状態を初期値へリセット
+        smoothedOut = (delayTime > 0.0f) ? 0.0f : (getWaveformValue(0.0f) * depth);
     }
 
     // ==========================================================================

@@ -13,26 +13,32 @@ public:
     AdsrEnvelope() = default;
 
     void setSampleRate(double sr) {
-        sampleRate = std::max(1.0, sr);
+        sampleRate = std::max(1000.0, sr);
         updateCoefficients();
     }
 
     void setParameters(float a, float d, float s, float r) {
-        paramA = std::max(0.0005f, a);
-        paramD = std::max(0.0005f, d);
-        sustainLevel = juce::jlimit(0.0f, 1.0f, s);
-        paramR = std::max(0.0005f, r);
+        paramA = std::isfinite(a) ? std::max(0.0005f, a) : 0.01f;
+        paramD = std::isfinite(d) ? std::max(0.0005f, d) : 0.1f;
+        sustainLevel = std::isfinite(s) ? juce::jlimit(0.0f, 1.0f, s) : 1.0f;
+        paramR = std::isfinite(r) ? std::max(0.0005f, r) : 0.1f;
         updateCoefficients();
     }
 
     void noteOn(bool isLegato = false) {
         if (isLegato) return; // Legato時はエンベロープを再トリガーしない
 
-        // ★ Vital 方式: 2ms強制フェードアウト（遅延・音のへこみ）を撤廃！
-        // 現在値 currentValue からそのまま C^0 連続で即座にアタックを開始するため、
-        // アタック遅延 0ms、音のへこみゼロ、クリックゼロを両立。
         state = State::Attack;
         justResetFlag = true;
+    }
+
+    // ★ Phase 3: ボイススチール／アクティブ再トリガー専用
+    //   旧ノート音声はボイス出力段の 3.5ms stealTail へシームレスに退避済みのため、
+    //   新ノート自体は遅延ゼロ・位相0・エンベロープ0からクリーンに立ち上げる。
+    void resetAndNoteOn() noexcept {
+        currentValue = 0.0f;
+        state = State::Attack;
+        justResetFlag = false;
     }
 
     void noteOff() {
@@ -63,10 +69,17 @@ public:
 
         case State::Decay:
             // 目標値 sustainLevel に向けて指数減衰
-            currentValue += decayAlpha * (sustainLevel - currentValue);
-            if (currentValue <= sustainLevel + 0.0001f) {
-                currentValue = sustainLevel;
+            if (currentValue > sustainLevel) {
+                currentValue += decayAlpha * (sustainLevel - currentValue);
+                if (currentValue <= sustainLevel + 0.0001f) {
+                    currentValue = sustainLevel;
+                    state = State::Sustain;
+                }
+            } else {
+                // ★ Phase 3: Decay 中に Sustain ノブが現在値より上へ引き上げられた場合、
+                //   1 サンプルの垂直ジャンプを起こさず Sustain の 8ms スムーザーで滑らかに追従する
                 state = State::Sustain;
+                currentValue += sustainFollowAlpha * (sustainLevel - currentValue);
             }
             break;
 
@@ -102,7 +115,8 @@ public:
         return currentValue;
     }
 
-    bool isActive() const { return state != State::Idle; }
+    bool isActive() const noexcept { return state != State::Idle; }
+    bool isReleasing() const noexcept { return state == State::Release; }
 
     // ★ Ver2.2e: GUI のカーブ表示用（読み出しのみ。処理には一切影響しない）
     float getCurrentValue() const noexcept { return currentValue; }

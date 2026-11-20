@@ -35,7 +35,17 @@ public:
     }
 
     void setMaxVoices(int numVoices) {
-        maxVoices = std::clamp(numVoices, 1, 32);
+        const int clamped = std::clamp(numVoices, 1, 32);
+        if (clamped < maxVoices) {
+            // ★ Phase 3: maxVoices 減少時に範囲外の発音中ボイスをハードカットせず自然リリースへ移行
+            //   （クリックノイズ＆後からのゾンビ復活を完全防止）
+            for (int i = clamped; i < maxVoices; ++i) {
+                if (voices[(size_t)i].getIsActive()) {
+                    voices[(size_t)i].noteOff(false);
+                }
+            }
+        }
+        maxVoices = clamped;
     }
 
     void loadFactoryWavetable(int index) {
@@ -161,20 +171,37 @@ public:
             }
         }
 
-        // 2. 空きがない場合、発音中のボイスの中から「最も古い」ボイスを奪う (Voice Stealing)
-        int oldestVoiceIndex = -1;
-        uint32_t oldestTime = std::numeric_limits<uint32_t>::max();
-
+        // 2. 空きがない場合 (Voice Stealing):
+        //    まずリリース中ボイスの中から最も音量が小さい（聞こえにくい）ボイスを優先して奪う
+        int stealIndex = -1;
+        float lowestReleaseLevel = 2.0f;
+        uint32_t oldestReleaseTime = std::numeric_limits<uint32_t>::max();
         for (int i = 0; i < maxVoices; ++i) {
-            if (voices[i].getIsActive() && voices[i].getOnTime() < oldestTime) {
-                oldestTime = voices[i].getOnTime();
-                oldestVoiceIndex = i;
+            if (voices[(size_t)i].getIsActive() && voices[(size_t)i].isReleasing()) {
+                const float lv = voices[(size_t)i].getAmpEnvValue();
+                if (lv < lowestReleaseLevel - 1.0e-4f
+                    || (std::abs(lv - lowestReleaseLevel) <= 1.0e-4f && voices[(size_t)i].getOnTime() < oldestReleaseTime)) {
+                    lowestReleaseLevel = lv;
+                    oldestReleaseTime = voices[(size_t)i].getOnTime();
+                    stealIndex = i;
+                }
             }
         }
 
-        if (oldestVoiceIndex != -1) {
-            // 最も古いボイスを即座に再起動
-            voices[oldestVoiceIndex].noteOn(noteNumber, velocity, false);
+        // 3. リリース中ボイスが無ければ、保持中ボイスの中から最も古いものを奪う
+        if (stealIndex == -1) {
+            uint32_t oldestTime = std::numeric_limits<uint32_t>::max();
+            for (int i = 0; i < maxVoices; ++i) {
+                if (voices[(size_t)i].getIsActive() && voices[(size_t)i].getOnTime() < oldestTime) {
+                    oldestTime = voices[(size_t)i].getOnTime();
+                    stealIndex = i;
+                }
+            }
+        }
+
+        if (stealIndex != -1) {
+            // ボイス出力段の 3.5ms stealTail により遅延ゼロ・クリックゼロで即座に再起動
+            voices[(size_t)stealIndex].noteOn(noteNumber, velocity, false);
         }
     }
 
@@ -226,9 +253,10 @@ public:
     void renderNextBlock(juce::AudioBuffer<float>& outputBuffer,
                          juce::AudioBuffer<float>& subOutBuffer, double bpm) {
         // ★ Ver2.0: クリアは processBlock 側で済んでいるため二重クリアを廃止
-        for (int i = 0; i < maxVoices; ++i) {
-            if (voices[i].getIsActive()) {
-                voices[i].renderNextBlock(outputBuffer, subOutBuffer, bpm);
+        // ★ Phase 3: maxVoices を下げた直後のリリース中ボイスも含め最後まで描画してクリック＆ゾンビ化を防止
+        for (auto& voice : voices) {
+            if (voice.getIsActive()) {
+                voice.renderNextBlock(outputBuffer, subOutBuffer, bpm);
             }
         }
 

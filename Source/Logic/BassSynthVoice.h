@@ -207,6 +207,13 @@ public:
         smoothedDetune.reset(sampleRate, 0.02);
         smoothedWidth.reset(sampleRate, 0.02);
         smoothedSubPitch.reset(sampleRate, 0.02);
+
+        // ★ Phase 3: ボイススチール時 3.5ms 指数ディクリックテール係数＆状態初期化
+        stealDecayCoef = std::exp(-1.0f / std::max(1.0f, static_cast<float>(sampleRate * 0.0035)));
+        stealTailL = stealTailR = stealSubTailL = stealSubTailR = 0.0f;
+        lastVoiceOutL = lastVoiceOutR = lastSubOutL = lastSubOutR = 0.0f;
+        stealTailActive = false;
+        hadDetuneWidthMod = false;
     }
 
     void loadFactoryWavetable(int index) {
@@ -233,23 +240,44 @@ public:
         bool wasActive = isActive;
         currentNoteNumber = noteNumber;
         currentVelocity = velocity;
-        trigRandomValue = juce::Random::getSystemRandom().nextFloat(); // ★Trig.Ran: 弾くたびに更新
+        // ★ Phase 3: レガート復帰 (noteOff->noteOn(true)) で保持中ノートの Trig.Ran を再抽選しない
+        if (!isLegato)
+            trigRandomValue = juce::Random::getSystemRandom().nextFloat(); // ★Trig.Ran: 新規トリガー時のみ更新
         isActive = true;
         onTime = ++globalTimeCounter;
 
         targetFrequency = (float)juce::MidiMessage::getMidiNoteInHertz(noteNumber);
         if (!isLegato) {
-            if (!wasActive) {
-                currentFrequency = targetFrequency;
-                glideFreqStage1 = targetFrequency;
-                oscillator.resetPhase();
-                vibPhase = 0.0f;
-                spectralMorph.reset();
-                spLatchA = spLatchB = spLatchC = false;
+            if (wasActive) {
+                // ★ Phase 3: ボイススチール／アクティブ再トリガー時のゼロ遅延ディクリック保護
+                //   直前出力（既に既存の stealTail を含む総出力値）を 3.5ms 指数減衰テールへ退避し、
+                //   新ノート自体は位相0・フィルター0・エンベロープ0から遅延ゼロでクリーンに立ち上げる。
+                stealTailL    = lastVoiceOutL;
+                stealTailR    = lastVoiceOutR;
+                stealSubTailL = lastSubOutL;
+                stealSubTailR = lastSubOutR;
+                stealTailActive = (std::abs(stealTailL) + std::abs(stealTailR)
+                                 + std::abs(stealSubTailL) + std::abs(stealSubTailR)) > 1.0e-6f;
+            } else {
+                lastVoiceOutL = lastVoiceOutR = lastSubOutL = lastSubOutR = 0.0f;
             }
+
+            currentFrequency = targetFrequency;
+            glideFreqStage1 = targetFrequency;
+            oscillator.resetPhase(false);
+            vibPhase = 0.0f;
+            spectralMorph.reset();
+            dualFilter.reset();
+            subFilter.reset();
+            shaper.reset();
+            subShaper.reset();
+            spLatchA = spLatchB = spLatchC = false;
+            lastDestMods.fill(0.0f);
+            hadDetuneWidthMod = false;
+
             // 新規ノートオン時はベロシティゲインをアタック開始値に即座に設定
             currentVelGain_ = 1.0f - p.pVelSens->load(std::memory_order_relaxed) * (1.0f - currentVelocity);
-            oscillator.triggerPitchDecay(); // ★ ボイス再利用時やリリース中再トリガーでも確実にピッチエンベロープを発動！
+            oscillator.triggerPitchDecay();
 
             // 新規ノートオン時はパラメータのスムージングを現在のターゲット値に瞬時ジャンプさせ、アタックの遅れを防ぐ
             smoothedWtLevel.setCurrentAndTargetValue(p.pOscLevel->load(std::memory_order_relaxed));
@@ -289,12 +317,17 @@ public:
             for (int i = 0; i < 3; ++i) {
                 smoothedLfoRates[i].setCurrentAndTargetValue(p.pLfoRate[i]->load(std::memory_order_relaxed));
             }
-        }
 
-        ampEnv.noteOn(isLegato);
-        filterEnvA.noteOn(isLegato);
-        filterEnvB.noteOn(isLegato);
-        for (auto& env : modEnvs) env.noteOn(isLegato);
+            ampEnv.resetAndNoteOn();
+            filterEnvA.resetAndNoteOn();
+            filterEnvB.resetAndNoteOn();
+            for (auto& env : modEnvs) env.resetAndNoteOn();
+        } else {
+            ampEnv.noteOn(true);
+            filterEnvA.noteOn(true);
+            filterEnvB.noteOn(true);
+            for (auto& env : modEnvs) env.noteOn(true);
+        }
 
         // ★ Ver2.2: Free モードのときはグローバル・クロックへ位相を合わせる。
         //   これでノート非再生中も位相が進み、全ボイスの位相が揃う。
@@ -365,6 +398,8 @@ public:
     }
 
     bool getIsActive() const { return isActive; }
+    bool isReleasing() const noexcept { return ampEnv.isReleasing(); }
+    float getAmpEnvValue() const noexcept { return ampEnv.getCurrentValue(); }
     int getNoteNumber() const { return currentNoteNumber; }
     uint32_t getOnTime() const { return onTime; }
     Mseg& getMsegEngine(int index) { return msegs[index]; }
@@ -488,6 +523,10 @@ public:
         float contAlpha = std::exp(-1.0f / static_cast<float>(sampleRate * 0.0005));
         // ★+M.Pitch(23)/P.Decay(24)/P.Time(25)/FM Ratio(26)/FltA Vowel(27)/FltB Vowel(28)
         float destMods[kNumDests] = { 0.0f };
+        // ★ Phase 3: ブロック先頭サンプル i==0 で LFO Rate 変調 (dest 20..22) が 0 落ちするバグを修正
+        destMods[20] = lastDestMods[20];
+        destMods[21] = lastDestMods[21];
+        destMods[22] = lastDestMods[22];
 
         // ★候補H: ブロック内で不変のパラメータはここで1回だけ読み込む（毎サンプルのatomic読み込みを排除。出力は完全一致）
         int   lfoWave_[3], lfoBeat_[3], lfoTrig_[3];
@@ -531,6 +570,7 @@ public:
         //   つまり計算しても結果に一切影響しない = スキップして完全に同じ音になる。
         // ==================================================================
         bool srcUsed_[kNumSources] = { false };
+        bool subVolModulated = false;
         for (int s = 0; s < VoiceParams::kNumMatrixSlots; ++s) {
             const int  src  = (int)p.pMatrixSrc[s]->load(std::memory_order_relaxed);
             const int  dst  = (int)p.pMatrixDest[s]->load(std::memory_order_relaxed);
@@ -543,6 +583,7 @@ public:
             matBip_[numActiveLanes]  = p.pMatrixBip[s]->load(std::memory_order_relaxed) > 0.5f;
             ++numActiveLanes;
             srcUsed_[src] = true;
+            if (dst == 45 && std::abs(amt) > 1.0e-6f) subVolModulated = true;
         }
         // ★ 使われているソースだけを「動かす」。ON スイッチとの AND を取る。
         //   （runModEnv_ はボイス解放判定でも使うのでメンバー変数）
@@ -637,7 +678,8 @@ public:
         // ==================================================================
         const bool subAudible = (p.pSubOn->load(std::memory_order_relaxed) > 0.5f)
                               && (p.pSubVol->load(std::memory_order_relaxed) > 1.0e-5f
-                                  || smoothedSubVol.isSmoothing());
+                                  || smoothedSubVol.isSmoothing()
+                                  || subVolModulated);
         const bool dstSub = subAudible
                          && (p.pDstSub == nullptr || p.pDstSub->load(std::memory_order_relaxed) > 0.5f);
 
@@ -704,12 +746,38 @@ public:
                 subFilter.processStereo(bL, bR);
             }
 
-            // ボイス出力を加算ミックス（★Velocity感度を滑らかに適用）
+            // ボイス出力を加算ミックス（★Velocity感度を滑らかに適用＋ボイススチール時 3.5ms ディクリックテール）
             const float vg = aVal * currentVelGain_;
-            outL[i] += sL * vg;
-            outR[i] += sR * vg;
-            subOutL[i] += bL * vg;
-            subOutR[i] += bR * vg;
+            float totalOutL = sL * vg;
+            float totalOutR = sR * vg;
+            float totalSubL = bL * vg;
+            float totalSubR = bR * vg;
+
+            if (stealTailActive) {
+                stealTailL    *= stealDecayCoef;
+                stealTailR    *= stealDecayCoef;
+                stealSubTailL *= stealDecayCoef;
+                stealSubTailR *= stealDecayCoef;
+                totalOutL += stealTailL;
+                totalOutR += stealTailR;
+                totalSubL += stealSubTailL;
+                totalSubR += stealSubTailR;
+                if (std::abs(stealTailL) + std::abs(stealTailR)
+                    + std::abs(stealSubTailL) + std::abs(stealSubTailR) < 1.0e-6f) {
+                    stealTailL = stealTailR = stealSubTailL = stealSubTailR = 0.0f;
+                    stealTailActive = false;
+                }
+            }
+
+            lastVoiceOutL = totalOutL;
+            lastVoiceOutR = totalOutR;
+            lastSubOutL   = totalSubL;
+            lastSubOutR   = totalSubR;
+
+            outL[i]    += totalOutL;
+            outR[i]    += totalOutR;
+            subOutL[i] += totalSubL;
+            subOutR[i] += totalSubR;
         };
 
         // ★ Ver2.0 CPU: AudioBuffer::setSample/getSample を生ポインタ書き込みに置き換え
@@ -889,15 +957,18 @@ public:
             float modPDecayTime = juce::jlimit(1.0f, 2000.0f, smoothedPDecayTime.getNextValue() + destMods[25] * 2000.0f); // ★P.Time宛先
             oscillator.setPitchDecay(modPDecayAmt, modPDecayTime);
             oscillator.setDriftAmount(smoothedDrift.getNextValue());
-            // ★ コントロールレート更新: 16サンプル間引きにより、ノブ操作時のCPUスパイクを根絶
-            if ((i & 15) == 0) {
-                oscillator.setMorphA(currentModeA, aA, sA);
-                oscillator.setMorphB(currentModeB, aB, sB);
-                oscillator.setMorphC(currentModeC, aC, sC);
-                if (destMods[46] != 0.0f || destMods[47] != 0.0f) {
-                    oscillator.setUnisonDetune(juce::jlimit(0.0f, 1.0f, smoothedDetune.getCurrentValue() + destMods[46]));
-                    oscillator.setStereoWidth(juce::jlimit(0.0f, 1.0f, smoothedWidth.getCurrentValue() + destMods[47]));
-                }
+            // ★ Phase 3: Morph A/B/C は毎サンプル更新へ昇格（内部の差分キャッシュにより静止時コストゼロ、
+            //   LFO/ENV/ノブ変調時の 2.75kHz 階段ジッパーノイズ＆Sync 位相飛びクリックを完全根絶）
+            oscillator.setMorphA(currentModeA, aA, sA);
+            oscillator.setMorphB(currentModeB, aB, sB);
+            oscillator.setMorphC(currentModeC, aC, sC);
+
+            // ★ Phase 3: Detune / Width 変調 (dest 46/47) が 0 に戻った瞬間の張り付きバグを修正
+            const bool hasDWMod = (destMods[46] != 0.0f || destMods[47] != 0.0f);
+            if ((i & 15) == 0 && (hasDWMod || hadDetuneWidthMod)) {
+                oscillator.setUnisonDetune(juce::jlimit(0.0f, 1.0f, smoothedDetune.getCurrentValue() + destMods[46]));
+                oscillator.setStereoWidth(juce::jlimit(0.0f, 1.0f, smoothedWidth.getCurrentValue() + destMods[47]));
+                hadDetuneWidthMod = hasDWMod;
             }
             oscillator.setWavetableLevel(smoothedWtLevel.getNextValue());
             oscillator.setSubVolume(juce::jlimit(0.0f, 1.0f, smoothedSubVol.getNextValue() + destMods[45]));
@@ -1108,8 +1179,10 @@ public:
         const bool modEnvBusy = (runModEnv_[0] && modEnvs[0].isActive())
                              || (runModEnv_[1] && modEnvs[1].isActive())
                              || (runModEnv_[2] && modEnvs[2].isActive());
-        if (!ampEnv.isActive() && !filterEnvA.isActive() && !filterEnvB.isActive() && !modEnvBusy) {
+        if (!ampEnv.isActive() && !filterEnvA.isActive() && !filterEnvB.isActive() && !modEnvBusy && !stealTailActive) {
             isActive = false;
+            lastVoiceOutL = lastVoiceOutR = lastSubOutL = lastSubOutR = 0.0f;
+            stealTailL = stealTailR = stealSubTailL = stealSubTailR = 0.0f;
         }
     }
 
@@ -1203,4 +1276,11 @@ private:
     // ★ Ver2.0: GUI 表示用の変調量スナップショット
     std::array<float, kNumDests> lastDestMods = { 0.0f };
     float lastFltEnvA = 0.0f, lastFltEnvB = 0.0f;
+
+    // ★ Phase 3: ボイススチール時 3.5ms ゼロ遅延ディクリックテール & Detune/Width 変調復帰トラッキング
+    float stealDecayCoef = 0.9935f;
+    float stealTailL = 0.0f, stealTailR = 0.0f, stealSubTailL = 0.0f, stealSubTailR = 0.0f;
+    float lastVoiceOutL = 0.0f, lastVoiceOutR = 0.0f, lastSubOutL = 0.0f, lastSubOutR = 0.0f;
+    bool  stealTailActive = false;
+    bool  hadDetuneWidthMod = false;
 };
