@@ -223,7 +223,6 @@ public:
         stealTailL = stealTailR = stealSubTailL = stealSubTailR = 0.0f;
         lastVoiceOutL = lastVoiceOutR = lastSubOutL = lastSubOutR = 0.0f;
         stealTailActive = false;
-        hadDetuneWidthMod = false;
     }
 
     // ★ Phase 4: オーバーサンプリング切替時用・ヒープ確保ゼロのサンプルレート更新
@@ -296,6 +295,12 @@ public:
 
             currentFrequency = targetFrequency;
             glideFreqStage1 = targetFrequency;
+            // ★ Unison Pro: resetPhase() の前に最新の Unison 数 / DetMode / Detune / Width を同期し、
+            //   無音中に UNISON 数を変更した直後の1音目で新規レーンが位相0完全同相になるのを防止
+            if (p.pUni != nullptr)        oscillator.setUnisonCount((int)p.pUni->load(std::memory_order_relaxed));
+            if (p.pDetuneMode != nullptr) oscillator.setDetuneMode((int)p.pDetuneMode->load(std::memory_order_relaxed));
+            if (p.pDetune != nullptr)     oscillator.setUnisonDetune(p.pDetune->load(std::memory_order_relaxed));
+            if (p.pWidth != nullptr)      oscillator.setStereoWidth(p.pWidth->load(std::memory_order_relaxed));
             oscillator.resetPhase(false);
             vibPhase = 0.0f;
             spectralMorph.reset();
@@ -305,7 +310,6 @@ public:
             subShaper.reset();
             spLatchA = spLatchB = spLatchC = false;
             lastDestMods.fill(0.0f);
-            hadDetuneWidthMod = false;
 
             // 新規ノートオン時はベロシティゲインをアタック開始値に即座に設定
             currentVelGain_ = 1.0f - p.pVelSens->load(std::memory_order_relaxed) * (1.0f - currentVelocity);
@@ -1328,10 +1332,9 @@ private:
     std::array<float, kNumDests> lastDestMods = { 0.0f };
     float lastFltEnvA = 0.0f, lastFltEnvB = 0.0f;
 
-    // ★ Phase 3: ボイススチール時 3.5ms ゼロ遅延ディクリックテール & Detune/Width 変調復帰トラッキング
+    // ★ Phase 3: ボイススチール時 3.5ms ゼロ遅延ディクリックテール
     float stealDecayCoef = 0.9935f;
     float stealTailL = 0.0f, stealTailR = 0.0f, stealSubTailL = 0.0f, stealSubTailR = 0.0f;
     float lastVoiceOutL = 0.0f, lastVoiceOutR = 0.0f, lastSubOutL = 0.0f, lastSubOutR = 0.0f;
     bool  stealTailActive = false;
-    bool  hadDetuneWidthMod = false;
 };
