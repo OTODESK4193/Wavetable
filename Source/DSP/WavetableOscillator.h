@@ -8,8 +8,10 @@
 #include <complex>
 #include <atomic>
 #include <cmath>
+#include <cstring>
 #include <limits>
 #include <memory>
+#include <mutex>
 #include "SineShaper.h"  // ★ Ver2.6: fastTanh を共有
 #if defined(__AVX2__)
   #include <immintrin.h>   // ★ Ver2.5 (A): ユニゾン声の同時処理
@@ -33,23 +35,117 @@ public:
     //   （音を厳密に元へ戻したいときはここを 8 に戻すだけ）
     static constexpr int kMipInterval = 16;
 
-    struct WavetableSet : public juce::ReferenceCountedObject {
-        using Ptr = juce::ReferenceCountedObjectPtr<WavetableSet>;
+    static constexpr int kStandardFrameSize = 2048;
+    static constexpr int kMaxFrames         = 512;
+
+    // ==========================================================================
+    // ★ Phase 1: 完全イミュータブル WavetableSet & ロックフリー共有スロット
+    //   ・全テーブルを標準 2048 サンプル/フレームへ正規化し、DC除去・位相整列・
+    //     テーブル統一基準スケーリング・全10レベル帯域制限を適用後に公開する。
+    //   ・公開済みバッファをバックグラウンドからインプレース書き換えしないため、
+    //     Data Race / Tearing / ロード中クリックが構造的に発生しない。
+    // ==========================================================================
+    struct WavetableSet {
         std::array<juce::AudioBuffer<float>, NumLevels> levels;
-        int frameSize = 2048;
+        int frameSize = kStandardFrameSize; // 常に 2048 (厳密な2の冪乗)
         int numFrames = 0;
         int totalSamples = 0;
+        uint64_t tableId = 0;
         WavetableSet() = default;
     };
 
+    struct WavetableSlot {
+        std::atomic<const WavetableSet*> current{ nullptr };
+        std::atomic<int> activeReaders{ 0 };
+        std::atomic<int> loadJobId{ 0 };
+        std::mutex writerMutex;
+        std::vector<std::unique_ptr<const WavetableSet>> ownedSets;
+
+        struct ScopedRead {
+            const WavetableSlot* slot = nullptr;
+            const WavetableSet* ptr = nullptr;
+            explicit ScopedRead(const WavetableSlot* s) noexcept : slot(s) {
+                if (slot != nullptr) {
+                    const_cast<WavetableSlot*>(slot)->activeReaders.fetch_add(1, std::memory_order_seq_cst);
+                    ptr = slot->current.load(std::memory_order_acquire);
+                }
+            }
+            ~ScopedRead() noexcept {
+                if (slot != nullptr)
+                    const_cast<WavetableSlot*>(slot)->activeReaders.fetch_sub(1, std::memory_order_release);
+            }
+            ScopedRead(const ScopedRead&) = delete;
+            ScopedRead& operator=(const ScopedRead&) = delete;
+        };
+
+        void publish(std::unique_ptr<const WavetableSet> newSet) {
+            if (newSet == nullptr) return;
+            std::lock_guard<std::mutex> lk(writerMutex);
+            const WavetableSet* raw = newSet.get();
+            ownedSets.push_back(std::move(newSet));
+            current.store(raw, std::memory_order_seq_cst);
+
+            // オーディオスレッド / UIスレッドの読み取りが完全にゼロのときだけ古いセットを解放
+            if (activeReaders.load(std::memory_order_seq_cst) == 0 && ownedSets.size() > 1) {
+                std::erase_if(ownedSets, [raw](const std::unique_ptr<const WavetableSet>& p) {
+                    return p.get() != raw;
+                });
+            }
+        }
+    };
+
+    struct BlockWavetableGuard {
+        WavetableOscillator* osc = nullptr;
+        const WavetableSlot* slot = nullptr;
+        BlockWavetableGuard() = default;
+        BlockWavetableGuard(WavetableOscillator* o, const WavetableSlot* s) noexcept : osc(o), slot(s) {
+            if (slot != nullptr && osc != nullptr) {
+                const_cast<WavetableSlot*>(slot)->activeReaders.fetch_add(1, std::memory_order_seq_cst);
+                osc->blockSetPtr = slot->current.load(std::memory_order_acquire);
+            }
+        }
+        ~BlockWavetableGuard() noexcept {
+            if (osc != nullptr) osc->blockSetPtr = nullptr;
+            if (slot != nullptr)
+                const_cast<WavetableSlot*>(slot)->activeReaders.fetch_sub(1, std::memory_order_release);
+        }
+        BlockWavetableGuard(const BlockWavetableGuard&) = delete;
+        BlockWavetableGuard& operator=(const BlockWavetableGuard&) = delete;
+    };
+
+    BlockWavetableGuard acquireBlockWavetable() noexcept {
+        const bool usePrev = formulaPreviewActive.load(std::memory_order_relaxed)
+                          && previewSlot != nullptr
+                          && previewSlot->current.load(std::memory_order_acquire) != nullptr;
+        return BlockWavetableGuard(this, usePrev ? previewSlot.get() : mainSlot.get());
+    }
+
+    static std::shared_ptr<WavetableSlot> createEmptySlot() {
+        auto slot = std::make_shared<WavetableSlot>();
+        auto emptySet = std::make_unique<WavetableSet>();
+        for (int i = 0; i < NumLevels; ++i) {
+            emptySet->levels[i].setSize(1, kStandardFrameSize);
+            emptySet->levels[i].clear();
+        }
+        emptySet->totalSamples = kStandardFrameSize;
+        emptySet->frameSize = kStandardFrameSize;
+        emptySet->numFrames = 1;
+        emptySet->tableId = allocateTableId();
+        slot->publish(std::move(emptySet));
+        return slot;
+    }
+
+    void setSharedWavetableSlots(std::shared_ptr<WavetableSlot> mainS,
+                                 std::shared_ptr<WavetableSlot> previewS) noexcept {
+        if (mainS != nullptr) mainSlot = std::move(mainS);
+        previewSlot = std::move(previewS);
+    }
+
+    std::shared_ptr<WavetableSlot> getMainWavetableSlot() const noexcept { return mainSlot; }
+    std::shared_ptr<WavetableSlot> getPreviewWavetableSlot() const noexcept { return previewSlot; }
+
     // ==========================================================================
     // ★ Ver2.5 CPU/メモリ: 帯域制限タスク用のスレッドプールをプロセス全体で 1 本にする。
-    //
-    //   従来は `juce::ThreadPool backgroundPool{1};` をインスタンスのメンバーに
-    //   していたため、ボイス 32 個ぶん = スレッド 32 本が起動時に作られていた。
-    //   実際にテーブルを生成するのは voices[0] だけ（PolyVoiceManager が
-    //   結果を共有する）なので、31 本は最初から最後まで何もしない。
-    //   関数内 static にすることで、必要になった時点で 1 本だけ作られる。
     // ==========================================================================
     static juce::ThreadPool& sharedPool() {
         static juce::ThreadPool pool{ 1 };
@@ -57,21 +153,9 @@ public:
     }
 
     WavetableOscillator() {
-        // ★ Ver2.5: formatManager / ファクトリー波形の生成はコンストラクタでは行わない。
-        //   従来はここで loadFactoryWavetable(0) を呼んでいたため、
-        //   ボイス 32 個ぶん = 5.24MB x 32 = 約 168MB の確保と
-        //   帯域制限 FFT 18,432 回がプラグイン起動時に走っていた。
-        //   実際に使うのは PolyVoiceManager が共有する 1 セットだけなので、
-        //   ここでは「無音の空セット」を持たせるだけにする。
-        auto* emptySet = new WavetableSet();
-        for (int i = 0; i < NumLevels; ++i) {
-            emptySet->levels[i].setSize(1, 2048);
-            emptySet->levels[i].clear();
-        }
-        emptySet->totalSamples = 2048;
-        emptySet->frameSize = 2048;
-        emptySet->numFrames = 1;
-        currentWavetableSet = emptySet;
+        // ★ 起動時は軽量な無音セットのみ作成（実テーブルは PolyVoiceManager が共有スロットへ1回だけ構築）
+        mainSlot = createEmptySlot();
+        previewSlot = std::make_shared<WavetableSlot>();
 
         for (int i = 0; i < MaxLanes; ++i) {
             laneSlowScale[i] = 0.85f + 0.30f * driftRng.nextFloat();
@@ -84,14 +168,13 @@ public:
 
         prepareDrift();
         resetPhase();
-        // ★ Ver2.5: setUnison* 系に「値が変わったときだけ」ガードを付けたため、
-        //   初期状態のテーブル（detuneRatio / panL / panR / amp / increments）は
-        //   ここで必ず一度作っておく。
         recalculate();
     }
 
     ~WavetableOscillator() {
-        (*loadJobId)++;
+        // 進行中のバックグラウンドジョブがあればキャンセル可能にする
+        if (mainSlot != nullptr) mainSlot->loadJobId.fetch_add(1, std::memory_order_relaxed);
+        if (previewSlot != nullptr) previewSlot->loadJobId.fetch_add(1, std::memory_order_relaxed);
     }
 
     // ★ Ver2.5: ファイル読み込みを行うインスタンスだけがフォーマットを登録すればよい
@@ -113,34 +196,64 @@ public:
     }
 
     void loadFactoryWavetable(int index) {
-        const int myJobId = ++(*loadJobId);
-        WavetableSet::Ptr newSet = new WavetableSet();
-        int numFrames = 64;
-        newSet->totalSamples = 2048 * numFrames;
-        newSet->frameSize = 2048;
-        newSet->numFrames = numFrames;
+        // ★ Phase 1: 64 -> 128 フレーム化して Position 移動を 2 倍滑らかに。
+        //   さらに Basic Morph の位相統一・Harmonic Build の連続フェードイン・
+        //   Noise Fade の決定論的固定ノイズ化でフレーム間不連続を根絶。
+        constexpr int numFrames = 128;
+        constexpr int totalSamples = kStandardFrameSize * numFrames;
 
-        juce::AudioBuffer<float> tempRaw(1, newSet->totalSamples);
+        // Noise Fade (case 9) 用: 全フレーム共通の決定論的ノイズ (隣接フレーム間の無相関ザラつきを根絶)
+        std::array<float, kStandardFrameSize> fixedNoise{};
+        if (index == 9) {
+            uint32_t rng = 0x5A17E123u;
+            double mean = 0.0;
+            for (int i = 0; i < kStandardFrameSize; ++i) {
+                rng ^= rng << 13; rng ^= rng >> 17; rng ^= rng << 5;
+                float v = ((float)(rng & 0x00FFFFFFu) * (1.0f / 8388608.0f)) - 1.0f;
+                fixedNoise[(size_t)i] = v;
+                mean += (double)v;
+            }
+            const float dc = (float)(mean / (double)kStandardFrameSize);
+            float pk = 1.0e-6f;
+            for (auto& v : fixedNoise) { v -= dc; pk = std::max(pk, std::abs(v)); }
+            for (auto& v : fixedNoise) v /= pk;
+        }
+
+        juce::AudioBuffer<float> tempRaw(1, totalSamples);
         auto* w = tempRaw.getWritePointer(0);
 
         for (int f = 0; f < numFrames; ++f) {
-            float posMod = f / (float)(numFrames - 1);
-            for (int i = 0; i < 2048; ++i) {
-                float p = i / 2048.0f;
+            const float posMod = (float)f / (float)(numFrames - 1);
+            float* framePtr = w + f * kStandardFrameSize;
+            double dcSum = 0.0;
+
+            for (int i = 0; i < kStandardFrameSize; ++i) {
+                const float p = (float)i / (float)kStandardFrameSize;
                 float val = 0.0f;
                 switch (index) {
-                case 0:
-                    if (posMod < 0.333f) {
-                        float mix = posMod * 3.0f;
-                        val = std::sin(p * 6.2831853f) * (1.0f - mix) + (4.0f * std::abs(p - 0.5f) - 1.0f) * mix;
-                    }
-                    else if (posMod < 0.666f) {
-                        float mix = (posMod - 0.333f) * 3.0f;
-                        val = (4.0f * std::abs(p - 0.5f) - 1.0f) * (1.0f - mix) + (1.0f - 2.0f * p) * mix;
-                    }
-                    else {
-                        float mix = (posMod - 0.666f) * 3.0f;
-                        val = (1.0f - 2.0f * p) * (1.0f - mix) + (p < 0.5f ? 1.0f : -1.0f) * mix;
+                case 0: // Basic Morph: 全波形を 0° ゼロクロス上昇位相で統一し位相キャンセルを根絶
+                    {
+                        const float sine = std::sin(p * 6.2831853f);
+                        // 0° 開始の同位相三角波 (sin と同位相)
+                        const float tri  = (p < 0.25f) ? (4.0f * p)
+                                         : (p < 0.75f) ? (2.0f - 4.0f * p)
+                                                       : (4.0f * p - 4.0f);
+                        // 0° 開始の上昇ゼロクロス鋸歯状波 (基本波が sin と同位相)
+                        const float saw  = (p < 0.5f) ? (2.0f * p) : (2.0f * p - 2.0f);
+                        const float sqr  = (p < 0.5f) ? 1.0f : -1.0f;
+
+                        if (posMod < 0.3333333f) {
+                            const float mix = posMod * 3.0f;
+                            val = sine * (1.0f - mix) + tri * mix;
+                        }
+                        else if (posMod < 0.6666667f) {
+                            const float mix = (posMod - 0.3333333f) * 3.0f;
+                            val = tri * (1.0f - mix) + saw * mix;
+                        }
+                        else {
+                            const float mix = (posMod - 0.6666667f) * 3.0f;
+                            val = saw * (1.0f - mix) + sqr * mix;
+                        }
                     }
                     break;
                 case 1:
@@ -149,8 +262,15 @@ public:
                 case 2:
                     val = std::sin(std::fmod(p * (1.0f + posMod * 7.0f), 1.0f) * 6.2831853f) * (1.0f - p);
                     break;
-                case 3:
-                    for (int h = 1; h <= 1 + (int)(posMod * 15.0f); ++h) val += std::sin(p * h * 6.2831853f) / (float)h;
+                case 3: // Harmonic Build: 倍音を整数段差ではなく連続フェードインで積み上げる
+                    {
+                        const float maxHarm = 1.0f + posMod * 15.0f;
+                        const int topH = std::min(16, (int)std::ceil(maxHarm));
+                        for (int h = 1; h <= topH; ++h) {
+                            const float hw = juce::jlimit(0.0f, 1.0f, maxHarm - (float)(h - 1));
+                            val += hw * std::sin(p * (float)h * 6.2831853f) / (float)h;
+                        }
+                    }
                     break;
                 case 4:
                     val = std::sin(p * 6.2831853f + std::sin(p * 6.2831853f) * (posMod * 5.0f));
@@ -160,8 +280,9 @@ public:
                     break;
                 case 6:
                     for (int h = 1; h <= 12; ++h) {
-                        float amp = std::exp(-std::pow(std::abs((float)h - (2.0f + posMod * 10.0f)), 2.0f) * 0.5f);
-                        val += std::sin(p * h * 6.2831853f) * amp;
+                        const float d = (float)h - (2.0f + posMod * 10.0f);
+                        const float amp = std::exp(-(d * d) * 0.5f);
+                        val += std::sin(p * (float)h * 6.2831853f) * amp;
                     }
                     break;
                 case 7:
@@ -171,21 +292,19 @@ public:
                     val = std::sin(p * 6.2831853f) + posMod * std::sin(p * 3.0f * 6.2831853f) * 0.5f + posMod * posMod * std::sin(p * 5.0f * 6.2831853f) * 0.25f;
                     break;
                 case 9:
-                    val = std::sin(p * 6.2831853f) * (1.0f - posMod) + (juce::Random::getSystemRandom().nextFloat() * 2.0f - 1.0f) * posMod;
+                    val = std::sin(p * 6.2831853f) * (1.0f - posMod) + fixedNoise[(size_t)i] * posMod;
                     break;
                 case 10: // Drawbar Organ (888000000 to 888888888 morph)
                     {
                         static const float harmonics[9] = { 0.5f, 1.5f, 1.0f, 2.0f, 3.0f, 4.0f, 5.0f, 6.0f, 8.0f };
-                        float d1 = 1.0f; // 16'
-                        float d2 = 1.0f; // 5-1/3'
-                        float d3 = 1.0f; // 8'
-                        float d4 = posMod;
-                        float d5 = posMod * 0.9f;
-                        float d6 = posMod * 0.8f;
-                        float d7 = posMod * posMod * 0.7f;
-                        float d8 = posMod * posMod * 0.6f;
-                        float d9 = posMod * posMod * posMod * 0.5f;
-                        float amps[9] = { d1, d2, d3, d4, d5, d6, d7, d8, d9 };
+                        const float d1 = 1.0f, d2 = 1.0f, d3 = 1.0f;
+                        const float d4 = posMod;
+                        const float d5 = posMod * 0.9f;
+                        const float d6 = posMod * 0.8f;
+                        const float d7 = posMod * posMod * 0.7f;
+                        const float d8 = posMod * posMod * 0.6f;
+                        const float d9 = posMod * posMod * posMod * 0.5f;
+                        const float amps[9] = { d1, d2, d3, d4, d5, d6, d7, d8, d9 };
                         val = 0.0f;
                         for (int h = 0; h < 9; ++h)
                             val += amps[h] * std::sin(p * harmonics[h] * 6.2831853f);
@@ -194,12 +313,12 @@ public:
                 case 11: // Brass Horns (lip reed & bell resonance formant morph)
                     {
                         val = 0.0f;
-                        float centerHarm = 1.0f + posMod * 14.0f;
+                        const float centerHarm = 1.0f + posMod * 14.0f;
                         for (int h = 1; h <= 24; ++h) {
-                            float dist = std::abs((float)h - centerHarm);
-                            float bellWeight = std::exp(-dist * dist * 0.08f) * 1.5f;
-                            float baseWeight = 1.0f / (float)h;
-                            val += (baseWeight + bellWeight * posMod) * std::sin(p * h * 6.2831853f);
+                            const float dist = (float)h - centerHarm;
+                            const float bellWeight = std::exp(-dist * dist * 0.08f) * 1.5f;
+                            const float baseWeight = 1.0f / (float)h;
+                            val += (baseWeight + bellWeight * posMod) * std::sin(p * (float)h * 6.2831853f);
                         }
                     }
                     break;
@@ -213,7 +332,7 @@ public:
                     break;
                 case 13: // Electric Piano (Sine base + tine strike 7th/14th harmonics + reed warmth)
                     {
-                        float tineMix = posMod * 0.7f;
+                        const float tineMix = posMod * 0.7f;
                         val = std::sin(p * 6.2831853f) * (1.0f - posMod * 0.2f);
                         val += std::sin(p * 2.0f * 6.2831853f) * (0.35f * posMod);
                         val += std::sin(p * 3.0f * 6.2831853f) * (0.25f * posMod);
@@ -222,64 +341,38 @@ public:
                     }
                     break;
                 }
-                w[f * 2048 + i] = val;
+                framePtr[i] = val;
+                dcSum += (double)val;
             }
-            float peak = 1e-9f;
-            for (int i = 0; i < 2048; ++i) peak = std::max(peak, std::abs(w[f * 2048 + i]));
-            for (int i = 0; i < 2048; ++i) w[f * 2048 + i] /= peak;
+
+            // DC除去後にフレームピーク正規化（PWM Sweep等のDC偏りによるAC潰れを防止）
+            const float dc = (float)(dcSum / (double)kStandardFrameSize);
+            float peak = 0.0f;
+            for (int i = 0; i < kStandardFrameSize; ++i) {
+                framePtr[i] -= dc;
+                peak = std::max(peak, std::abs(framePtr[i]));
+            }
+            if (peak > 1.0e-5f) {
+                const float invPeak = 0.98f / peak;
+                for (int i = 0; i < kStandardFrameSize; ++i) framePtr[i] *= invPeak;
+            } else {
+                std::fill(framePtr, framePtr + kStandardFrameSize, 0.0f);
+            }
         }
 
-        for (int lvl = 0; lvl < NumLevels; ++lvl) {
-            newSet->levels[lvl].setSize(1, newSet->totalSamples);
-            newSet->levels[lvl].makeCopyOf(tempRaw);
-        }
-        currentWavetableSet = newSet;
-        runBandlimitingTask(myJobId, newSet, tempRaw);
+        // プロシージャル波形は既に位相整合・DC除去済み。位相整列は安全チェック付きで通し、
+        // 全10レベル厳密帯域制限を非同期構築してアトミック公開する。
+        publishAndBuildMipmaps(mainSlot, std::move(tempRaw), kStandardFrameSize, true);
     }
 
     void loadCustomWavetableFile(const juce::File& file) {
-        const int myJobId = ++(*loadJobId);
         if (!file.existsAsFile()) return;
-
-        ensureFormatManager(); // ★ Ver2.5
-        std::unique_ptr<juce::AudioFormatReader> reader(formatManager.createReaderFor(file));
-        if (reader == nullptr) return;
-
-        WavetableSet::Ptr newSet = new WavetableSet();
-        juce::AudioBuffer<float> tempRaw(1, (int)reader->lengthInSamples);
-        reader->read(&tempRaw, 0, (int)reader->lengthInSamples, 0, true, false);
-
-        newSet->totalSamples = tempRaw.getNumSamples();
-        newSet->frameSize = (newSet->totalSamples >= 2048) ? 2048 : newSet->totalSamples;
-        newSet->numFrames = std::max(1, newSet->totalSamples / newSet->frameSize);
-
-        for (int lvl = 0; lvl < NumLevels; ++lvl) {
-            newSet->levels[lvl].setSize(1, newSet->totalSamples);
-            newSet->levels[lvl].makeCopyOf(tempRaw);
-        }
-        currentWavetableSet = newSet;
-        runBandlimitingTask(myJobId, newSet, tempRaw);
+        loadWavFileIntoSlot(mainSlot, file);
     }
 
     void loadPreviewWavetableFile(const juce::File& file) {
         if (!file.existsAsFile()) return;
-        ensureFormatManager();
-        std::unique_ptr<juce::AudioFormatReader> reader(formatManager.createReaderFor(file));
-        if (reader == nullptr) return;
-
-        WavetableSet::Ptr newSet = new WavetableSet();
-        juce::AudioBuffer<float> tempRaw(1, (int)reader->lengthInSamples);
-        reader->read(&tempRaw, 0, (int)reader->lengthInSamples, 0, true, false);
-
-        newSet->totalSamples = tempRaw.getNumSamples();
-        newSet->frameSize = (newSet->totalSamples >= 2048) ? 2048 : newSet->totalSamples;
-        newSet->numFrames = std::max(1, newSet->totalSamples / newSet->frameSize);
-
-        for (int lvl = 0; lvl < NumLevels; ++lvl) {
-            newSet->levels[lvl].setSize(1, newSet->totalSamples);
-            newSet->levels[lvl].makeCopyOf(tempRaw);
-        }
-        previewWavetableSet = newSet;
+        loadWavFileIntoSlot(previewSlot, file);
     }
 
     void setFormulaPreviewActive(bool active) {
@@ -287,90 +380,38 @@ public:
     }
 
     void loadEmbeddedWavetableData(const void* data, size_t size) {
-        const int myJobId = ++(*loadJobId);
         if (data == nullptr || size == 0) return;
+
+        int chunkFrameSize = 0;
+        {
+            juce::MemoryInputStream chunkStream(data, size, false);
+            chunkFrameSize = detectWavFrameSizeFromStream(chunkStream);
+        }
 
         auto stream = std::make_unique<juce::MemoryInputStream>(data, size, false);
         juce::WavAudioFormat wavFormat;
         std::unique_ptr<juce::AudioFormatReader> reader(wavFormat.createReaderFor(stream.release(), true));
         if (reader == nullptr) return;
 
-        WavetableSet::Ptr newSet = new WavetableSet();
-        juce::AudioBuffer<float> tempRaw(1, (int)reader->lengthInSamples);
-        reader->read(&tempRaw, 0, (int)reader->lengthInSamples, 0, true, false);
+        juce::AudioBuffer<float> rawBuf;
+        if (!readAudioReaderMonoSafe(*reader, rawBuf)) return;
 
-        newSet->totalSamples = tempRaw.getNumSamples();
-        newSet->frameSize = (newSet->totalSamples >= 2048) ? 2048 : newSet->totalSamples;
-        newSet->numFrames = std::max(1, newSet->totalSamples / newSet->frameSize);
-
-        for (int lvl = 0; lvl < NumLevels; ++lvl) {
-            newSet->levels[lvl].setSize(1, newSet->totalSamples);
-            newSet->levels[lvl].makeCopyOf(tempRaw);
-        }
-        currentWavetableSet = newSet;
-        runBandlimitingTask(myJobId, newSet, tempRaw);
-    }
-
-    void runBandlimitingTask(int myJobId, WavetableSet::Ptr newSet, juce::AudioBuffer<float> tempRaw) {
-        // ★ Ver2.5: removeAllJobs(true, 10) は「最大 10ms のブロッキング待ち」で、
-        //   これがオーディオスレッドから呼ばれるとドロップアウトの直接原因になる。
-        //   loadJobId を進めるだけで古いジョブは自分で早期 return するので、
-        //   ここで待つ必要はまったくない。
-        // ★ Ver2.5: loadJobId は shared_ptr で持つ。こうしておくと、
-        //   オシレーターが先に破棄されてもバックグラウンドのジョブが
-        //   安全にキャンセル判定を続けられる（デストラクタで待つ必要がない）。
-        sharedPool().addJob([myJobId, newSet, tempRaw, jobId = loadJobId]() { // ★ 共有プールを利用
-            juce::dsp::FFT fft(11);
-            juce::AudioBuffer<float> workBuf(1, 4096);
-            for (int lvl = 1; lvl < NumLevels; ++lvl) {
-                if (myJobId != jobId->load()) return;
-                for (int f = 0; f < newSet->numFrames; ++f) {
-                    if (myJobId != jobId->load()) return;
-                    workBuf.clear();
-                    auto* workPtr = workBuf.getWritePointer(0);
-                    for (int i = 0; i < 2048; ++i) {
-                        size_t srcIdx = static_cast<size_t>(f) * 2048 + static_cast<size_t>(i);
-                        workPtr[i] = (srcIdx < static_cast<size_t>(newSet->totalSamples)) ? tempRaw.getSample(0, static_cast<int>(srcIdx)) : 0.0f;
-                    }
-                    fft.performRealOnlyForwardTransform(workPtr);
-                    int harmonicLimit = std::max(2, 1024 >> lvl);
-                    int transitionStart = (int)(harmonicLimit * 0.8f);
-                    for (int k = transitionStart; k <= 1024; ++k) {
-                        float multiplier = 0.0f;
-                        if (k < harmonicLimit) {
-                            float fraction = (float)(k - transitionStart) / (float)(harmonicLimit - transitionStart);
-                            multiplier = 0.5f * (1.0f + std::cos(fraction * juce::MathConstants<float>::pi));
-                        }
-                        if (k == 1024) workPtr[1] *= multiplier;
-                        else { workPtr[2 * k] *= multiplier; workPtr[2 * k + 1] *= multiplier; }
-                    }
-                    workPtr[0] = 0.0f;
-                    fft.performRealOnlyInverseTransform(workPtr);
-                    float peak = 1e-9f;
-                    for (int i = 0; i < 2048; ++i) peak = std::max(peak, std::abs(workPtr[i]));
-                    const float normalizeScale = (peak > 1e-9f) ? (1.0f / peak) : 1.0f;
-                    auto* destPtr = newSet->levels[lvl].getWritePointer(0);
-                    for (int i = 0; i < 2048; ++i) {
-                        size_t dstIdx = static_cast<size_t>(f) * 2048 + static_cast<size_t>(i);
-                        if (dstIdx < static_cast<size_t>(newSet->totalSamples)) {
-                            destPtr[dstIdx] = juce::jlimit(-1.0f, 1.0f, workPtr[i] * normalizeScale);
-                        }
-                    }
-                }
-            }
-            });
+        const int detectedFrameSize = inferFrameSize(rawBuf.getNumSamples(), chunkFrameSize);
+        publishAndBuildMipmaps(mainSlot, std::move(rawBuf), detectedFrameSize, true);
     }
 
     void generateSingleCycle(std::array<float, 512>& displayBuffer) {
-        WavetableSet::Ptr set = currentWavetableSet.get();
-        if (set == nullptr || set->totalSamples == 0) { displayBuffer.fill(0.0f); return; }
+        WavetableSlot::ScopedRead guard(mainSlot.get());
+        const WavetableSet* set = guard.ptr;
+        if (set == nullptr || set->totalSamples == 0 || set->numFrames <= 0) { displayBuffer.fill(0.0f); return; }
         auto* ptr = set->levels[0].getReadPointer(0);
-        float framePos = wtPosition * (float)std::max(0, set->numFrames - 1);
-        int frameIdx = (int)framePos;
-        float frameFrac = framePos - (float)frameIdx;
+        const float safePos = std::isfinite(wtPosition) ? juce::jlimit(0.0f, 1.0f, wtPosition) : 0.0f;
+        const float framePos = safePos * (float)std::max(0, set->numFrames - 1);
+        const int frameIdx = juce::jlimit(0, std::max(0, set->numFrames - 1), (int)framePos);
+        const float frameFrac = framePos - (float)frameIdx;
 
-        size_t f0_base = static_cast<size_t>(frameIdx) * static_cast<size_t>(set->frameSize);
-        size_t f1_base = static_cast<size_t>(std::min(frameIdx + 1, set->numFrames - 1)) * static_cast<size_t>(set->frameSize);
+        const size_t f0_base = static_cast<size_t>(frameIdx) * static_cast<size_t>(set->frameSize);
+        const size_t f1_base = static_cast<size_t>(std::min(frameIdx + 1, set->numFrames - 1)) * static_cast<size_t>(set->frameSize);
 
         for (int i = 0; i < 512; ++i) {
             float originalPhase = i / 512.0f;
@@ -451,10 +492,10 @@ public:
         detuneMode = nm;
         recalculate();
     }
-    void setWavetablePosition(float pos) { wtPosition = pos; }
+    void setWavetablePosition(float pos) {
+        wtPosition = std::isfinite(pos) ? juce::jlimit(0.0f, 1.0f, pos) : 0.0f;
+    }
     float getWavetablePosition() const { return wtPosition; }
-    WavetableSet::Ptr getWavetableSet() const { return currentWavetableSet; }
-    void setWavetableSet(WavetableSet::Ptr newSet) { currentWavetableSet = newSet; }
     float getMorphAAmount() const { return morphAAmount; }
     float getMorphAShift() const { return morphAShift; }
     float getMorphBAmount() const { return morphBAmount; }
@@ -567,6 +608,12 @@ public:
         dcFilterL_x1 = 0.0f; dcFilterL_y1 = 0.0f;
         dcFilterR_x1 = 0.0f; dcFilterR_y1 = 0.0f;
 
+        // ★ テーブル切替マイクロクロスフェード状態のリセット（新規ノートオン時に前ノート音を混ぜない）
+        wtDeclickPhase = 1.0f;
+        wtLastOutL = 0.0f; wtLastOutR = 0.0f;
+        wtFadeStartL = 0.0f; wtFadeStartR = 0.0f;
+        lastRenderedTableId = 0;
+
         // ★ 完全フリーラン設計:
         // ドリフト状態変数はノートオン時にリセットせず継続させ、
         // アナログVCO特有の自然な彷徨いを維持（レガート演奏でのピッチ息継ぎ・ブツ切りを防止）
@@ -578,10 +625,29 @@ public:
     void getSampleStereo(float& outL, float& outR, float& subL, float& subR) {
         sampleCounter++;
         outL = 0.0f; outR = 0.0f; subL = 0.0f; subR = 0.0f;
-        WavetableSet::Ptr set = (formulaPreviewActive.load(std::memory_order_relaxed) && previewWavetableSet != nullptr) 
-                                ? previewWavetableSet.get() 
-                                : currentWavetableSet.get();
-        if (set == nullptr || set->totalSamples == 0) return;
+
+        // ★ Phase 1: ブロック単位の acquireBlockWavetable() 済みならアトミック命令ゼロ。
+        //   直接呼び出し時のみフォールバック ScopedRead で安全に読み取る。
+        const WavetableSlot* fallbackSlot = nullptr;
+        if (blockSetPtr == nullptr) {
+            const bool usePrev = formulaPreviewActive.load(std::memory_order_relaxed)
+                              && previewSlot != nullptr
+                              && previewSlot->current.load(std::memory_order_acquire) != nullptr;
+            fallbackSlot = usePrev ? previewSlot.get() : mainSlot.get();
+        }
+        WavetableSlot::ScopedRead fallbackGuard(fallbackSlot);
+        const WavetableSet* set = (blockSetPtr != nullptr) ? blockSetPtr : fallbackGuard.ptr;
+        if (set == nullptr || set->totalSamples == 0 || set->numFrames <= 0) return;
+
+        // ★ 発音中にウェーブテーブルが切り替わった場合は 3ms マイクロクロスフェードでクリックを根絶
+        if (set->tableId != lastRenderedTableId) {
+            if (lastRenderedTableId != 0) {
+                wtFadeStartL = wtLastOutL;
+                wtFadeStartR = wtLastOutR;
+                wtDeclickPhase = 0.0f;
+            }
+            lastRenderedTableId = set->tableId;
+        }
 
         pitchEnvState = (pitchEnvState < 0.0001f) ? 0.0f : pitchEnvState * pitchDecayCoef;
         // ★候補C: pow(2,x)→exp2 (同値・高速)
@@ -594,9 +660,10 @@ public:
         }
         const float dynamicPitchMult = cachedPitchMult;
 
-        float framePos = wtPosition * (float)std::max(0, set->numFrames - 1);
-        int frameIdx = (int)framePos;
-        float frameFrac = framePos - (float)frameIdx;
+        const float safePos = std::isfinite(wtPosition) ? juce::jlimit(0.0f, 1.0f, wtPosition) : 0.0f;
+        const float framePos = safePos * (float)std::max(0, set->numFrames - 1);
+        const int frameIdx = juce::jlimit(0, std::max(0, set->numFrames - 1), (int)framePos);
+        const float frameFrac = framePos - (float)frameIdx;
 
         size_t f0_base = static_cast<size_t>(frameIdx) * static_cast<size_t>(set->frameSize);
         size_t f1_base = static_cast<size_t>(std::min(frameIdx + 1, set->numFrames - 1)) * static_cast<size_t>(set->frameSize);
@@ -724,6 +791,7 @@ public:
         auto lanesShareLevel = [&](int blk, int nLanes) noexcept -> int {
             static constexpr int kSimdMinLanes = 3; // 実測の分岐点（uni<=2 では逆効果）
             if (nLanes < kSimdMinLanes) return -1;
+            if (frameSizeL <= 0 || (frameSizeL & (frameSizeL - 1)) != 0) return -1; // ★ 非2冪の安全ガード
             const int lvlB = cachedLvl0[blk * SimdWidth];
             if (lvlB < 0) return -1;
             for (int i = 1; i < nLanes; ++i)
@@ -857,7 +925,7 @@ public:
                     if ((sampleCounter & (kMipInterval - 1)) == 0 || lvl0 < 0) {
                         // ★ Warp位相傾斜とFM Carson帯域拡大を掛け合わせた真の実効ステップ
                         const float effectiveStep = juce::jlimit(1.0e-6f, 0.499f, step * totalSlope);
-                        float maxH = (float)sampleRate / (2.0f * std::max(1.0f, effectiveStep * (float)sampleRate));
+                        float maxH = 0.5f / effectiveStep;
                         if (!std::isfinite(maxH)) maxH = 1.0f;
 
                         lvl0 = 0; float hL = 1024.0f;
@@ -986,7 +1054,7 @@ public:
                     if ((sampleCounter & (kMipInterval - 1)) == 0 || lvl0 < 0) {
                         // ★ Warp位相傾斜とFM Carson帯域拡大を掛け合わせた真の実効ステップ
                         const float effectiveStep = juce::jlimit(1.0e-6f, 0.499f, step * totalSlope);
-                        float maxH = (float)sampleRate / (2.0f * std::max(1.0f, effectiveStep * (float)sampleRate));
+                        float maxH = 0.5f / effectiveStep;
                         if (!std::isfinite(maxH)) maxH = 1.0f;
 
                         lvl0 = 0; float hL = 1024.0f;
@@ -1070,6 +1138,20 @@ public:
         
         float nextR = finalR - dcFilterR_x1 + dcFilterCoeff * dcFilterR_y1;
         dcFilterR_x1 = finalR; dcFilterR_y1 = nextR;
+
+        // ★ Phase 1: 演奏中のウェーブテーブル切替・バックグラウンドミップ昇格時の 3ms マイクロクロスフェード
+        if (wtDeclickPhase < 1.0f) {
+            wtDeclickPhase += 1.0f / (0.003f * (float)sampleRate);
+            if (wtDeclickPhase >= 1.0f) {
+                wtDeclickPhase = 1.0f;
+            } else {
+                const float fade = 0.5f - 0.5f * std::cos(wtDeclickPhase * juce::MathConstants<float>::pi);
+                nextL = wtFadeStartL * (1.0f - fade) + nextL * fade;
+                nextR = wtFadeStartR * (1.0f - fade) + nextR * fade;
+            }
+        }
+        wtLastOutL = nextL;
+        wtLastOutR = nextR;
         
         outL = nextL; outR = nextR;
 
@@ -1353,18 +1435,427 @@ private:
     float dcFilterL_x1 = 0.0f, dcFilterL_y1 = 0.0f;
     float dcFilterR_x1 = 0.0f, dcFilterR_y1 = 0.0f;
 
+    // ★ Phase 1: 発音中のウェーブテーブル切替クリックを根絶する 3ms マイクロクロスフェード状態
+    uint64_t lastRenderedTableId = 0;
+    float wtDeclickPhase = 1.0f;
+    float wtLastOutL = 0.0f, wtLastOutR = 0.0f;
+    float wtFadeStartL = 0.0f, wtFadeStartR = 0.0f;
+
     juce::AudioFormatManager formatManager;
-
-    // ★ Ver2.5: インスタンス毎の ThreadPool は廃止（sharedPool() へ統合）。
-    //   従来はボイス 32 個ぶん = スレッド 32 本が起動時に作られていた。
-
-    // ★ Ver2.5: shared_ptr で持つことで、バックグラウンドジョブが
-    //   オシレーターより長生きしても安全にキャンセル判定できる
-    std::shared_ptr<std::atomic<int>> loadJobId = std::make_shared<std::atomic<int>>(0);
     bool formatsRegistered = false;
-    juce::ReferenceCountedObjectPtr<WavetableSet> currentWavetableSet;
-    juce::ReferenceCountedObjectPtr<WavetableSet> previewWavetableSet;
+
+    // ★ Phase 1: ロックフリー共有スロット (PolyVoiceManager が全32ボイスへ共有)
+    std::shared_ptr<WavetableSlot> mainSlot;
+    std::shared_ptr<WavetableSlot> previewSlot;
+    const WavetableSet* blockSetPtr = nullptr; // acquireBlockWavetable() 中のキャッシュポインタ
     std::atomic<bool> formulaPreviewActive{ false };
+
+    static uint64_t allocateTableId() noexcept {
+        static std::atomic<uint64_t> counter{ 1 };
+        return counter.fetch_add(1, std::memory_order_relaxed);
+    }
+
+    // ==========================================================================
+    // ★ Phase 1: WAV RIFF チャンク解析 (`clm `, `srge`) によるフレームサイズ検出
+    // ==========================================================================
+    static int detectWavFrameSizeFromStream(juce::InputStream& in) {
+        if (in.getTotalLength() < 12) return 0;
+        in.setPosition(0);
+        char riff[4] = {}, wave[4] = {};
+        if (in.read(riff, 4) != 4 || std::memcmp(riff, "RIFF", 4) != 0) return 0;
+        in.readInt(); // file size
+        if (in.read(wave, 4) != 4 || std::memcmp(wave, "WAVE", 4) != 0) return 0;
+
+        for (int chunkGuard = 0; chunkGuard < 64 && !in.isExhausted(); ++chunkGuard) {
+            char cid[4] = {};
+            if (in.read(cid, 4) != 4) break;
+            const uint32_t csz = (uint32_t)in.readInt();
+            const int64_t dataStart = in.getPosition();
+
+            if (std::memcmp(cid, "clm ", 4) == 0 && csz >= 4) {
+                char buf[65] = {};
+                const int toRead = (int)std::min<uint32_t>(csz, 64u);
+                in.read(buf, toRead);
+                buf[toRead] = '\0';
+                if (const char* marker = std::strstr(buf, "<!>")) {
+                    const int parsed = std::atoi(marker + 3);
+                    if (parsed >= 64 && parsed <= 8192) return parsed;
+                }
+            }
+            else if (std::memcmp(cid, "srge", 4) == 0 && csz >= 8) {
+                in.readInt(); // version
+                const int parsed = in.readInt();
+                if (parsed >= 64 && parsed <= 8192) return parsed;
+            }
+
+            const int64_t nextPos = dataStart + (int64_t)csz + (int64_t)(csz & 1u);
+            if (nextPos <= dataStart || nextPos > in.getTotalLength()) break;
+            in.setPosition(nextPos);
+        }
+        return 0;
+    }
+
+    static int inferFrameSize(int totalSamples, int chunkFrameSize) noexcept {
+        if (chunkFrameSize >= 64 && chunkFrameSize <= 8192 && totalSamples >= chunkFrameSize)
+            return chunkFrameSize;
+        if (totalSamples <= 0) return kStandardFrameSize;
+        if (totalSamples < kStandardFrameSize) return totalSamples;
+        if ((totalSamples % 2048) == 0) return 2048;
+        if ((totalSamples % 1024) == 0) return 1024; // VPS Avenger / 1024系テーブル救済
+        if ((totalSamples % 512)  == 0) return 512;
+        if ((totalSamples % 256)  == 0) return 256;
+        return kStandardFrameSize;
+    }
+
+    static bool readAudioReaderMonoSafe(juce::AudioFormatReader& reader, juce::AudioBuffer<float>& outMono) {
+        constexpr int64_t kMaxReadSamples = (int64_t)kStandardFrameSize * (int64_t)kMaxFrames * 4;
+        const int numSamples = (int)std::min<int64_t>(reader.lengthInSamples, kMaxReadSamples);
+        if (numSamples <= 0) return false;
+
+        outMono.setSize(1, numSamples);
+        outMono.clear();
+        reader.read(&outMono, 0, numSamples, 0, true, false);
+
+        // ステレオWAVで左chが無音かつ右chに信号がある場合のみ右chへフォールバック
+        if (reader.numChannels >= 2) {
+            const float* lp = outMono.getReadPointer(0);
+            float lPeak = 0.0f;
+            for (int i = 0; i < numSamples; ++i) lPeak = std::max(lPeak, std::abs(lp[i]));
+            if (lPeak < 1.0e-6f) {
+                reader.read(&outMono, 0, numSamples, 0, false, true);
+            }
+        }
+        return true;
+    }
+
+    void loadWavFileIntoSlot(const std::shared_ptr<WavetableSlot>& targetSlot, const juce::File& file) {
+        if (targetSlot == nullptr || !file.existsAsFile()) return;
+        ensureFormatManager();
+
+        int chunkFrameSize = 0;
+        if (auto fileStream = file.createInputStream()) {
+            chunkFrameSize = detectWavFrameSizeFromStream(*fileStream);
+        }
+
+        std::unique_ptr<juce::AudioFormatReader> reader(formatManager.createReaderFor(file));
+        if (reader == nullptr) return;
+
+        juce::AudioBuffer<float> rawBuf;
+        if (!readAudioReaderMonoSafe(*reader, rawBuf)) return;
+
+        const int detectedFrameSize = inferFrameSize(rawBuf.getNumSamples(), chunkFrameSize);
+        publishAndBuildMipmaps(targetSlot, std::move(rawBuf), detectedFrameSize, true);
+    }
+
+    static int powerOfTwoOrder(int n) noexcept {
+        if (n < 2 || (n & (n - 1)) != 0) return -1;
+        int ord = 0;
+        while ((1 << ord) < n) ++ord;
+        return ord;
+    }
+
+    // 任意長の単周期フレームを標準 2048 サンプルへ完全周期リサンプリング
+    static void resampleFramesTo2048(const juce::AudioBuffer<float>& rawBuf,
+                                     int srcFrameSize,
+                                     int numFrames,
+                                     juce::AudioBuffer<float>& dst2048) {
+        dst2048.setSize(1, numFrames * kStandardFrameSize);
+        const float* srcAll = rawBuf.getReadPointer(0);
+        const int totalIn = rawBuf.getNumSamples();
+        float* dstAll = dst2048.getWritePointer(0);
+
+        if (srcFrameSize == kStandardFrameSize) {
+            for (int f = 0; f < numFrames; ++f) {
+                const int srcBase = f * kStandardFrameSize;
+                float* d = dstAll + f * kStandardFrameSize;
+                for (int i = 0; i < kStandardFrameSize; ++i) {
+                    const float v = (srcBase + i < totalIn) ? srcAll[srcBase + i] : 0.0f;
+                    d[i] = std::isfinite(v) ? v : 0.0f;
+                }
+            }
+            return;
+        }
+
+        const int srcOrder = powerOfTwoOrder(srcFrameSize);
+        if (srcOrder >= 6 && srcOrder <= 13) {
+            // 2の冪乗 (64..8192): FFTゼロパディング/トランケーションによる完全帯域制限リサンプリング
+            juce::dsp::FFT srcFft(srcOrder);
+            juce::dsp::FFT dstFft(11); // 2048
+            std::vector<float> srcSpec((size_t)(srcFrameSize * 2), 0.0f);
+            std::vector<float> dstSpec((size_t)(kStandardFrameSize * 2), 0.0f);
+            const int copyBins = std::min(srcFrameSize / 2, kStandardFrameSize / 2) - 1;
+            const float scale = (float)kStandardFrameSize / (float)srcFrameSize;
+
+            for (int f = 0; f < numFrames; ++f) {
+                std::fill(srcSpec.begin(), srcSpec.end(), 0.0f);
+                const int srcBase = f * srcFrameSize;
+                for (int i = 0; i < srcFrameSize; ++i) {
+                    const float v = (srcBase + i < totalIn) ? srcAll[srcBase + i] : 0.0f;
+                    srcSpec[(size_t)i] = std::isfinite(v) ? v : 0.0f;
+                }
+                srcFft.performRealOnlyForwardTransform(srcSpec.data(), true);
+
+                std::fill(dstSpec.begin(), dstSpec.end(), 0.0f);
+                for (int k = 1; k <= copyBins; ++k) {
+                    dstSpec[(size_t)(2 * k)]     = srcSpec[(size_t)(2 * k)]     * scale;
+                    dstSpec[(size_t)(2 * k + 1)] = srcSpec[(size_t)(2 * k + 1)] * scale;
+                }
+                dstFft.performRealOnlyInverseTransform(dstSpec.data());
+
+                float* d = dstAll + f * kStandardFrameSize;
+                for (int i = 0; i < kStandardFrameSize; ++i) {
+                    const float v = dstSpec[(size_t)i];
+                    d[i] = std::isfinite(v) ? v : 0.0f;
+                }
+            }
+            return;
+        }
+
+        // 非2冪 (例: 600サンプル等の単周期WAV): 4点周期 Hermite 補間で 2048 サンプルへ変換
+        for (int f = 0; f < numFrames; ++f) {
+            const int srcBase = f * srcFrameSize;
+            const int avail = std::min(srcFrameSize, std::max(0, totalIn - srcBase));
+            float* d = dstAll + f * kStandardFrameSize;
+            if (avail <= 0) {
+                std::fill(d, d + kStandardFrameSize, 0.0f);
+                continue;
+            }
+            const double step = (double)avail / (double)kStandardFrameSize;
+            for (int i = 0; i < kStandardFrameSize; ++i) {
+                const double posD = (double)i * step;
+                const int p1 = (int)posD % avail;
+                const float frac = (float)(posD - std::floor(posD));
+                const int p0 = (p1 - 1 + avail) % avail;
+                const int p2 = (p1 + 1) % avail;
+                const int p3 = (p1 + 2) % avail;
+                const float y0 = std::isfinite(srcAll[srcBase + p0]) ? srcAll[srcBase + p0] : 0.0f;
+                const float y1 = std::isfinite(srcAll[srcBase + p1]) ? srcAll[srcBase + p1] : 0.0f;
+                const float y2 = std::isfinite(srcAll[srcBase + p2]) ? srcAll[srcBase + p2] : 0.0f;
+                const float y3 = std::isfinite(srcAll[srcBase + p3]) ? srcAll[srcBase + p3] : 0.0f;
+                d[i] = hermite(frac, y0, y1, y2, y3);
+            }
+        }
+    }
+
+    // ==========================================================================
+    // ★ Phase 1: 統一ウェーブテーブル前処理 & 全10レベル厳密ミップマップ構築パイプライン
+    //   1) 2048点周期リサンプリング・NaN除去・全フレームDC完全除去・テーブル統一正規化
+    //   2) 即応用のイミュータブル quickSet を即時公開 (UIブロック < 2ms)
+    //   3) バックグラウンドで「累積アンカー付きFFT循環相互相関位相整列」および
+    //      「全10レベル (lvl=0..9) 帯域制限ミップマップ (Nyquist厳密ゼロ・再正規化なし)」を
+    //      新規イミュータブル fullSet に構築し、完了後に1回のアトミック publish で差し替える。
+    // ==========================================================================
+    void publishAndBuildMipmaps(const std::shared_ptr<WavetableSlot>& targetSlot,
+                                juce::AudioBuffer<float> rawBuf,
+                                int srcFrameSize,
+                                bool enablePhaseAlign) {
+        if (targetSlot == nullptr) return;
+        const int myJobId = targetSlot->loadJobId.fetch_add(1, std::memory_order_acq_rel) + 1;
+
+        const int totalIn = rawBuf.getNumSamples();
+        const int safeSrcFs = std::max(1, srcFrameSize);
+        const int numFrames = juce::jlimit(1, kMaxFrames, std::max(1, totalIn / safeSrcFs));
+
+        // --- Stage 2 & 3: 標準 2048 点変換 + 全フレーム DC 完全除去 + テーブル統一正規化 ---
+        auto base2048 = std::make_shared<juce::AudioBuffer<float>>();
+        resampleFramesTo2048(rawBuf, safeSrcFs, numFrames, *base2048);
+
+        float* basePtr = base2048->getWritePointer(0);
+        float globalPeak = 0.0f;
+        for (int f = 0; f < numFrames; ++f) {
+            float* fp = basePtr + f * kStandardFrameSize;
+            double dcSum = 0.0;
+            for (int i = 0; i < kStandardFrameSize; ++i) dcSum += (double)fp[i];
+            const float dc = (float)(dcSum / (double)kStandardFrameSize);
+            for (int i = 0; i < kStandardFrameSize; ++i) {
+                fp[i] -= dc;
+                globalPeak = std::max(globalPeak, std::abs(fp[i]));
+            }
+        }
+        if (globalPeak > 1.0e-5f) {
+            const float tableScale = 0.98f / globalPeak;
+            const int totalOut = numFrames * kStandardFrameSize;
+            for (int i = 0; i < totalOut; ++i) basePtr[i] *= tableScale;
+        } else {
+            base2048->clear();
+        }
+
+        // --- 即応用の仮イミュータブルセット (quickSet) を公開 ---
+        {
+            auto quickSet = std::make_unique<WavetableSet>();
+            quickSet->frameSize = kStandardFrameSize;
+            quickSet->numFrames = numFrames;
+            quickSet->totalSamples = numFrames * kStandardFrameSize;
+            quickSet->tableId = allocateTableId();
+            for (int lvl = 0; lvl < NumLevels; ++lvl) {
+                quickSet->levels[lvl].setSize(1, quickSet->totalSamples);
+                quickSet->levels[lvl].makeCopyOf(*base2048);
+            }
+            targetSlot->publish(std::move(quickSet));
+        }
+
+        // --- Stage 4 & 6: バックグラウンドで位相整列 + 全10レベル厳密ミップマップを構築 ---
+        sharedPool().addJob([myJobId, targetSlot, base2048, numFrames, enablePhaseAlign]() {
+            if (myJobId != targetSlot->loadJobId.load(std::memory_order_acquire)) return;
+
+            constexpr int N = kStandardFrameSize; // 2048
+            constexpr int kSpecFloats = (N / 2 + 1) * 2; // 2050 (k = 0 .. 1024 の Re/Im)
+
+            juce::dsp::FFT fft(11);
+            std::vector<float> workBuf((size_t)(N * 2), 0.0f);
+            std::vector<float> corrBuf((size_t)(N * 2), 0.0f);
+
+            // 全フレームの順FFTを1回だけ計算してキャッシュ (従来比 FFT 回数ほぼ半減)
+            std::vector<float> allSpecs((size_t)numFrames * (size_t)kSpecFloats, 0.0f);
+            std::vector<float> frameEnergy((size_t)numFrames, 0.0f);
+
+            const float* srcAll = base2048->getReadPointer(0);
+            for (int f = 0; f < numFrames; ++f) {
+                if (myJobId != targetSlot->loadJobId.load(std::memory_order_acquire)) return;
+                std::fill(workBuf.begin(), workBuf.end(), 0.0f);
+                std::memcpy(workBuf.data(), srcAll + f * N, sizeof(float) * (size_t)N);
+                fft.performRealOnlyForwardTransform(workBuf.data(), true);
+
+                // DC (k=0: [0,1]) と Nyquist (k=1024: [2048,2049]) を厳密ゼロ化
+                workBuf[0] = 0.0f; workBuf[1] = 0.0f;
+                workBuf[N] = 0.0f; workBuf[N + 1] = 0.0f;
+
+                float* dstSpec = allSpecs.data() + (size_t)f * (size_t)kSpecFloats;
+                std::memcpy(dstSpec, workBuf.data(), sizeof(float) * (size_t)kSpecFloats);
+
+                // Parseval の定理による DC/Nyquist 除去後エネルギー: (2/N) * sum_{k=1..N/2-1} |X[k]|^2
+                double energyAcc = 0.0;
+                for (int k = 1; k < N / 2; ++k) {
+                    const double re = (double)dstSpec[2 * k];
+                    const double im = (double)dstSpec[2 * k + 1];
+                    energyAcc += re * re + im * im;
+                }
+                frameEnergy[(size_t)f] = (float)(energyAcc * (2.0 / (double)N));
+            }
+
+            // --- Stage 4: 累積アンカー＆ヒステリシス付き FFT 循環相互相関位相整列 ---
+            //   ・元から十分整列している高品質テーブルは1サンプルも動かさず原音を完全保存
+            //   ・逆相・大幅な位相ズレがあるフレームだけを波形形状無劣化で循環時間シフト整列
+            if (enablePhaseAlign && numFrames > 1) {
+                int prevShift = 0;
+                for (int f = 1; f < numFrames; ++f) {
+                    if (myJobId != targetSlot->loadJobId.load(std::memory_order_acquire)) return;
+
+                    const float ePrev = frameEnergy[(size_t)(f - 1)];
+                    const float eCur  = frameEnergy[(size_t)f];
+                    if (ePrev < 1.0e-8f || eCur < 1.0e-8f) continue;
+
+                    const float* prevSpec = allSpecs.data() + (size_t)(f - 1) * (size_t)kSpecFloats;
+                    float* curSpec        = allSpecs.data() + (size_t)f * (size_t)kSpecFloats;
+
+                    std::fill(corrBuf.begin(), corrBuf.end(), 0.0f);
+                    for (int k = 1; k < N / 2; ++k) {
+                        const float aRe = prevSpec[2 * k],     aIm = prevSpec[2 * k + 1];
+                        const float bRe = curSpec[2 * k],      bIm = curSpec[2 * k + 1];
+                        // C[k] = conj(A[k]) * B[k] -> IFFT(C)[tau] = sum_n a[n] * b[(n + tau) % N]
+                        corrBuf[(size_t)(2 * k)]     = aRe * bRe + aIm * bIm;
+                        corrBuf[(size_t)(2 * k + 1)] = aRe * bIm - aIm * bRe;
+                    }
+                    fft.performRealOnlyInverseTransform(corrBuf.data());
+
+                    const float invDenom = 1.0f / std::max(1.0e-12f, std::sqrt(ePrev * eCur));
+                    const int anchorTau = prevShift & (N - 1);
+                    const float corrAtAnchor = corrBuf[(size_t)anchorTau] * invDenom;
+
+                    int bestTau = anchorTau;
+                    float bestVal = corrBuf[(size_t)anchorTau];
+                    for (int tau = 0; tau < N; ++tau) {
+                        if (corrBuf[(size_t)tau] > bestVal) {
+                            bestVal = corrBuf[(size_t)tau];
+                            bestTau = tau;
+                        }
+                    }
+                    const float corrBest = bestVal * invDenom;
+
+                    int chosenTau = anchorTau;
+                    if (!(corrAtAnchor >= 0.94f && (corrBest - corrAtAnchor) < 0.05f)) {
+                        chosenTau = bestTau;
+                    }
+
+                    if (chosenTau != 0) {
+                        std::fill(workBuf.begin(), workBuf.end(), 0.0f);
+                        const float* frameSrc = srcAll + f * N;
+                        for (int i = 0; i < N; ++i) {
+                            workBuf[(size_t)i] = frameSrc[(i + chosenTau) & (N - 1)];
+                        }
+                        fft.performRealOnlyForwardTransform(workBuf.data(), true);
+                        workBuf[0] = 0.0f; workBuf[1] = 0.0f;
+                        workBuf[N] = 0.0f; workBuf[N + 1] = 0.0f;
+                        std::memcpy(curSpec, workBuf.data(), sizeof(float) * (size_t)kSpecFloats);
+                    }
+                    prevShift = chosenTau;
+                }
+            }
+
+            // --- Stage 6: 全10レベル (lvl = 0..9) の厳密帯域制限ミップマップ構築 ---
+            //   ・lvl = 0 も必ず構築 (DC=0, Nyquist=0 で全レベル統一)
+            //   ・lvl = 1..8 は hL の 3/4 倍音上限で Raised-Cosine ロールオフ (エイリアシング漏れ根絶)
+            //   ・lvl = 9 は基音 k=1 のみ通過 (超高音域での2倍音折り返し完全ゼロ)
+            //   ・レベル毎の 1/peak 再正規化を完全廃止 (0dBFS爆音ノイズ＆レベル間音量段差を根絶)
+            auto fullSet = std::make_unique<WavetableSet>();
+            fullSet->frameSize = N;
+            fullSet->numFrames = numFrames;
+            fullSet->totalSamples = numFrames * N;
+            fullSet->tableId = allocateTableId();
+
+            for (int lvl = 0; lvl < NumLevels; ++lvl) {
+                if (myJobId != targetSlot->loadJobId.load(std::memory_order_acquire)) return;
+
+                fullSet->levels[lvl].setSize(1, fullSet->totalSamples);
+                float* destAll = fullSet->levels[lvl].getWritePointer(0);
+
+                int harmonicLimit = 1024;
+                int transitionStart = 896;
+                if (lvl == 0) {
+                    harmonicLimit = 1024;    // k = 1..1023 通過, Nyquist (k=1024) 厳密ゼロ
+                    transitionStart = 896;
+                } else if (lvl == NumLevels - 1) {
+                    harmonicLimit = 2;       // k = 1 (基音) のみ通過, k >= 2 厳密ゼロ
+                    transitionStart = 2;
+                } else {
+                    const int hL = 1024 >> lvl;
+                    harmonicLimit   = std::max(2, (hL * 3) / 4);
+                    transitionStart = std::max(1, (harmonicLimit * 3) / 4);
+                }
+
+                for (int f = 0; f < numFrames; ++f) {
+                    if (myJobId != targetSlot->loadJobId.load(std::memory_order_acquire)) return;
+
+                    std::fill(workBuf.begin(), workBuf.end(), 0.0f);
+                    const float* spec = allSpecs.data() + (size_t)f * (size_t)kSpecFloats;
+
+                    // k = 1 .. harmonicLimit - 1 のみコピー -> k=0 (DC) と k>=harmonicLimit (Nyquist含む) は構造的に厳密ゼロ
+                    for (int k = 1; k < harmonicLimit; ++k) {
+                        float mult = 1.0f;
+                        if (k >= transitionStart && harmonicLimit > transitionStart) {
+                            const float frac = (float)(k - transitionStart) / (float)(harmonicLimit - transitionStart);
+                            mult = 0.5f * (1.0f + std::cos(frac * juce::MathConstants<float>::pi));
+                        }
+                        workBuf[(size_t)(2 * k)]     = spec[2 * k]     * mult;
+                        workBuf[(size_t)(2 * k + 1)] = spec[2 * k + 1] * mult;
+                    }
+
+                    fft.performRealOnlyInverseTransform(workBuf.data());
+
+                    float* dstFrame = destAll + f * N;
+                    for (int i = 0; i < N; ++i) {
+                        const float v = workBuf[(size_t)i];
+                        dstFrame[i] = std::isfinite(v) ? juce::jlimit(-2.0f, 2.0f, v) : 0.0f;
+                    }
+                }
+            }
+
+            // 完成したイミュータブル fullSet を 1 回のロックフリー公開で全32ボイスへ同時反映
+            if (myJobId == targetSlot->loadJobId.load(std::memory_order_acquire)) {
+                targetSlot->publish(std::move(fullSet));
+            }
+        });
+    }
     // ==========================================================================
     // ★ Ver2.5 CPU: SIMDRegister -> 素の float 配列へ
     //

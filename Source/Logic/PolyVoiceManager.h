@@ -9,7 +9,18 @@
 class PolyVoiceManager
 {
 public:
-    PolyVoiceManager() = default;
+    PolyVoiceManager() {
+        // ★ Phase 1: 全32ボイスが同一のロックフリー WavetableSlot (メイン/プレビュー) を共有する。
+        //   これによりテーブル差し替えが全ボイス同時にアトミック反映され、ボイス間の新旧混在や
+        //   Preview WAV の32回重複ディスク読み込みが構造的にゼロになる。
+        if (!voices.empty()) {
+            auto mainS = voices[0].getMainWavetableSlot();
+            auto prevS = voices[0].getPreviewWavetableSlot();
+            for (size_t i = 1; i < voices.size(); ++i) {
+                voices[i].setSharedWavetableSlots(mainS, prevS);
+            }
+        }
+    }
 
     void init(const VoiceParams& params) {
         for (auto& voice : voices) {
@@ -28,36 +39,23 @@ public:
     }
 
     void loadFactoryWavetable(int index) {
-        if (voices.size() == 0) return;
+        if (voices.empty()) return;
         voices[0].loadFactoryWavetable(index);
-        auto sharedSet = voices[0].getWavetableSet();
-        for (size_t i = 1; i < voices.size(); ++i) {
-            voices[i].setWavetableSet(sharedSet);
-        }
     }
 
     void loadCustomWavetable(const juce::File& file) {
-        if (voices.size() == 0) return;
+        if (voices.empty()) return;
         voices[0].loadCustomWavetable(file);
-        auto sharedSet = voices[0].getWavetableSet();
-        for (size_t i = 1; i < voices.size(); ++i) {
-            voices[i].setWavetableSet(sharedSet);
-        }
     }
 
     void loadEmbeddedWavetable(const void* data, size_t size) {
-        if (voices.size() == 0) return;
+        if (voices.empty()) return;
         voices[0].loadEmbeddedWavetable(data, size);
-        auto sharedSet = voices[0].getWavetableSet();
-        for (size_t i = 1; i < voices.size(); ++i) {
-            voices[i].setWavetableSet(sharedSet);
-        }
     }
 
     void loadPreviewWavetable(const juce::File& file) {
-        for (auto& voice : voices) {
-            voice.loadPreviewWavetable(file);
-        }
+        if (voices.empty()) return;
+        voices[0].loadPreviewWavetable(file);
     }
 
     void setFormulaPreviewActive(bool active) {

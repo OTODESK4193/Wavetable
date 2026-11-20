@@ -177,7 +177,9 @@ public:
         smoothedFltBCutoff.reset(sampleRate, 0.01);
         smoothedFltBReso.reset(sampleRate, 0.01);
         smoothedFltMix.reset(sampleRate, 0.01);
-        smoothedWtPos.reset(sampleRate, 0.01);
+        // ★ Phase 1: 大バッファ (512/1024 samples) 時も折れ線ジッパーを防ぐようブロック長連動のスムージング時間を確保
+        const double wtPosSmoothSec = std::max(0.012, ((double)std::max(64, maxBlockSize) / sampleRate) * 1.15);
+        smoothedWtPos.reset(sampleRate, wtPosSmoothSec);
         smoothedFm.reset(sampleRate, 0.01);
         smoothedDrift.reset(sampleRate, 0.01);
         smoothedSubVol.reset(sampleRate, 0.005);
@@ -346,8 +348,12 @@ public:
     }
 
     float getLastModPos() const { return oscillator.getWavetablePosition(); }
-    WavetableOscillator::WavetableSet::Ptr getWavetableSet() const { return oscillator.getWavetableSet(); }
-    void setWavetableSet(WavetableOscillator::WavetableSet::Ptr newSet) { oscillator.setWavetableSet(newSet); }
+    void setSharedWavetableSlots(std::shared_ptr<WavetableOscillator::WavetableSlot> mainSlot,
+                                 std::shared_ptr<WavetableOscillator::WavetableSlot> previewSlot) noexcept {
+        oscillator.setSharedWavetableSlots(std::move(mainSlot), std::move(previewSlot));
+    }
+    std::shared_ptr<WavetableOscillator::WavetableSlot> getMainWavetableSlot() const noexcept { return oscillator.getMainWavetableSlot(); }
+    std::shared_ptr<WavetableOscillator::WavetableSlot> getPreviewWavetableSlot() const noexcept { return oscillator.getPreviewWavetableSlot(); }
 
     void getMorphValues(float& aA, float& sA, float& aB, float& sB, float& aC, float& sC) const {
         aA = oscillator.getMorphAAmount();
@@ -369,6 +375,9 @@ public:
                          juce::AudioBuffer<float>& subOutBuffer, double bpm) {
         if (!isActive) return;
 
+        // ★ Phase 1: ブロック単位でウェーブテーブルの読み取りポインタをロックフリー確保（毎サンプルのオーバーヘッドゼロ）
+        auto wtBlockGuard = oscillator.acquireBlockWavetable();
+
         int numSamples = outputBuffer.getNumSamples();
 
         float glideTimeMs = p.pGlide->load(std::memory_order_relaxed);
@@ -387,7 +396,10 @@ public:
         smoothedFltBCutoff.setTargetValue(p.pFltBCutoff->load(std::memory_order_relaxed));
         smoothedFltBReso.setTargetValue(p.pFltBReso->load(std::memory_order_relaxed));
         smoothedFltMix.setTargetValue(p.pFltMix->load(std::memory_order_relaxed));
-        smoothedWtPos.setTargetValue(p.pPos->load(std::memory_order_relaxed));
+        const float previewPosBlock = previewPosOverride.load(std::memory_order_relaxed);
+        const bool previewPosActive = (previewPosBlock >= 0.0f);
+        smoothedWtPos.setTargetValue(previewPosActive ? juce::jlimit(0.0f, 1.0f, previewPosBlock)
+                                                      : p.pPos->load(std::memory_order_relaxed));
         smoothedFm.setTargetValue(p.pFm->load(std::memory_order_relaxed));
         smoothedDrift.setTargetValue(p.pDrift->load(std::memory_order_relaxed));
         smoothedSubVol.setTargetValue(p.pSubVol->load(std::memory_order_relaxed));
@@ -842,10 +854,12 @@ public:
                 destMods[matDest_[lane]] += v * matAmt_[lane];
             }
 
-            const float previewPos = previewPosOverride.load(std::memory_order_relaxed);
-            float modPos = (previewPos >= 0.0f)
-                               ? previewPos
-                               : juce::jlimit(0.0f, 1.0f, smoothedWtPos.getNextValue() + destMods[1]);
+            // ★ Phase 1: Formula Preview の Position 上書きも smoothedWtPos を通すことで
+            //   大バッファ時の階段ジッパーおよびプレビュー終了時のジャンプクリックを根絶
+            const float smoothPos = smoothedWtPos.getNextValue();
+            float modPos = previewPosActive
+                               ? juce::jlimit(0.0f, 1.0f, smoothPos)
+                               : juce::jlimit(0.0f, 1.0f, smoothPos + destMods[1]);
             float modFm = juce::jlimit(0.0f, 3.0f, smoothedFm.getNextValue() + destMods[2] * 3.0f);
             float aA = juce::jlimit(-1.0f, 1.0f, smoothedMorphAAmt.getNextValue() + destMods[3]);
             float sA = juce::jlimit(-1.0f, 1.0f, smoothedMorphAShift.getNextValue() + destMods[4]);

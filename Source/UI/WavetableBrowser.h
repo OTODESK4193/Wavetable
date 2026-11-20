@@ -544,10 +544,12 @@ public:
         std::array<float, kFrameSize * 2> wsA{}, wsB{}, wsOut{};
         for (int i = 0; i < N; ++i) { wsA[(size_t)i] = A[i]; wsB[(size_t)i] = B[i]; }
 
-        morphFFT.performRealOnlyForwardTransform(wsA.data());
-        morphFFT.performRealOnlyForwardTransform(wsB.data());
+        morphFFT.performRealOnlyForwardTransform(wsA.data(), true);
+        morphFFT.performRealOnlyForwardTransform(wsB.data(), true);
 
-        wsOut[0] = wsA[0] * (1.0f - t) + wsB[0] * t; // DC
+        // ★ Phase 1: DC (k=0: [0,1]) と Nyquist (k=1024: [2048,2049]) を正しく除去
+        wsOut[0] = 0.0f;
+        wsOut[1] = 0.0f;
         constexpr int nBins = kFrameSize / 2; // 1024
 
         for (int k = 1; k < nBins; ++k)
@@ -569,10 +571,25 @@ public:
                 outRe = dirRe * scale;
                 outIm = dirIm * scale;
             }
+            else if (newMag > 1.0e-9f)
+            {
+                // 厳密に逆相で打ち消し合った場合は A/B の優勢側位相を引き継いで倍音消失を防止
+                const bool useA = (magA >= magB);
+                const float refRe = useA ? reA : reB;
+                const float refIm = useA ? imA : imB;
+                const float refMag = useA ? magA : magB;
+                if (refMag > 1.0e-9f)
+                {
+                    const float scale = newMag / refMag;
+                    outRe = refRe * scale;
+                    outIm = refIm * scale;
+                }
+            }
             wsOut[(size_t)(2 * k)] = outRe;
             wsOut[(size_t)(2 * k + 1)] = outIm;
         }
-        wsOut[1] = wsA[1] * (1.0f - t) + wsB[1] * t; // Nyquist (JUCE の real-only FFT 規約)
+        wsOut[(size_t)(2 * nBins)]     = 0.0f; // Nyquist (JUCE Real-Only FFT 正位置 [2048, 2049])
+        wsOut[(size_t)(2 * nBins + 1)] = 0.0f;
 
         morphFFT.performRealOnlyInverseTransform(wsOut.data());
         for (int i = 0; i < N; ++i) out[i] = wsOut[(size_t)i];
@@ -1110,6 +1127,24 @@ public:
         const int frameSize = 2048;
         const int totalSamples = numFrames * frameSize;
         auto* writePtr = generatedBuffer.getWritePointer(0);
+
+        // ★ Phase 1: Formula生成WAVの各フレームからDCオフセットを除去してからピーク再計測
+        globalGenerationMax = 0.0f;
+        for (int f = 0; f < numFrames; ++f)
+        {
+            auto* fPtr = writePtr + f * frameSize;
+            double dcSum = 0.0;
+            for (int i = 0; i < frameSize; ++i) dcSum += (double)fPtr[i];
+            const float dc = (float)(dcSum / (double)frameSize);
+            float fMax = 0.0f;
+            for (int i = 0; i < frameSize; ++i)
+            {
+                fPtr[i] -= dc;
+                fMax = std::max(fMax, std::abs(fPtr[i]));
+            }
+            frameMaxes[f] = fMax;
+            globalGenerationMax = std::max(globalGenerationMax, fMax);
+        }
 
         if (globalGenerationMax < 0.00001f)
         {
