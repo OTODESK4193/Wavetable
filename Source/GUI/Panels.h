@@ -224,6 +224,7 @@ public:
     void paint(juce::Graphics& g) override;
     void resized() override;
     void updateFromProcessor();
+    void applyModRings(const float* minD, const float* maxD, const float* live);
 
 private:
     void panelTimerTick() override; // ★ Ver2.2b: 再生ヘッドの更新

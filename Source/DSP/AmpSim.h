@@ -26,12 +26,15 @@ public:
         dcCoeff = std::exp(-2.0f * juce::MathConstants<float>::pi * 15.0f / (float)sampleRate);
         paramSmoothAlpha = 1.0f - std::exp(-1.0f / std::max(1.0f, (float)(sampleRate * 0.005))); // 5ms
         currentType = -1;
-        lastTone = -1.0f;
-        lastPresence = -1.0f;
+        lastAppliedTone = -1.0f;
+        lastAppliedPresence = -1.0f;
+        eqCounter = 0;
         reset();
         smoothedPreGain = targetPreGain;
         smoothedPostGain = targetPostGain;
         smoothedWetMix = targetWetMix;
+        smoothedTone = targetTone;
+        smoothedPresence = targetPresence;
     }
 
     void reset()
@@ -43,6 +46,12 @@ public:
         dcBlockL = 0.0f; dcBlockR = 0.0f;
         prevRawInL = 0.0f; prevRawInR = 0.0f;
         prevSatL = 0.0f; prevSatR = 0.0f;
+        lastAppliedTone = -1.0f;
+        lastAppliedPresence = -1.0f;
+        eqCounter = 0;
+        updateCabCoefficients();
+        applyToneImmediate(smoothedTone);
+        applyPresenceImmediate(smoothedPresence);
     }
 
     /**
@@ -62,17 +71,22 @@ public:
         targetPreGain  = 1.0f + driveAmt * driveAmt * 12.0f; // 1.0 .. 13.0 (+22dB)
         targetPostGain = 1.0f / (1.0f + driveAmt * 2.5f);
         targetWetMix   = std::isfinite(mix) ? juce::jlimit(0.0f, 1.0f, mix) : 0.0f;
-        tone           = std::isfinite(toneValue) ? juce::jlimit(0.0f, 1.0f, toneValue) : 0.5f;
-        presence       = std::isfinite(presenceV) ? juce::jlimit(0.0f, 1.0f, presenceV) : 0.5f;
+        targetTone     = std::isfinite(toneValue) ? juce::jlimit(0.0f, 1.0f, toneValue) : 0.5f;
+        targetPresence = std::isfinite(presenceV) ? juce::jlimit(0.0f, 1.0f, presenceV) : 0.5f;
 
-        const bool toneChanged = (std::abs(tone - lastTone) > 0.002f);
-        const bool presChanged = (std::abs(presence - lastPresence) > 0.002f);
-
-        if (typeChanged || toneChanged || presChanged)
+        if (typeChanged)
         {
-            lastTone = tone;
-            lastPresence = presence;
-            updateCoefficients(typeChanged);
+            updateCabCoefficients();
+        }
+        if (lastAppliedTone < 0.0f)
+        {
+            smoothedTone = targetTone;
+            applyToneImmediate(smoothedTone);
+        }
+        if (lastAppliedPresence < 0.0f)
+        {
+            smoothedPresence = targetPresence;
+            applyPresenceImmediate(smoothedPresence);
         }
     }
 
@@ -98,6 +112,33 @@ public:
             smoothedPreGain  += alpha * (targetPreGain  - smoothedPreGain);
             smoothedPostGain += alpha * (targetPostGain - smoothedPostGain);
             smoothedWetMix   += alpha * (targetWetMix   - smoothedWetMix);
+            smoothedTone     += alpha * (targetTone     - smoothedTone);
+            smoothedPresence += alpha * (targetPresence - smoothedPresence);
+
+            // Tone / Presence 変調時のクリック・ジッパーを完全排除する 16 サンプル係数線形補間
+            if ((eqCounter++ & 15) == 0)
+            {
+                if (std::abs(smoothedTone - lastAppliedTone) > 1.0e-4f)
+                {
+                    lastAppliedTone = smoothedTone;
+                    Biquad targetBq;
+                    targetBq.setLowShelf(sampleRate, 400.0f, -(smoothedTone - 0.5f) * 12.0f);
+                    toneFilterL.setInterpolationTarget(targetBq, 16);
+                    toneFilterR.setInterpolationTarget(targetBq, 16);
+                }
+                if (std::abs(smoothedPresence - lastAppliedPresence) > 1.0e-4f)
+                {
+                    lastAppliedPresence = smoothedPresence;
+                    Biquad targetBq;
+                    targetBq.setPeaking(sampleRate, 4500.0f, 1.0f, (smoothedPresence - 0.5f) * 10.0f);
+                    presenceFilterL.setInterpolationTarget(targetBq, 16);
+                    presenceFilterR.setInterpolationTarget(targetBq, 16);
+                }
+            }
+            toneFilterL.stepInterp();
+            toneFilterR.stepInterp();
+            presenceFilterL.stepInterp();
+            presenceFilterR.stepInterp();
 
             const float dryL = std::isfinite(left[i])  ? left[i]  : 0.0f;
             const float dryR = std::isfinite(right[i]) ? right[i] : 0.0f;
@@ -193,11 +234,15 @@ private:
     struct Biquad
     {
         float b0 = 1.0f, b1 = 0.0f, b2 = 0.0f, a1 = 0.0f, a2 = 0.0f;
+        float db0 = 0.0f, db1 = 0.0f, db2 = 0.0f, da1 = 0.0f, da2 = 0.0f;
+        int   interpSteps = 0;
         float x1 = 0.0f, x2 = 0.0f, y1 = 0.0f, y2 = 0.0f;
 
         void reset() noexcept
         {
             b0 = 1.0f; b1 = 0.0f; b2 = 0.0f; a1 = 0.0f; a2 = 0.0f;
+            db0 = db1 = db2 = da1 = da2 = 0.0f;
+            interpSteps = 0;
             x1 = x2 = y1 = y2 = 0.0f;
         }
 
@@ -206,11 +251,35 @@ private:
         {
             b0 = other.b0; b1 = other.b1; b2 = other.b2;
             a1 = other.a1; a2 = other.a2;
+            db0 = db1 = db2 = da1 = da2 = 0.0f;
+            interpSteps = 0;
+        }
+
+        void setInterpolationTarget(const Biquad& target, int steps) noexcept
+        {
+            if (steps <= 1) { copyCoefficientsFrom(target); return; }
+            const float inv = 1.0f / (float)steps;
+            db0 = (target.b0 - b0) * inv;
+            db1 = (target.b1 - b1) * inv;
+            db2 = (target.b2 - b2) * inv;
+            da1 = (target.a1 - a1) * inv;
+            da2 = (target.a2 - a2) * inv;
+            interpSteps = steps;
+        }
+
+        inline void stepInterp() noexcept
+        {
+            if (interpSteps <= 0) return;
+            b0 += db0; b1 += db1; b2 += db2;
+            a1 += da1; a2 += da2;
+            --interpSteps;
         }
 
         void setIdentity() noexcept
         {
             b0 = 1.0f; b1 = 0.0f; b2 = 0.0f; a1 = 0.0f; a2 = 0.0f;
+            db0 = db1 = db2 = da1 = da2 = 0.0f;
+            interpSteps = 0;
         }
 
         inline float process(float in) noexcept
@@ -293,47 +362,52 @@ private:
         }
     };
 
-    void updateCoefficients(bool typeChanged) noexcept
+    void updateCabCoefficients() noexcept
     {
-        if (typeChanged)
+        if (currentType == 1)       // Stack (British High-gain)
         {
-            if (currentType == 1)       // Stack (British High-gain)
-            {
-                filtersL[0].setHighPass(sampleRate, 100.0f, 0.707f);
-                filtersL[1].setPeaking (sampleRate, 850.0f, 1.4f, 8.0f);
-                filtersL[2].setLowPass (sampleRate, 4800.0f, 1.1f);
-            }
-            else if (currentType == 2)  // Modern (Scooped Bass/Lead)
-            {
-                filtersL[0].setPeaking(sampleRate, 450.0f, 1.1f, -4.5f);
-                filtersL[1].setPeaking(sampleRate, 7500.0f, 0.8f, 3.5f);
-                filtersL[2].setLowPass(sampleRate, 11000.0f, 0.6f);
-            }
-            else if (currentType == 3)  // Vintage (Warm Tweed)
-            {
-                filtersL[0].setPeaking(sampleRate, 350.0f, 2.0f, 6.0f);
-                filtersL[1].setPeaking(sampleRate, 2200.0f, 1.8f, -3.5f);
-                filtersL[2].setLowPass(sampleRate, 3800.0f, 0.8f);
-            }
-            else
-            {
-                for (int i = 0; i < 3; ++i) filtersL[(size_t)i].setIdentity();
-            }
-
-            // ★ 係数のみコピー（右chの状態変数は完全保持）
-            for (int i = 0; i < 3; ++i)
-                filtersR[(size_t)i].copyCoefficientsFrom(filtersL[(size_t)i]);
+            filtersL[0].setHighPass(sampleRate, 100.0f, 0.707f);
+            filtersL[1].setPeaking (sampleRate, 850.0f, 1.4f, 8.0f);
+            filtersL[2].setLowPass (sampleRate, 4800.0f, 1.1f);
+        }
+        else if (currentType == 2)  // Modern (Scooped Bass/Lead)
+        {
+            filtersL[0].setPeaking(sampleRate, 450.0f, 1.1f, -4.5f);
+            filtersL[1].setPeaking(sampleRate, 7500.0f, 0.8f, 3.5f);
+            filtersL[2].setLowPass(sampleRate, 11000.0f, 0.6f);
+        }
+        else if (currentType == 3)  // Vintage (Warm Tweed)
+        {
+            filtersL[0].setPeaking(sampleRate, 350.0f, 2.0f, 6.0f);
+            filtersL[1].setPeaking(sampleRate, 2200.0f, 1.8f, -3.5f);
+            filtersL[2].setLowPass(sampleRate, 3800.0f, 0.8f);
+        }
+        else
+        {
+            for (int i = 0; i < 3; ++i) filtersL[(size_t)i].setIdentity();
         }
 
-        // Tone: Tilt EQ (LowShelf @ 400Hz, -6dB .. +6dB) — 状態変数をリセットせず滑らかに更新
-        const float toneDb = (tone - 0.5f) * 12.0f;
-        toneFilterL.setLowShelf(sampleRate, 400.0f, -toneDb);
-        toneFilterR.copyCoefficientsFrom(toneFilterL);
+        // ★ 係数のみコピー（右chの状態変数は完全保持）
+        for (int i = 0; i < 3; ++i)
+            filtersR[(size_t)i].copyCoefficientsFrom(filtersL[(size_t)i]);
+    }
 
-        // Presence: Peaking @ 4.5kHz (-5..+5dB)
-        const float presDb = (presence - 0.5f) * 10.0f;
-        presenceFilterL.setPeaking(sampleRate, 4500.0f, 1.0f, presDb);
-        presenceFilterR.copyCoefficientsFrom(presenceFilterL);
+    void applyToneImmediate(float tVal) noexcept
+    {
+        lastAppliedTone = tVal;
+        Biquad bq;
+        bq.setLowShelf(sampleRate, 400.0f, -(tVal - 0.5f) * 12.0f);
+        toneFilterL.copyCoefficientsFrom(bq);
+        toneFilterR.copyCoefficientsFrom(bq);
+    }
+
+    void applyPresenceImmediate(float pVal) noexcept
+    {
+        lastAppliedPresence = pVal;
+        Biquad bq;
+        bq.setPeaking(sampleRate, 4500.0f, 1.0f, (pVal - 0.5f) * 10.0f);
+        presenceFilterL.copyCoefficientsFrom(bq);
+        presenceFilterR.copyCoefficientsFrom(bq);
     }
 
     double sampleRate = 44100.0;
@@ -343,8 +417,10 @@ private:
     float  driveAmt = 0.0f;
     float  targetPreGain = 1.0f, targetPostGain = 1.0f, targetWetMix = 0.0f;
     float  smoothedPreGain = 1.0f, smoothedPostGain = 1.0f, smoothedWetMix = 0.0f;
-    float  tone = 0.5f, presence = 0.5f;
-    float  lastTone = -1.0f, lastPresence = -1.0f;
+    float  targetTone = 0.5f, targetPresence = 0.5f;
+    float  smoothedTone = 0.5f, smoothedPresence = 0.5f;
+    float  lastAppliedTone = -1.0f, lastAppliedPresence = -1.0f;
+    int    eqCounter = 0;
 
     float prevRawInL = 0.0f, prevRawInR = 0.0f;
     float prevSatL = 0.0f, prevSatR = 0.0f;

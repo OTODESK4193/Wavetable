@@ -113,8 +113,8 @@ struct VoiceParams {
 class BassSynthVoice
 {
 public:
-    // 変調宛先の総数 (0=None .. 47)
-    static constexpr int kNumDests = 48;
+    // 変調宛先の総数 (0=None .. 65)
+    static constexpr int kNumDests = 66;
     // 変調ソースの総数 (0=None, 1-3=ModEnv, 4-6=LFO, 7-8=MSEG, 9=Vel, 10=Vel>n, 11=Trig.Ran)
     static constexpr int kNumSources = 12;
     // tempEnvBuffer で使用するレーン数
@@ -156,9 +156,13 @@ public:
         for (int i = 0; i < 3; ++i) {
             modEnvs[i].setSampleRate(sampleRate);
             smoothedLfoRates[i].reset(sampleRate, 0.05);
+            smoothedLfoAmts[i].reset(sampleRate, 0.01);
         }
         for (int i = 0; i < 3; ++i) lfos[i].setSampleRate(sampleRate);
-        for (int i = 0; i < 2; ++i) msegs[i].setSampleRate(sampleRate);
+        for (int i = 0; i < 2; ++i) {
+            msegs[i].setSampleRate(sampleRate);
+            smoothedMsegRates[i].reset(sampleRate, 0.05);
+        }
 
         // ★ Ver2.5 (H1): オーディオスレッドでのヒープ確保を避けるため、
         //   ホストが宣言したブロックサイズより余裕を持って確保しておく。
@@ -350,6 +354,10 @@ public:
             }
             for (int i = 0; i < 3; ++i) {
                 smoothedLfoRates[i].setCurrentAndTargetValue(p.pLfoRate[i]->load(std::memory_order_relaxed));
+                smoothedLfoAmts[i].setCurrentAndTargetValue(p.pLfoAmt[i]->load(std::memory_order_relaxed));
+            }
+            for (int i = 0; i < 2; ++i) {
+                smoothedMsegRates[i].setCurrentAndTargetValue(p.pMsegRate[i]->load(std::memory_order_relaxed));
             }
 
             ampEnv.resetAndNoteOn();
@@ -503,9 +511,15 @@ public:
 
         for (int i = 0; i < 3; ++i) {
             smoothedLfoRates[i].setTargetValue(p.pLfoRate[i]->load(std::memory_order_relaxed)); // ★ Ver2.5 relaxed
+            smoothedLfoAmts[i].setTargetValue(p.pLfoAmt[i]->load(std::memory_order_relaxed));
             // ★ Ver2.5: ブロック先頭でキャッシュを無効化 → 波形/Sync/Beat 等の
             //   変更が必ず 1 サンプル目で LFO へ反映される
             lastLfoRate_[i] = -1.0e30f;
+            lastLfoAmt_[i]  = -1.0e30f;
+        }
+        for (int i = 0; i < 2; ++i) {
+            smoothedMsegRates[i].setTargetValue(p.pMsegRate[i]->load(std::memory_order_relaxed));
+            lastMsegRate_[i] = -1.0e30f;
         }
 
         // オシレーターとフィルターの設定
@@ -515,16 +529,6 @@ public:
         oscillator.setUnisonCount((int)p.pUni->load(std::memory_order_relaxed));
         oscillator.setDetuneMode((int)p.pDetuneMode->load(std::memory_order_relaxed)); // ★Ver2.0
         oscillator.setFMWaveform((int)p.pFmWave->load(std::memory_order_relaxed));
-
-        // ★ Detune / Width / SubPitch は recalculate() を伴い重いので、
-        //   「スムージング中だけ」16 サンプルごとに更新する。
-        //   静止時は 1 回だけ書き込んで以降スキップ＝従来より軽い。
-        bool oscParamsSmoothing = smoothedDetune.isSmoothing()
-                                || smoothedWidth.isSmoothing()
-                                || smoothedSubPitch.isSmoothing();
-        oscillator.setUnisonDetune(smoothedDetune.getCurrentValue());
-        oscillator.setStereoWidth(smoothedWidth.getCurrentValue()); // ★②WIDTHを配線
-        oscillator.setSubPitchOffset(smoothedSubPitch.getCurrentValue());
 
         ampEnv.setParameters(p.pAAtk->load(std::memory_order_relaxed), p.pADec->load(std::memory_order_relaxed), p.pASus->load(std::memory_order_relaxed), p.pARel->load(std::memory_order_relaxed));
         filterEnvA.setParameters(p.pFAtkA->load(std::memory_order_relaxed), p.pFDecA->load(std::memory_order_relaxed), p.pFSusA->load(std::memory_order_relaxed), p.pFRelA->load(std::memory_order_relaxed));
@@ -540,11 +544,6 @@ public:
                                      p.pModSus[i]->load(),
                                      juce::jmax(1.0e-4f, p.pModRel[i]->load() * invSpd));
         }
-        for (int i = 0; i < 2; ++i) {
-            msegs[i].setParameters(p.pMsegSync[i]->load() > 0.5f, p.pMsegRate[i]->load(), (int)p.pMsegBeat[i]->load(), p.pMsegAmt[i]->load(), (int)p.pMsegTrig[i]->load(),
-                                   p.pMsegLoop[i] == nullptr || p.pMsegLoop[i]->load() > 0.5f, // ★ Ver2.2b LOOP
-                                   p.pMsegDelay[i] != nullptr ? p.pMsegDelay[i]->load() : 0.0f); // ★ Ver2.4 DELAY
-        }
 
         // バッファのリサイズ
         if (tempEnvBuffer.getNumSamples() < numSamples) {
@@ -559,17 +558,21 @@ public:
         float modAlpha = std::exp(-1.0f / static_cast<float>(sampleRate * 0.003));
         // ★ Ver2.2: 連続波形 (Sine / Triangle) 用の短い時定数 (0.5ms)
         float contAlpha = std::exp(-1.0f / static_cast<float>(sampleRate * 0.0005));
-        // ★+M.Pitch(23)/P.Decay(24)/P.Time(25)/FM Ratio(26)/FltA Vowel(27)/FltB Vowel(28)
         float destMods[kNumDests] = { 0.0f };
-        // ★ Phase 3: ブロック先頭サンプル i==0 で LFO Rate 変調 (dest 20..22) が 0 落ちするバグを修正
+        // ★ ブロック先頭サンプル i==0 で LFO Rate (20..22) / LFO Amt (48..50) / MSEG Rate (55..56) が 0 落ちするのを防止
         destMods[20] = lastDestMods[20];
         destMods[21] = lastDestMods[21];
         destMods[22] = lastDestMods[22];
+        destMods[48] = lastDestMods[48];
+        destMods[49] = lastDestMods[49];
+        destMods[50] = lastDestMods[50];
+        destMods[55] = lastDestMods[55];
+        destMods[56] = lastDestMods[56];
 
         // ★候補H: ブロック内で不変のパラメータはここで1回だけ読み込む（毎サンプルのatomic読み込みを排除。出力は完全一致）
         int   lfoWave_[3], lfoBeat_[3], lfoTrig_[3];
         bool  lfoSync_[3];
-        float lfoAmt_[3], lfoAlpha_[3];
+        float lfoAlpha_[3];
         bool  modOn_[3], lfoOn_[3];
         float modAmt_[3]; // ★ Mod Env AMT ノブの値を反映
         float lfoSmooth_[3], lfoDelay_[3]; // ★ Ver2.4
@@ -577,7 +580,6 @@ public:
             lfoWave_[m] = (int)p.pLfoWave[m]->load(std::memory_order_relaxed);
             lfoSync_[m] = p.pLfoSync[m]->load(std::memory_order_relaxed) > 0.5f;
             lfoBeat_[m] = (int)p.pLfoBeat[m]->load(std::memory_order_relaxed);
-            lfoAmt_[m]  = p.pLfoAmt[m]->load(std::memory_order_relaxed);
             lfoTrig_[m] = (int)p.pLfoTrig[m]->load(std::memory_order_relaxed);
             modOn_[m]   = p.pModOn[m]->load(std::memory_order_relaxed) > 0.5f;
             modAmt_[m]  = (p.pModAmt[m] != nullptr) ? p.pModAmt[m]->load(std::memory_order_relaxed) : 1.0f;
@@ -587,9 +589,17 @@ public:
             // ★ Ver2.2: 連続波形 (Sine / Triangle) は 0.5ms、段差のある波形は従来の 3ms
             lfoAlpha_[m] = Lfo::waveformIsContinuous(lfoWave_[m]) ? contAlpha : modAlpha;
         }
-        bool msegOn_[2];
+        bool  msegOn_[2], msegSync_[2], msegLoop_[2];
+        int   msegBeat_[2], msegTrig_[2];
+        float msegAmt_[2], msegDelay_[2];
         for (int k = 0; k < 2; ++k) {
-            msegOn_[k] = p.pMsegOn[k]->load(std::memory_order_relaxed) > 0.5f;
+            msegOn_[k]    = p.pMsegOn[k]->load(std::memory_order_relaxed) > 0.5f;
+            msegSync_[k]  = p.pMsegSync[k]->load(std::memory_order_relaxed) > 0.5f;
+            msegBeat_[k]  = (int)p.pMsegBeat[k]->load(std::memory_order_relaxed);
+            msegAmt_[k]   = p.pMsegAmt[k]->load(std::memory_order_relaxed);
+            msegTrig_[k]  = (int)p.pMsegTrig[k]->load(std::memory_order_relaxed);
+            msegLoop_[k]  = (p.pMsegLoop[k] == nullptr) || (p.pMsegLoop[k]->load(std::memory_order_relaxed) > 0.5f);
+            msegDelay_[k] = (p.pMsegDelay[k] != nullptr) ? p.pMsegDelay[k]->load(std::memory_order_relaxed) : 0.0f;
         }
 
         // ★ Ver2.0: 18 レーン。極性はレーン毎に持つ。
@@ -831,28 +841,29 @@ public:
             // ★ レガート時の振幅ステップジャンプを防止する滑らかなベロシティ追従
             currentVelGain_ = currentVelGain_ * velGainAlpha + targetVelGain * (1.0f - velGainAlpha);
 
-            // ★ Detune / Width / SubPitch: スムージング中のみ 16 サンプルごとに再計算
-            if (oscParamsSmoothing && (i & 15) == 0) {
-                oscillator.setUnisonDetune(smoothedDetune.getCurrentValue());
-                oscillator.setStereoWidth(smoothedWidth.getCurrentValue());
-                oscillator.setSubPitchOffset(smoothedSubPitch.getCurrentValue());
-                smoothedDetune.skip(16);
-                smoothedWidth.skip(16);
-                smoothedSubPitch.skip(16);
-                oscParamsSmoothing = smoothedDetune.isSmoothing()
-                                  || smoothedWidth.isSmoothing()
-                                  || smoothedSubPitch.isSmoothing();
-            }
-
             for (int m = 0; m < 3; ++m) {
                 const float r = juce::jlimit(0.01f, 50.0f, smoothedLfoRates[m].getNextValue() + destMods[20 + m] * 25.0f);
-                // ★ Ver2.5 CPU: RATE が動いていないときは書き込みを省く。
-                //   （ブロック先頭では lastLfoRate_ を無効化してあるので、
+                const float a = juce::jlimit(0.0f, 1.0f, smoothedLfoAmts[m].getNextValue() + destMods[48 + m]);
+                // ★ Ver2.5 CPU: RATE / AMT が動いていないときは書き込みを省く。
+                //   （ブロック先頭では lastLfoRate_ / lastLfoAmt_ を無効化してあるので、
                 //     波形 / Sync / Beat などの変更は必ず 1 サンプル目で反映される）
-                if (r != lastLfoRate_[m]) {
+                if (r != lastLfoRate_[m] || a != lastLfoAmt_[m]) {
                     lastLfoRate_[m] = r;
-                    lfos[m].setParameters(lfoWave_[m], lfoSync_[m], r, lfoBeat_[m], lfoAmt_[m], lfoTrig_[m],
+                    lastLfoAmt_[m]  = a;
+                    lfos[m].setParameters(lfoWave_[m], lfoSync_[m], r, lfoBeat_[m], a, lfoTrig_[m],
                                            lfoSmooth_[m], lfoDelay_[m]); // ★ Ver2.4
+                }
+            }
+            for (int k = 0; k < 2; ++k) {
+                float baseR = smoothedMsegRates[k].getNextValue();
+                const float rateMod = destMods[55 + k];
+                if (rateMod != 0.0f)
+                    baseR *= std::exp2(rateMod * 12.2877124f); // 対数レンジ (0.01..50Hz, ratio 5000) と厳密一致
+                const float r = juce::jlimit(0.01f, 50.0f, baseR);
+                if (r != lastMsegRate_[k]) {
+                    lastMsegRate_[k] = r;
+                    msegs[k].setParameters(msegSync_[k], r, msegBeat_[k], msegAmt_[k], msegTrig_[k],
+                                           msegLoop_[k], msegDelay_[k]);
                 }
             }
 
@@ -977,7 +988,6 @@ public:
             float modShpAmt = juce::jlimit(0.0f, 1.0f, smoothedShpAmt.getNextValue() + destMods[16]);
             float modRate = juce::jlimit(1.0f, 20.0f, smoothedShpRate.getNextValue() + destMods[17] * 19.0f);
             float modBits = juce::jlimit(1.0f, 24.0f, smoothedShpBit.getNextValue() + destMods[18] * 23.0f);
-            float modColorMix = juce::jlimit(0.0f, 1.0f, smoothedColorMix.getNextValue() + destMods[19]);
             // ★Vowel モーフは変調可能 (dest 27 / 28)
             float modFormantA = juce::jlimit(0.0f, 1.0f, smoothedFltAFormant.getNextValue() + destMods[27]);
             float modFormantB = juce::jlimit(0.0f, 1.0f, smoothedFltBFormant.getNextValue() + destMods[28]);
@@ -999,14 +1009,13 @@ public:
             oscillator.setMorphB(currentModeB, aB, sB);
             oscillator.setMorphC(currentModeC, aC, sC);
 
-            // ★ Phase 3: Detune / Width 変調 (dest 46/47) が 0 に戻った瞬間の張り付きバグを修正
-            const bool hasDWMod = (destMods[46] != 0.0f || destMods[47] != 0.0f);
-            if ((i & 15) == 0 && (hasDWMod || hadDetuneWidthMod)) {
-                oscillator.setUnisonDetune(juce::jlimit(0.0f, 1.0f, smoothedDetune.getCurrentValue() + destMods[46]));
-                oscillator.setStereoWidth(juce::jlimit(0.0f, 1.0f, smoothedWidth.getCurrentValue() + destMods[47]));
-                hadDetuneWidthMod = hasDWMod;
-            }
-            oscillator.setWavetableLevel(smoothedWtLevel.getNextValue());
+            // ★ Detune (dest 46) / Width (dest 47) / SubPitch を毎サンプル更新へ統一
+            //   （各 setter 冒頭の同値ガードにより静止時は比較 1 回のみ、変調時は 2.75kHz 階段ジッパー完全ゼロ）
+            oscillator.setUnisonDetune(juce::jlimit(0.0f, 1.0f, smoothedDetune.getNextValue() + destMods[46]));
+            oscillator.setStereoWidth(juce::jlimit(0.0f, 1.0f, smoothedWidth.getNextValue() + destMods[47]));
+            oscillator.setSubPitchOffset(smoothedSubPitch.getNextValue());
+
+            oscillator.setWavetableLevel(juce::jlimit(0.0f, 1.0f, smoothedWtLevel.getNextValue() + destMods[51])); // ★ dest 51: WT Level
             oscillator.setSubVolume(juce::jlimit(0.0f, 1.0f, smoothedSubVol.getNextValue() + destMods[45]));
 
             // ピッチとグライド (★ 2-pole 臨界制動 S字カーブ平滑化: dω/dt の立ち上がり不連続と過渡スパイクを完全消滅)
@@ -1065,12 +1074,11 @@ public:
             float fValA = filterEnvA.getNextSample();
             float fValB = filterEnvB.getNextSample();
 
-            // ★ Ver2.5: 呼ぶ順序・回数は従来とまったく同じにしておく（内部状態を揃えるため）
-            const float combMixA = smoothedFltACombMix.getNextValue();
-            const float combMixB = smoothedFltBCombMix.getNextValue();
-            const float envAmtA  = smoothedFltAEnvAmt.getNextValue();
-            const float envAmtB  = smoothedFltBEnvAmt.getNextValue();
-            juce::ignoreUnused(modColorMix); // env[12] は元々どこからも読まれていない
+            // ★ dest 57/58: FLT A/B Comb Mix, dest 52/53: FLT A/B Env Amt
+            const float combMixA = juce::jlimit(0.0f, 1.0f, smoothedFltACombMix.getNextValue() + destMods[57]);
+            const float combMixB = juce::jlimit(0.0f, 1.0f, smoothedFltBCombMix.getNextValue() + destMods[58]);
+            const float envAmtA  = juce::jlimit(0.0f, 1.0f, smoothedFltAEnvAmt.getNextValue()  + destMods[52]);
+            const float envAmtB  = juce::jlimit(0.0f, 1.0f, smoothedFltBEnvAmt.getNextValue()  + destMods[53]);
 
             float oL = 0.0f, oR = 0.0f, subL = 0.0f, subR = 0.0f;
             oscillator.getSampleStereo(oL, oR, subL, subR);
@@ -1289,6 +1297,8 @@ private:
     juce::SmoothedValue<float> smoothedMasterPitch, smoothedDetune, smoothedWidth, smoothedSubPitch;
     juce::SmoothedValue<float> smoothedPitchBend, smoothedModWheel, smoothedFmRatio;
     std::array<juce::SmoothedValue<float>, 3> smoothedLfoRates;
+    std::array<juce::SmoothedValue<float>, 3> smoothedLfoAmts;
+    std::array<juce::SmoothedValue<float>, 2> smoothedMsegRates;
     std::array<float, VoiceParams::kNumMatrixSlots> smoothedMatAmt = {};
     float matAmtAlpha = 0.0028f;
 
@@ -1300,7 +1310,9 @@ private:
     int currentModeA = 0, currentModeB = 0, currentModeC = 0;
 
     // ★ Ver2.5 CPU: 毎サンプルの無駄を省くためのキャッシュ / 状態
-    float lastLfoRate_[3] = { -1.0e30f, -1.0e30f, -1.0e30f }; // LFO setParameters の重複呼び出し防止
+    float lastLfoRate_[3]  = { -1.0e30f, -1.0e30f, -1.0e30f }; // LFO setParameters の重複呼び出し防止
+    float lastLfoAmt_[3]   = { -1.0e30f, -1.0e30f, -1.0e30f };
+    float lastMsegRate_[2] = { -1.0e30f, -1.0e30f };           // MSEG setParameters の重複呼び出し防止
     float lastSemiOffset = -1.0e30f;                          // cf の exp2 キャッシュ
     float cachedSemiMult = 1.0f;
     bool  spLatchA = false, spLatchB = false, spLatchC = false; // ★ P5: FFT の ON/OFF ヒステリシス

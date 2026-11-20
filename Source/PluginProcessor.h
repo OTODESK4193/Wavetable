@@ -263,7 +263,7 @@ private:
     SootheResonance  subSoothe;
     struct LiveFxParams {
         float ottDepth = 0.0f;
-        float sootheDepth = 0.0f;
+        float sootheDepth = 0.0f, sootheFocus = 0.0f;
         float choMix = 0.0f, choDepth = 0.0f, choSpeed = 0.5f, choWidth = 1.0f, choTone = 0.5f;
         float dlyTime = 0.25f, dlyFb = 0.0f, dlyMix = 0.0f, dlyDamp = 0.3f, dlyDuck = 0.5f;
         int   dlySync = 0; bool dlyPing = false;

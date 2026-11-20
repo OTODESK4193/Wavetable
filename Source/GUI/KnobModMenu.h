@@ -40,10 +40,10 @@ namespace WTUI
 
     constexpr int kMatrixSlotsCount   = 18;
     constexpr int kMatrixSourcesCount = 12; // 0=None, 1..11
-    constexpr int kMatrixDestsCount   = 48; // 0=None, 1..47
+    constexpr int kMatrixDestsCount   = 66; // 0=None, 1..65
 
     // ==========================================================================
-    // パラメータ ID -> Matrix Destination インデックス (1..47, 未対応は 0)
+    // パラメータ ID -> Matrix Destination インデックス (1..65, 未対応は 0)
     // MatrixPanel::destNames() および各パネルの applyModRings() と 1 対 1 対応
     // ==========================================================================
     inline int modDestForParam(const juce::String& id)
@@ -70,6 +70,7 @@ namespace WTUI
         if (id == "sub_vol")           return 45;
         if (id == "osc_detune")        return 46;
         if (id == "osc_width")         return 47;
+        if (id == "osc_level")         return 51;
 
         // --- FILTER (FilterPanel) ---
         if (id == "flt_a_cutoff")      return 9;
@@ -79,12 +80,23 @@ namespace WTUI
         if (id == "flt_a_formant")     return 27;
         if (id == "flt_b_formant")     return 28;
         if (id == "flt_mix")           return 29;
+        if (id == "flt_a_env_amt")     return 52;
+        if (id == "flt_b_env_amt")     return 53;
+        if (id == "flt_a_combmix")     return 57;
+        if (id == "flt_b_combmix")     return 58;
 
-        // --- COLOR / LFO (ColorPanel / LfoPanel) ---
+        // --- COLOR / LFO / MSEG (ColorPanel / LfoPanel / MsegPanel) ---
         if (id == "color_mix")         return 19;
+        if (id == "color_ir_vol")      return 64;
+        if (id == "arp_level")         return 65;
         if (id == "lfo1_rate")         return 20;
         if (id == "lfo2_rate")         return 21;
         if (id == "lfo3_rate")         return 22;
+        if (id == "lfo1_amt")          return 48;
+        if (id == "lfo2_amt")          return 49;
+        if (id == "lfo3_amt")          return 50;
+        if (id == "mseg1_rate")        return 55;
+        if (id == "mseg2_rate")        return 56;
 
         // --- ARP (ArpPanel) ---
         if (id == "main_arp_gate")        return 30;
@@ -95,17 +107,23 @@ namespace WTUI
         // --- FX (FxPanel) ---
         if (id == "fx_cho_mix")        return 34;
         if (id == "fx_cho_depth")      return 35;
+        if (id == "fx_cho_speed")      return 59;
         if (id == "fx_dly_mix")        return 36;
         if (id == "fx_dly_fb")         return 37;
+        if (id == "fx_dly_time")       return 54;
         if (id == "fx_rev_mix")        return 38;
         if (id == "fx_rev_size")       return 39;
         if (id == "fx_rev_decay")      return 40;
+        if (id == "fx_rev_damp")       return 60;
         if (id == "fx_amp_drive")      return 41;
         if (id == "fx_amp_mix")        return 42;
+        if (id == "fx_amp_tone")       return 61;
+        if (id == "fx_amp_presence")   return 62;
 
         // --- DYNAMICS (DynPanel) ---
         if (id == "ott_depth")         return 43;
         if (id == "soothe_depth")      return 44;
+        if (id == "soothe_foc")        return 63;
 
         return 0;
     }
@@ -148,7 +166,18 @@ namespace WTUI
             "REV: Mix", "REV: Size", "REV: Decay",
             "AMP: Drive", "AMP: Mix",
             "OTT: Depth", "SOOTHE: Depth",
-            "SUB: Vol", "OSC: Detune", "OSC: Width"
+            "SUB: Vol", "OSC: Detune", "OSC: Width",
+            // ★ V1.1.0B041: 拡張変調宛先 (48..65)
+            "LFO 1: Amt", "LFO 2: Amt", "LFO 3: Amt",
+            "WT: Level",
+            "FLT A: Env Amt", "FLT B: Env Amt",
+            "DLY: Time",
+            "MSEG 1: Rate", "MSEG 2: Rate",
+            "FLT A: Comb Mix", "FLT B: Comb Mix",
+            "CHO: Speed", "REV: Damp",
+            "AMP: Tone", "AMP: Presence",
+            "SOOTHE: Focus",
+            "COLOR: IR Vol", "COLOR: Arp Level"
         };
         if (destIdx >= 0 && destIdx < kMatrixDestsCount) return kNames[destIdx];
         return "None";

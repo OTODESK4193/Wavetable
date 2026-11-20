@@ -587,17 +587,23 @@ void WavetableAudioProcessorEditor::timerCallback()
 
         const float envA = audioProcessor.getLiveFilterEnv(0);
         const float envB = audioProcessor.getLiveFilterEnv(1);
+        const float effEnvAmtA = juce::jlimit(0.0f, 1.0f, get("flt_a_env_amt") + modLive[52]);
+        const float effEnvAmtB = juce::jlimit(0.0f, 1.0f, get("flt_b_env_amt") + modLive[53]);
 
         lv.cutoffA = juce::jlimit(20.0f, 20000.0f,
-            get("flt_a_cutoff") * std::exp2(modLive[9] * 8.0f) + envA * get("flt_a_env_amt") * 10000.0f);
+            get("flt_a_cutoff") * std::exp2(modLive[9] * 8.0f) + envA * effEnvAmtA * 10000.0f);
         lv.cutoffB = juce::jlimit(20.0f, 20000.0f,
-            get("flt_b_cutoff") * std::exp2(modLive[11] * 8.0f) + envB * get("flt_b_env_amt") * 10000.0f);
+            get("flt_b_cutoff") * std::exp2(modLive[11] * 8.0f) + envB * effEnvAmtB * 10000.0f);
 
         lv.resA = juce::jlimit(0.0f, 1.0f, get("flt_a_res") + modLive[10]);
         lv.resB = juce::jlimit(0.0f, 1.0f, get("flt_b_res") + modLive[12]);
 
         lv.vowelA = juce::jlimit(0.0f, 1.0f, get("flt_a_formant") + modLive[27]);
         lv.vowelB = juce::jlimit(0.0f, 1.0f, get("flt_b_formant") + modLive[28]);
+
+        lv.combMixA = juce::jlimit(0.0f, 1.0f, get("flt_a_combmix") + modLive[57]);
+        lv.combMixB = juce::jlimit(0.0f, 1.0f, get("flt_b_combmix") + modLive[58]);
+        lv.mix      = juce::jlimit(0.0f, 1.0f, get("flt_mix")       + modLive[29]);
 
         filterCurve.setLiveValues(lv);
     }
@@ -628,6 +634,7 @@ void WavetableAudioProcessorEditor::timerCallback()
     mainPanel  .applyModRings(modMin, modMax, modLive);
     filterPanel.applyModRings(modMin, modMax, modLive);
     lfoPanel   .applyModRings(modMin, modMax, modLive);
+    msegPanel  .applyModRings(modMin, modMax, modLive);
     colorPanel .applyModRings(modMin, modMax, modLive);
     configPanel.applyModRings(modMin, modMax, modLive);
     arpPanel   .applyModRings(modMin, modMax, modLive);
@@ -666,7 +673,7 @@ void WavetableAudioProcessorEditor::paintContent(juce::Graphics& g)
 
     g.setColour(WTColors::textDim);
     g.setFont(juce::Font(juce::FontOptions(11.0f)));
-    g.drawText("OTODESK  |  Polyphonic Wavetable Synthesizer V1.1.0B040", 22, 40, 520, 14,
+    g.drawText("OTODESK  |  Polyphonic Wavetable Synthesizer V1.1.0B041", 22, 40, 520, 14,
                juce::Justification::centredLeft);
 
     // 現在のウェーブテーブル名

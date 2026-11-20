@@ -614,7 +614,7 @@ juce::AudioProcessorValueTreeState::ParameterLayout WavetableAudioProcessor::cre
         juce::String sIdx = juce::String(i);
         juce::String nm = "Slot " + juce::String(i + 1) + " ";
         params.push_back(std::make_unique<juce::AudioParameterInt>("matrix_src_" + sIdx, nm + "Src", 0, 11, 0));
-        params.push_back(std::make_unique<juce::AudioParameterInt>("matrix_dest_" + sIdx, nm + "Dest", 0, 47, 0));
+        params.push_back(std::make_unique<juce::AudioParameterInt>("matrix_dest_" + sIdx, nm + "Dest", 0, 65, 0));
         params.push_back(std::make_unique<juce::AudioParameterFloat>("matrix_amt_" + sIdx, nm + "Amt", -1.0f, 1.0f, 0.0f));
         params.push_back(std::make_unique<juce::AudioParameterBool>("matrix_bip_" + sIdx, nm + "Bipolar", false));
     }
@@ -1202,7 +1202,7 @@ void WavetableAudioProcessor::processSubBusFx(juce::AudioBuffer<float>& subBuf, 
         subSoothe.setParameters(fx.sootheDepth,
                                 pSootheSelectivity->load(std::memory_order_relaxed),
                                 pSootheSharpness->load(std::memory_order_relaxed),
-                                pSootheFocus->load(std::memory_order_relaxed));
+                                fx.sootheFocus);
         subSoothe.process(subBuf);
     }
 
@@ -1711,13 +1711,19 @@ void WavetableAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, juc
     };
 
     // グローバルエフェクト
+    // ★ COLOR: Mix (dest 19) / IR Vol (dest 64) / Arp Level (dest 65) を配線
+    //   ColorIREngine / SparkleArp 自身が毎サンプル平滑化 (8ms / 10ms) を持つため生の目標値を直接渡す
+    const float liveColorMix   = juce::jlimit(0.0f, 1.0f, pColorMix->load(std::memory_order_relaxed) + voiceManager.getLiveDestMod(19));
+    const float liveColorIrVol = juce::jlimit(-24.0f, 24.0f, pColorIrVol->load(std::memory_order_relaxed) + voiceManager.getLiveDestMod(64) * 48.0f);
+    const float liveArpLevel   = juce::jlimit(0.0f, 1.0f, pArpLevel->load(std::memory_order_relaxed) + voiceManager.getLiveDestMod(65));
+
     if (pColorOn->load() > 0.5f) {
         colorEngine.setToneShaping(pColorTilt ? pColorTilt->load(std::memory_order_relaxed) : 0.0f,
                                    pColorSpread ? pColorSpread->load(std::memory_order_relaxed) : 1.0f);
         colorEngine.setParameters(advance(smColorPreHp, pColorPreHp->load()),
                                   advance(smColorPostHp, pColorPostHp->load()),
-                                  advance(smColorMix, pColorMix->load()),
-                                  advance(smColorIrVol, pColorIrVol->load()));
+                                  liveColorMix,
+                                  liveColorIrVol);
         colorEngine.setPhysicalAcoustics(pColorWater ? pColorWater->load() : 0.0f,
                                          pColorSizzle ? pColorSizzle->load() : 0.0f,
                                          pColorMetal ? pColorMetal->load() : 0.0f,
@@ -1725,7 +1731,7 @@ void WavetableAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, juc
         colorEngine.processIR(buffer);
 
         colorEngine.setBpm(currentBpm);
-        colorEngine.setArpParameters((int)pArpWave->load(), (int)pArpMode->load(), pArpSpeed->load(), (int)pArpPitch->load(), pArpLevel->load());
+        colorEngine.setArpParameters((int)pArpWave->load(), (int)pArpMode->load(), pArpSpeed->load(), (int)pArpPitch->load(), liveArpLevel);
         colorEngine.setArpExtraControls(pArpStrum ? pArpStrum->load() : 0.0f,
                                         pArpFlourish ? pArpFlourish->load() : 0.0f,
                                         pArpSync ? (pArpSync->load() > 0.5f) : false,
@@ -1745,13 +1751,14 @@ void WavetableAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, juc
         // OFF 中もスムーザーをターゲットへ追従させ、ON にした瞬間の飛びを防ぐ
         smColorPreHp.setCurrentAndTargetValue(pColorPreHp->load());
         smColorPostHp.setCurrentAndTargetValue(pColorPostHp->load());
-        smColorMix.setCurrentAndTargetValue(pColorMix->load());
-        smColorIrVol.setCurrentAndTargetValue(pColorIrVol->load());
+        smColorMix.setCurrentAndTargetValue(liveColorMix);
+        smColorIrVol.setCurrentAndTargetValue(liveColorIrVol);
     }
 
     // ★ Ver2.0 + Phase 4: OTT / Soothe（内部で毎サンプル平滑化済み、SUB バスとも変調値を共有）
     const float liveOttDepth = juce::jlimit(0.0f, 1.0f, pOttDepth->load(std::memory_order_relaxed) + voiceManager.getLiveDestMod(43));
     const float liveSthDepth = juce::jlimit(0.0f, 1.0f, pSootheDepth->load(std::memory_order_relaxed) + voiceManager.getLiveDestMod(44));
+    const float liveSthFocus = juce::jlimit(-1.0f, 1.0f, pSootheFocus->load(std::memory_order_relaxed) + voiceManager.getLiveDestMod(63) * 2.0f);
     {
         const bool ottOn = pOttOn->load(std::memory_order_relaxed) > 0.5f;
         const bool sootheOn = pSootheOn->load(std::memory_order_relaxed) > 0.5f;
@@ -1779,7 +1786,7 @@ void WavetableAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, juc
         colorEngine.setSootheParameters(sootheOn ? liveSthDepth : 0.0f,
                                         pSootheSelectivity->load(std::memory_order_relaxed),
                                         pSootheSharpness->load(std::memory_order_relaxed),
-                                        pSootheFocus->load(std::memory_order_relaxed));
+                                        liveSthFocus);
 
         const bool ottMain = ottOn && routeOsc(RtOtt);
         const bool sthMain = sootheOn && routeOsc(RtSoothe);
@@ -1787,7 +1794,7 @@ void WavetableAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, juc
         {
             if (!sthMain)
                 colorEngine.setSootheParameters(0.0f, pSootheSelectivity->load(std::memory_order_relaxed),
-                                                pSootheSharpness->load(std::memory_order_relaxed), pSootheFocus->load(std::memory_order_relaxed));
+                                                pSootheSharpness->load(std::memory_order_relaxed), liveSthFocus);
             colorEngine.processDynamics(buffer, ottMain);
         }
     }
@@ -1797,14 +1804,26 @@ void WavetableAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, juc
     LiveFxParams liveFx;
     liveFx.ottDepth    = liveOttDepth;
     liveFx.sootheDepth = liveSthDepth;
+    liveFx.sootheFocus = liveSthFocus;
 
     liveFx.choMix   = juce::jlimit(0.0f, 1.0f, pChoMix->load(std::memory_order_relaxed) + voiceManager.getLiveDestMod(34));
     liveFx.choDepth = juce::jlimit(0.0f, 1.0f, pChoDepth->load(std::memory_order_relaxed) + voiceManager.getLiveDestMod(35));
-    liveFx.choSpeed = pChoSpeed->load(std::memory_order_relaxed);
+    liveFx.choSpeed = juce::jlimit(0.05f, 8.0f, pChoSpeed->load(std::memory_order_relaxed) + voiceManager.getLiveDestMod(59) * 7.95f);
     liveFx.choWidth = pChoWidth ? pChoWidth->load(std::memory_order_relaxed) : 1.0f;
     liveFx.choTone  = pChoTone  ? pChoTone->load(std::memory_order_relaxed)  : 0.5f;
 
-    liveFx.dlyTime  = pDlyTime->load(std::memory_order_relaxed);
+    {
+        // DLY: Time (dest 54) は skew 0.4 の正規化空間で変調し GUI リングと完全一致
+        const float baseDlyTime = pDlyTime->load(std::memory_order_relaxed);
+        const float modDlyTime  = voiceManager.getLiveDestMod(54);
+        if (std::abs(modDlyTime) > 1.0e-6f) {
+            static const juce::NormalisableRange<float> kDlyTimeRange(0.01f, 2.0f, 0.0001f, 0.4f);
+            const float norm = kDlyTimeRange.convertTo0to1(juce::jlimit(0.01f, 2.0f, baseDlyTime));
+            liveFx.dlyTime = kDlyTimeRange.convertFrom0to1(juce::jlimit(0.0f, 1.0f, norm + modDlyTime));
+        } else {
+            liveFx.dlyTime = baseDlyTime;
+        }
+    }
     liveFx.dlyFb    = juce::jlimit(0.0f, 0.95f, pDlyFb->load(std::memory_order_relaxed) + voiceManager.getLiveDestMod(37));
     liveFx.dlyMix   = juce::jlimit(0.0f, 1.0f,  pDlyMix->load(std::memory_order_relaxed) + voiceManager.getLiveDestMod(36));
     liveFx.dlyDamp  = pDlyDamp->load(std::memory_order_relaxed);
@@ -1816,14 +1835,14 @@ void WavetableAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, juc
     liveFx.revSize  = juce::jlimit(0.0f, 1.0f, pRevSize->load(std::memory_order_relaxed) + voiceManager.getLiveDestMod(39));
     liveFx.revWidth = pRevWidth->load(std::memory_order_relaxed);
     liveFx.revDecay = juce::jlimit(0.0f, 1.0f, pRevDecay->load(std::memory_order_relaxed) + voiceManager.getLiveDestMod(40));
-    liveFx.revDamp  = pRevDamp     ? pRevDamp->load(std::memory_order_relaxed)     : 0.3f;
+    liveFx.revDamp  = juce::jlimit(0.0f, 1.0f, (pRevDamp ? pRevDamp->load(std::memory_order_relaxed) : 0.3f) + voiceManager.getLiveDestMod(60));
     liveFx.revPre   = pRevPreDelay ? pRevPreDelay->load(std::memory_order_relaxed) : 0.01f;
 
     liveFx.ampType  = (int)pAmpType->load(std::memory_order_relaxed);
     liveFx.ampDrive = juce::jlimit(0.0f, 1.0f, pAmpDrive->load(std::memory_order_relaxed) + voiceManager.getLiveDestMod(41));
     liveFx.ampMix   = juce::jlimit(0.0f, 1.0f, pAmpMix->load(std::memory_order_relaxed) + voiceManager.getLiveDestMod(42));
-    liveFx.ampTone  = pAmpTone     ? pAmpTone->load(std::memory_order_relaxed)     : 0.5f;
-    liveFx.ampPres  = pAmpPresence ? pAmpPresence->load(std::memory_order_relaxed) : 0.5f;
+    liveFx.ampTone  = juce::jlimit(0.0f, 1.0f, (pAmpTone ? pAmpTone->load(std::memory_order_relaxed) : 0.5f) + voiceManager.getLiveDestMod(61));
+    liveFx.ampPres  = juce::jlimit(0.0f, 1.0f, (pAmpPresence ? pAmpPresence->load(std::memory_order_relaxed) : 0.5f) + voiceManager.getLiveDestMod(62));
 
     // ★ FX チェーン（カードの順序 fx_ord_* に従って処理）。最終ミックスに対して1回処理。
     auto runFx = [&](int e) {

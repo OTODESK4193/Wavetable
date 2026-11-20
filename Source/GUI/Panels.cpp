@@ -282,6 +282,8 @@ void MainPanel::applyModRings(const float* mn, const float* mx, const float* lv)
     WTUI::applyModRing(subVolK, mn[45], mx[45], lv[45]);
     WTUI::applyModRing(detuneK, mn[46], mx[46], lv[46]);
     WTUI::applyModRing(widthK,  mn[47], mx[47], lv[47]);
+    // ★ V1.1.0B041: WT Level
+    WTUI::applyModRing(levelK,  mn[51], mx[51], lv[51]);
 }
 
 // ==========================================================================
@@ -536,14 +538,19 @@ void FilterPanel::resized()
 
 void FilterPanel::applyModRings(const float* mn, const float* mx, const float* lv)
 {
-    WTUI::applyModRing(cutoffK[0], mn[9], mx[9], lv[9]);
-    WTUI::applyModRing(resoK[0], mn[10], mx[10], lv[10]);
-    WTUI::applyModRing(cutoffK[1], mn[11], mx[11], lv[11]);
-    WTUI::applyModRing(resoK[1], mn[12], mx[12], lv[12]);
+    WTUI::applyModRing(cutoffK[0],  mn[9],  mx[9],  lv[9]);
+    WTUI::applyModRing(resoK[0],    mn[10], mx[10], lv[10]);
+    WTUI::applyModRing(cutoffK[1],  mn[11], mx[11], lv[11]);
+    WTUI::applyModRing(resoK[1],    mn[12], mx[12], lv[12]);
     // ★ Ver2.0: DIST 系は MAIN タブへ移設
-    WTUI::applyModRing(vowelK[0], mn[27], mx[27], lv[27]);
-    WTUI::applyModRing(vowelK[1], mn[28], mx[28], lv[28]);
-    WTUI::applyModRing(fltMixK,   mn[29], mx[29], lv[29]); // ★Ver2.1
+    WTUI::applyModRing(vowelK[0],   mn[27], mx[27], lv[27]);
+    WTUI::applyModRing(vowelK[1],   mn[28], mx[28], lv[28]);
+    WTUI::applyModRing(fltMixK,     mn[29], mx[29], lv[29]); // ★Ver2.1
+    // ★ V1.1.0B041: Env Amt / Comb Mix
+    WTUI::applyModRing(envAmtK[0],  mn[52], mx[52], lv[52]);
+    WTUI::applyModRing(envAmtK[1],  mn[53], mx[53], lv[53]);
+    WTUI::applyModRing(combMixK[0], mn[57], mx[57], lv[57]);
+    WTUI::applyModRing(combMixK[1], mn[58], mx[58], lv[58]);
 }
 
 // ==========================================================================
@@ -630,7 +637,10 @@ void LfoPanel::resized()
 void LfoPanel::applyModRings(const float* mn, const float* mx, const float* lv)
 {
     for (int i = 0; i < 3; ++i)
+    {
         WTUI::applyModRing(lfos[(size_t)i].rate, mn[20 + i], mx[20 + i], lv[20 + i]);
+        WTUI::applyModRing(lfos[(size_t)i].amt,  mn[48 + i], mx[48 + i], lv[48 + i]);
+    }
 }
 
 // ★ Ver2.2b: カーブ表示の更新（エディタのタイマーから毎フレーム）
@@ -1059,6 +1069,12 @@ void MsegPanel::resized()
     }
 }
 
+void MsegPanel::applyModRings(const float* mn, const float* mx, const float* lv)
+{
+    for (int i = 0; i < 2; ++i)
+        WTUI::applyModRing(msegs[(size_t)i].rate, mn[55 + i], mx[55 + i], lv[55 + i]);
+}
+
 // ==========================================================================
 // EnvPanel
 // ==========================================================================
@@ -1296,7 +1312,18 @@ juce::StringArray MatrixPanel::destNames()
              "REV: Mix", "REV: Size", "REV: Decay",
              "AMP: Drive", "AMP: Mix",
              "OTT: Depth", "SOOTHE: Depth",
-             "SUB: Vol", "OSC: Detune", "OSC: Width" };
+             "SUB: Vol", "OSC: Detune", "OSC: Width",
+             // ★ V1.1.0B041: 拡張変調宛先 (48..65)
+             "LFO 1: Amt", "LFO 2: Amt", "LFO 3: Amt",
+             "WT: Level",
+             "FLT A: Env Amt", "FLT B: Env Amt",
+             "DLY: Time",
+             "MSEG 1: Rate", "MSEG 2: Rate",
+             "FLT A: Comb Mix", "FLT B: Comb Mix",
+             "CHO: Speed", "REV: Damp",
+             "AMP: Tone", "AMP: Presence",
+             "SOOTHE: Focus",
+             "COLOR: IR Vol", "COLOR: Arp Level" };
 }
 
 // ==========================================================================
@@ -1308,7 +1335,7 @@ juce::StringArray MatrixPanel::destNames()
 //
 //   ★ itemID は「宛先番号 + 1」。0 は PopupMenu の
 //     「何も選ばずに閉じた」を表す予約値なので使えないため。
-//   ★ 既存パラメータ番号（0..29）は完全不変で、既存プリセットとの互換性は完全に保たれる。
+//   ★ 既存パラメータ番号（0..47）は完全不変で、既存プリセットとの互換性は完全に保たれる。
 // ==========================================================================
 juce::PopupMenu MatrixPanel::buildDestMenu(int currentDest) const
 {
@@ -1330,6 +1357,7 @@ juce::PopupMenu MatrixPanel::buildDestMenu(int currentDest) const
 
     {   // ---- OSC（音程・FM・基本オシレータ系）----
         juce::PopupMenu sub;
+        add(sub, 51);  // WT: Level
         add(sub, 1);   // WT: Position
         add(sub, 14);  // WT: Pitch
         add(sub, 24);  // WT: P.Decay
@@ -1360,14 +1388,18 @@ juce::PopupMenu MatrixPanel::buildDestMenu(int currentDest) const
             juce::PopupMenu s2;
             add(s2, 9);  // Cutoff
             add(s2, 10); // Reso
+            add(s2, 52); // Env Amt
             add(s2, 27); // Vowel
+            add(s2, 57); // Comb Mix
             sub.addSubMenu("Filter A", s2);
         }
         {
             juce::PopupMenu s2;
             add(s2, 11); // Cutoff
             add(s2, 12); // Reso
+            add(s2, 53); // Env Amt
             add(s2, 28); // Vowel
+            add(s2, 58); // Comb Mix
             sub.addSubMenu("Filter B", s2);
         }
         sub.addSeparator();
@@ -1381,13 +1413,19 @@ juce::PopupMenu MatrixPanel::buildDestMenu(int currentDest) const
     }
     {   // ---- COLOR ----
         juce::PopupMenu sub;
-        add(sub, 19);
+        add(sub, 19); // COLOR: Mix
+        add(sub, 64); // COLOR: IR Vol
+        add(sub, 65); // COLOR: Arp Level
         menu.addSubMenu("COLOR", sub);
     }
-    {   // ---- LFO レート ----
+    {   // ---- LFO / MSEG ----
         juce::PopupMenu sub;
-        addRange(sub, 20, 22);
-        menu.addSubMenu("LFO", sub);
+        addRange(sub, 20, 22); // LFO 1-3 Rate
+        sub.addSeparator();
+        addRange(sub, 48, 50); // LFO 1-3 Amt
+        sub.addSeparator();
+        addRange(sub, 55, 56); // MSEG 1-2 Rate
+        menu.addSubMenu("LFO / MSEG", sub);
     }
     {   // ---- MASTER / PERFORMANCE ----
         juce::PopupMenu sub;
@@ -1409,10 +1447,12 @@ juce::PopupMenu MatrixPanel::buildDestMenu(int currentDest) const
             juce::PopupMenu s2;
             add(s2, 34); // CHO: Mix
             add(s2, 35); // CHO: Depth
+            add(s2, 59); // CHO: Speed
             sub.addSubMenu("Chorus", s2);
         }
         {
             juce::PopupMenu s2;
+            add(s2, 54); // DLY: Time
             add(s2, 36); // DLY: Mix
             add(s2, 37); // DLY: Feedback
             sub.addSubMenu("Delay", s2);
@@ -1422,11 +1462,14 @@ juce::PopupMenu MatrixPanel::buildDestMenu(int currentDest) const
             add(s2, 38); // REV: Mix
             add(s2, 39); // REV: Size
             add(s2, 40); // REV: Decay
+            add(s2, 60); // REV: Damp
             sub.addSubMenu("Reverb", s2);
         }
         {
             juce::PopupMenu s2;
             add(s2, 41); // AMP: Drive
+            add(s2, 61); // AMP: Tone
+            add(s2, 62); // AMP: Presence
             add(s2, 42); // AMP: Mix
             sub.addSubMenu("Amp", s2);
         }
@@ -1436,6 +1479,7 @@ juce::PopupMenu MatrixPanel::buildDestMenu(int currentDest) const
         juce::PopupMenu sub;
         add(sub, 43); // OTT: Depth
         add(sub, 44); // SOOTHE: Depth
+        add(sub, 63); // SOOTHE: Focus
         menu.addSubMenu("DYNAMICS", sub);
     }
 
@@ -1952,13 +1996,18 @@ void FxPanel::applyModRings(const float* mn, const float* mx, const float* lv)
 {
     WTUI::applyModRing(choMixK,   mn[34], mx[34], lv[34]);
     WTUI::applyModRing(choDepthK, mn[35], mx[35], lv[35]);
+    WTUI::applyModRing(choSpeedK, mn[59], mx[59], lv[59]);
+    WTUI::applyModRing(dlyTimeK,  mn[54], mx[54], lv[54]);
     WTUI::applyModRing(dlyMixK,   mn[36], mx[36], lv[36]);
     WTUI::applyModRing(dlyFbK,    mn[37], mx[37], lv[37]);
     WTUI::applyModRing(revMixK,   mn[38], mx[38], lv[38]);
     WTUI::applyModRing(revSizeK,  mn[39], mx[39], lv[39]);
     WTUI::applyModRing(revDecayK, mn[40], mx[40], lv[40]);
+    WTUI::applyModRing(revDampK,  mn[60], mx[60], lv[60]);
     WTUI::applyModRing(ampDriveK, mn[41], mx[41], lv[41]);
     WTUI::applyModRing(ampMixK,   mn[42], mx[42], lv[42]);
+    WTUI::applyModRing(ampToneK,  mn[61], mx[61], lv[61]);
+    WTUI::applyModRing(ampPresK,  mn[62], mx[62], lv[62]);
 }
 
 // ==========================================================================
@@ -2236,6 +2285,7 @@ void DynPanel::applyModRings(const float* mn, const float* mx, const float* lv)
 {
     WTUI::applyModRing(ottDepthK,    mn[43], mx[43], lv[43]);
     WTUI::applyModRing(sootheDepthK, mn[44], mx[44], lv[44]);
+    WTUI::applyModRing(sootheFocK,   mn[63], mx[63], lv[63]);
 }
 
 void ColorPanel::updateState(ColorIREngine::LearnState state, const juce::String& chordText, bool blinkFlag)
@@ -2262,7 +2312,9 @@ void ColorPanel::updateState(ColorIREngine::LearnState state, const juce::String
 
 void ColorPanel::applyModRings(const float* mn, const float* mx, const float* lv)
 {
-    WTUI::applyModRing(mixK, mn[19], mx[19], lv[19]);
+    WTUI::applyModRing(mixK,      mn[19], mx[19], lv[19]);
+    WTUI::applyModRing(irVolK,    mn[64], mx[64], lv[64]);
+    WTUI::applyModRing(arpLevelK, mn[65], mx[65], lv[65]);
 }
 
 void ColorPanel::refreshTheme()
