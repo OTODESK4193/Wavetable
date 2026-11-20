@@ -25,8 +25,13 @@ public:
         lpfStateL = 0.0f; lpfStateR = 0.0f;
         hpfStateL = 0.0f; hpfStateR = 0.0f;
         envelopeFollower = 0.0f;
-        smoothedDelaySamples = 0.001f * (float)currentSampleRate;
+        smoothedDelaySamples = std::max(1.0f, targetDelaySamples > 1.0f ? targetDelaySamples : 0.25f * (float)currentSampleRate);
         targetDelaySamples = smoothedDelaySamples;
+        smMix = targetMix;
+        smFeedback = targetFeedback;
+        smDampCoeff = targetDampCoeff;
+        smDuckAmount = targetDuckAmount;
+        wasRunning = false;
 
         updateTimeSmoothing();
     }
@@ -39,6 +44,17 @@ public:
         lpfStateL = 0.0f; lpfStateR = 0.0f;
         hpfStateL = 0.0f; hpfStateR = 0.0f;
         envelopeFollower = 0.0f;
+    }
+
+    // ★ Phase 4: FX バイパス中に呼ばれた際に残響バッファと遅延長をクリーンにリセット（再ON時フラッシュバック＆ドップラー飛び根絶）
+    void notifyBypassed() noexcept
+    {
+        if (wasRunning) {
+            reset();
+            wasRunning = false;
+        }
+        smoothedDelaySamples = targetDelaySamples;
+        smMix = 0.0f;
     }
 
     // テンポシンク比率テーブル (4分音符基準)
@@ -66,96 +82,120 @@ public:
     void setParameters(float timeSec, float fb, float mixV, float damping, bool pingPong,
                        float duckAmt = 0.5f, int syncMode = 0, float hostBpm = 120.0f)
     {
-        float actualTime = getSyncTimeSeconds(syncMode, timeSec, hostBpm);
+        const float safeTime = std::isfinite(timeSec) ? timeSec : 0.25f;
+        const float safeBpm  = std::isfinite(hostBpm) ? hostBpm : 120.0f;
+        float actualTime = getSyncTimeSeconds(syncMode, safeTime, safeBpm);
         actualTime = juce::jlimit(0.005f, 2.0f, actualTime);
         targetDelaySamples = actualTime * (float)currentSampleRate;
 
-        this->feedback = juce::jlimit(0.0f, 0.95f, fb);
-        this->mix = juce::jlimit(0.0f, 1.0f, mixV);
-        this->dampingCoeff = 1.0f - (juce::jlimit(0.0f, 1.0f, damping) * 0.85f);
-        this->isPingPong = pingPong;
-        this->duckAmount = juce::jlimit(0.0f, 1.0f, duckAmt);
+        targetFeedback   = std::isfinite(fb)      ? juce::jlimit(0.0f, 0.95f, fb)      : 0.0f;
+        targetMix        = std::isfinite(mixV)    ? juce::jlimit(0.0f, 1.0f, mixV)     : 0.0f;
+        targetDuckAmount = std::isfinite(duckAmt) ? juce::jlimit(0.0f, 1.0f, duckAmt)  : 0.0f;
+        isPingPong       = pingPong;
+
+        // ★ Phase 4: SR 非依存ダンピング LPF (damping=0 -> 18kHz 明るい, damping=1 -> 800Hz 暗い)
+        const float d = std::isfinite(damping) ? juce::jlimit(0.0f, 1.0f, damping) : 0.3f;
+        const float dampFc = std::min(18000.0f * std::pow(800.0f / 18000.0f, d), (float)currentSampleRate * 0.45f);
+        targetDampCoeff = 1.0f - std::exp(-2.0f * juce::MathConstants<float>::pi * dampFc / (float)currentSampleRate);
     }
 
     void processBlock(float* leftChannel, float* rightChannel, int numSamples)
     {
-        if (bufferSize < 2 || leftChannel == nullptr) return;
-        if (mix <= 0.0001f) return;
+        if (bufferSize < 2 || leftChannel == nullptr || numSamples <= 0) return;
+        if (targetMix <= 0.0001f && smMix <= 0.0001f) {
+            notifyBypassed();
+            return;
+        }
+        if (!wasRunning) {
+            smoothedDelaySamples = targetDelaySamples;
+            wasRunning = true;
+        }
 
-        // SR非依存ダッキング時定数 (Attack 12ms, Release 180ms)
-        const float duckAttCoeff = 1.0f - std::exp(-1.0f / (0.012f * (float)currentSampleRate));
-        const float duckRelCoeff = 1.0f - std::exp(-1.0f / (0.180f * (float)currentSampleRate));
-        // 80Hz HPF (フィードバックループ内)
-        const float hpfCoeff = 1.0f - std::exp(-6.2831853f * 80.0f / (float)currentSampleRate);
+        const float sr = (float)currentSampleRate;
+        const float duckAttCoeff = 1.0f - std::exp(-1.0f / (0.012f * sr));
+        const float duckRelCoeff = 1.0f - std::exp(-1.0f / (0.180f * sr));
+        const float hpfCoeff     = 1.0f - std::exp(-6.2831853f * 80.0f / sr);
+        const float fBufSize     = (float)bufferSize;
+        const float pAlpha       = paramSmoothCoeff;
 
         for (int i = 0; i < numSamples; ++i)
         {
-            float inL = leftChannel[i];
-            float inR = (rightChannel) ? rightChannel[i] : inL;
+            const float inL = std::isfinite(leftChannel[i]) ? leftChannel[i] : 0.0f;
+            const float inR = (rightChannel && std::isfinite(rightChannel[i])) ? rightChannel[i] : inL;
 
-            // Varispeed Doppler 平滑化（タイム変更時のジッパーノイズ解消）
+            // ★ Phase 4: 全パラメータを毎サンプル平滑化
             smoothedDelaySamples += delaySmoothCoeff * (targetDelaySamples - smoothedDelaySamples);
+            smMix        += pAlpha * (targetMix        - smMix);
+            smFeedback   += pAlpha * (targetFeedback   - smFeedback);
+            smDampCoeff  += pAlpha * (targetDampCoeff  - smDampCoeff);
+            smDuckAmount += pAlpha * (targetDuckAmount - smDuckAmount);
 
-            // 適応型ダッキング（入力大のときディレイ音量を抑制し原音をクリアに保つ）
-            float inputMag = std::max(std::abs(inL), std::abs(inR));
+            // 適応型ダッキング（Wet ディレイ音量のみを抑制し、Dry 原音のポンピングを完全排除）
+            const float inputMag = std::max(std::abs(inL), std::abs(inR));
             if (inputMag > envelopeFollower)
                 envelopeFollower += duckAttCoeff * (inputMag - envelopeFollower);
             else
                 envelopeFollower += duckRelCoeff * (inputMag - envelopeFollower);
+            if (envelopeFollower < 1.0e-15f) envelopeFollower = 0.0f;
 
-            float duckGain = 1.0f - (std::min(envelopeFollower, 1.0f) * duckAmount * 0.8f);
-            float currentMix = mix * duckGain;
+            const float duckGain = 1.0f - (std::min(envelopeFollower, 1.0f) * smDuckAmount * 0.8f);
 
-            // ディレイ読み出し
-            float readPos = (float)writePos - smoothedDelaySamples;
-            while (readPos < 0.0f) readPos += (float)bufferSize;
-            while (readPos >= (float)bufferSize) readPos -= (float)bufferSize;
+            // O(1) ラップ付きディレイ読み出し
+            const float safeDelay = juce::jlimit(1.0f, fBufSize - 2.0f, smoothedDelaySamples);
+            float readPos = (float)writePos - safeDelay;
+            readPos -= std::floor(readPos / fBufSize) * fBufSize;
 
             int rIndex = (int)readPos;
-            int rNext = rIndex + 1;
-            if (rNext >= bufferSize) rNext = 0;
-            float frac = readPos - (float)rIndex;
+            if (rIndex < 0) rIndex = 0;
+            if (rIndex >= bufferSize) rIndex = bufferSize - 1;
+            int rNext = (rIndex + 1 < bufferSize) ? (rIndex + 1) : 0;
+            const float frac = readPos - (float)rIndex;
 
-            float delayL = delayBufferL[(size_t)rIndex] + frac * (delayBufferL[(size_t)rNext] - delayBufferL[(size_t)rIndex]);
-            float delayR = delayBufferR[(size_t)rIndex] + frac * (delayBufferR[(size_t)rNext] - delayBufferR[(size_t)rIndex]);
+            const float delayL = delayBufferL[(size_t)rIndex] + frac * (delayBufferL[(size_t)rNext] - delayBufferL[(size_t)rIndex]);
+            const float delayR = delayBufferR[(size_t)rIndex] + frac * (delayBufferR[(size_t)rNext] - delayBufferR[(size_t)rIndex]);
 
-            // 等パワーDry/Wetブレンド（100% Wetで原音が完全に消える）
-            float dryGain = 1.0f - currentMix;
-            float wetGain = currentMix;
+            // ★ Phase 4: ダッキングは Wet のみに適用（mix=1.0 で Dry が 80% 浮き上がるバグを根絶）
+            const float dryGain = 1.0f - smMix;
+            const float wetGain = smMix * duckGain;
 
             leftChannel[i] = inL * dryGain + delayL * wetGain;
             if (rightChannel)
                 rightChannel[i] = inR * dryGain + delayR * wetGain;
 
-            // ダンピングLPF
-            lpfStateL += dampingCoeff * (delayL - lpfStateL);
-            lpfStateR += dampingCoeff * (delayR - lpfStateR);
+            // SR 非依存ダンピング LPF
+            lpfStateL += smDampCoeff * (delayL - lpfStateL);
+            lpfStateR += smDampCoeff * (delayR - lpfStateR);
+            if (!std::isfinite(lpfStateL) || std::abs(lpfStateL) < 1.0e-15f) lpfStateL = 0.0f;
+            if (!std::isfinite(lpfStateR) || std::abs(lpfStateR) < 1.0e-15f) lpfStateR = 0.0f;
 
-            // HPF 80Hz (ループ内DC・超低域蓄積防止)
+            // HPF 80Hz (ループ内 DC・超低域蓄積防止)
             hpfStateL += hpfCoeff * (lpfStateL - hpfStateL);
             hpfStateR += hpfCoeff * (lpfStateR - hpfStateR);
+            if (!std::isfinite(hpfStateL) || std::abs(hpfStateL) < 1.0e-15f) hpfStateL = 0.0f;
+            if (!std::isfinite(hpfStateR) || std::abs(hpfStateR) < 1.0e-15f) hpfStateR = 0.0f;
             float filteredL = lpfStateL - hpfStateL;
             float filteredR = lpfStateR - hpfStateR;
 
-            // Soft saturation (アナログテープの暖かみ・過大入力での破綻防止)
+            // Soft saturation
             filteredL = std::tanh(filteredL * 1.05f);
             filteredR = std::tanh(filteredR * 1.05f);
 
-            // フィードバック合成
+            // ★ Phase 4: 真のステレオ Ping-Pong（センター音源も L -> R -> L -> R へ明確にバウンス）
             float fbInL, fbInR;
             if (isPingPong)
             {
-                fbInL = inL + filteredR * feedback;
-                fbInR = inR + filteredL * feedback;
+                const float monoIn = 0.5f * (inL + inR);
+                fbInL = monoIn + filteredR * smFeedback;
+                fbInR = filteredL * smFeedback;
             }
             else
             {
-                fbInL = inL + filteredL * feedback;
-                fbInR = inR + filteredR * feedback;
+                fbInL = inL + filteredL * smFeedback;
+                fbInR = inR + filteredR * smFeedback;
             }
 
-            delayBufferL[(size_t)writePos] = fbInL;
-            delayBufferR[(size_t)writePos] = fbInR;
+            delayBufferL[(size_t)writePos] = std::isfinite(fbInL) ? fbInL : 0.0f;
+            delayBufferR[(size_t)writePos] = std::isfinite(fbInR) ? fbInR : 0.0f;
 
             writePos++;
             if (writePos >= bufferSize) writePos = 0;
@@ -168,15 +208,17 @@ private:
     int bufferSize = 0;
     int writePos = 0;
 
-    float targetDelaySamples = 0.0f;
-    float smoothedDelaySamples = 0.0f;
+    float targetDelaySamples = 11025.0f;
+    float smoothedDelaySamples = 11025.0f;
     float delaySmoothCoeff = 0.001f;
+    float paramSmoothCoeff = 0.0028f;
 
-    float feedback = 0.0f;
-    float mix = 0.0f;
-    float dampingCoeff = 1.0f;
-    bool isPingPong = false;
-    float duckAmount = 0.5f;
+    float targetFeedback = 0.0f, smFeedback = 0.0f;
+    float targetMix = 0.0f, smMix = 0.0f;
+    float targetDampCoeff = 0.5f, smDampCoeff = 0.5f;
+    bool  isPingPong = false;
+    float targetDuckAmount = 0.5f, smDuckAmount = 0.5f;
+    bool  wasRunning = false;
 
     float lpfStateL = 0.0f, lpfStateR = 0.0f;
     float hpfStateL = 0.0f, hpfStateR = 0.0f;
@@ -185,7 +227,7 @@ private:
     void updateTimeSmoothing()
     {
         if (currentSampleRate <= 0.0) return;
-        // 時定数 約60ms でドップラーピッチ平滑
         delaySmoothCoeff = 1.0f - std::exp(-1.0f / (0.060f * (float)currentSampleRate));
+        paramSmoothCoeff = 1.0f - std::exp(-1.0f / (0.008f * (float)currentSampleRate));
     }
 };

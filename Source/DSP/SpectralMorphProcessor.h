@@ -56,6 +56,11 @@ public:
         reset();
     }
 
+    void setSampleRateNoAlloc(double sampleRate) noexcept
+    {
+        currentSampleRate = (sampleRate > 1000.0) ? (float)sampleRate : 44100.0f;
+    }
+
     void reset()
     {
         inputFifoL.fill(0.0f); inputFifoR.fill(0.0f);
@@ -311,6 +316,12 @@ private:
         applyComplexModes(mA, aA, sA);
         applyComplexModes(mB, aB, sB);
         applyComplexModes(mC, aC, sC);
+
+        // ★ Phase 4: DC (k=0: [0,1]) と Nyquist (k=fftSize/2: [fftSize, fftSize+1]) を厳密ゼロ化し素通り漏れを防止
+        fftWorkspaceL[0] = 0.0f; fftWorkspaceL[1] = 0.0f;
+        fftWorkspaceR[0] = 0.0f; fftWorkspaceR[1] = 0.0f;
+        fftWorkspaceL[fftSize] = 0.0f; fftWorkspaceL[fftSize + 1] = 0.0f;
+        fftWorkspaceR[fftSize] = 0.0f; fftWorkspaceR[fftSize + 1] = 0.0f;
 
         inverseFFT.performRealOnlyInverseTransform(fftWorkspaceL.data());
         inverseFFT.performRealOnlyInverseTransform(fftWorkspaceR.data());

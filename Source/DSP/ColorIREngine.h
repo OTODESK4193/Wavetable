@@ -903,14 +903,15 @@ public:
 
             if (myJobId != irGenJobId.load(std::memory_order_acquire) || tempIR.getNumSamples() == 0) return;
 
-            const bool curA = activeEngineIsA.load(std::memory_order_acquire);
-            if (curA)
-                convEngineB.loadImpulseResponse(std::move(tempIR), sr, juce::dsp::Convolution::Stereo::yes, juce::dsp::Convolution::Trim::no, juce::dsp::Convolution::Normalise::no);
-            else
-                convEngineA.loadImpulseResponse(std::move(tempIR), sr, juce::dsp::Convolution::Stereo::yes, juce::dsp::Convolution::Trim::no, juce::dsp::Convolution::Normalise::no);
-
-            // ★ Phase 2: 1回だけ反転してターゲットを更新（isNonRealtime 時の二重反転バグを完全根絶）
-            triggerCrossfade(isNonRealtime);
+            // ★ Phase 4: 生成済み IR をステージングスロットへ渡し、オーディオスレッド側で単一スレッドから
+            //   convEngineA/B.loadImpulseResponse() を実行（juce::dsp::Convolution 内部 pendingCommand の競合を完全根絶）
+            {
+                std::lock_guard<std::mutex> lock(pendingIrMutex);
+                stagedIR = std::move(tempIR);
+                stagedIrSr = sr;
+                stagedIrInstant = isNonRealtime;
+                hasStagedIR.store(true, std::memory_order_release);
+            }
             state.store(LearnState::Active, std::memory_order_release);
         };
 
@@ -988,6 +989,32 @@ public:
         const int numSamples = buffer.getNumSamples();
         if (buffer.getNumChannels() < 2 || numSamples <= 0) return;
         if (state.load(std::memory_order_acquire) != LearnState::Active) return;
+
+        // ★ Phase 4: バックグラウンドで生成完了した IR をオーディオスレッドで非ブロッキング (try_lock) 取り込み
+        if (hasStagedIR.load(std::memory_order_acquire))
+        {
+            std::unique_lock<std::mutex> lk(pendingIrMutex, std::try_to_lock);
+            if (lk.owns_lock() && hasStagedIR.load(std::memory_order_relaxed))
+            {
+                juce::AudioBuffer<float> readyIR = std::move(stagedIR);
+                const double readySr = stagedIrSr;
+                const bool readyInstant = stagedIrInstant;
+                hasStagedIR.store(false, std::memory_order_release);
+                lk.unlock();
+
+                if (readyIR.getNumSamples() > 0)
+                {
+                    const bool curA = activeEngineIsA.load(std::memory_order_relaxed);
+                    if (curA)
+                        convEngineB.loadImpulseResponse(std::move(readyIR), readySr,
+                            juce::dsp::Convolution::Stereo::yes, juce::dsp::Convolution::Trim::no, juce::dsp::Convolution::Normalise::no);
+                    else
+                        convEngineA.loadImpulseResponse(std::move(readyIR), readySr,
+                            juce::dsp::Convolution::Stereo::yes, juce::dsp::Convolution::Trim::no, juce::dsp::Convolution::Normalise::no);
+                    triggerCrossfade(readyInstant);
+                }
+            }
+        }
 
         const float tgtMix = targetMix.load(std::memory_order_relaxed);
         const float tgtVol = targetIrVol.load(std::memory_order_relaxed);
@@ -1121,6 +1148,11 @@ private:
     juce::dsp::Convolution convEngineA, convEngineB;
     juce::ThreadPool threadPool{ 1 };
     std::atomic<int> irGenJobId{ 0 };
+    std::mutex pendingIrMutex;
+    juce::AudioBuffer<float> stagedIR;
+    double stagedIrSr = 44100.0;
+    bool   stagedIrInstant = false;
+    std::atomic<bool> hasStagedIR{ false };
 
     juce::AudioBuffer<float> wetBufferA, wetBufferB, dryBuffer;
     juce::dsp::StateVariableTPTFilter<float> preFilterL1, preFilterL2, preFilterR1, preFilterR2;

@@ -207,6 +207,12 @@ public:
         smoothedDetune.reset(sampleRate, 0.02);
         smoothedWidth.reset(sampleRate, 0.02);
         smoothedSubPitch.reset(sampleRate, 0.02);
+        // ★ Phase 4: PitchBend / ModWheel / FM Ratio / Matrix Amount サンプル単位スムージング
+        smoothedPitchBend.reset(sampleRate, 0.008);
+        smoothedModWheel.reset(sampleRate, 0.008);
+        smoothedFmRatio.reset(sampleRate, 0.008);
+        matAmtAlpha = 1.0f - std::exp(-1.0f / std::max(1.0f, static_cast<float>(sampleRate * 0.008)));
+        smoothedMatAmt.fill(0.0f);
 
         // ★ Phase 3: ボイススチール時 3.5ms 指数ディクリックテール係数＆状態初期化
         stealDecayCoef = std::exp(-1.0f / std::max(1.0f, static_cast<float>(sampleRate * 0.0035)));
@@ -214,6 +220,28 @@ public:
         lastVoiceOutL = lastVoiceOutR = lastSubOutL = lastSubOutR = 0.0f;
         stealTailActive = false;
         hadDetuneWidthMod = false;
+    }
+
+    // ★ Phase 4: オーバーサンプリング切替時用・ヒープ確保ゼロのサンプルレート更新
+    //   prepareToPlay で既に 4x 最大サイズのバッファが確保済みのため、係数とSRのみ安全に再設定する
+    void setSampleRateNoAlloc(double sr) noexcept {
+        sampleRate = std::max(1000.0, sr);
+        oscillator.prepare(sampleRate);
+        spectralMorph.setSampleRateNoAlloc(sampleRate);
+        dualFilter.setSampleRateNoAlloc(sampleRate);
+        subFilter.setSampleRateNoAlloc(sampleRate);
+        shaper.setSampleRateNoAlloc(sampleRate);
+        subShaper.setSampleRateNoAlloc(sampleRate);
+        ampEnv.setSampleRate(sampleRate);
+        filterEnvA.setSampleRate(sampleRate);
+        filterEnvB.setSampleRate(sampleRate);
+        for (int i = 0; i < 3; ++i) {
+            modEnvs[i].setSampleRate(sampleRate);
+            lfos[i].setSampleRate(sampleRate);
+        }
+        for (int i = 0; i < 2; ++i) msegs[i].setSampleRate(sampleRate);
+        matAmtAlpha = 1.0f - std::exp(-1.0f / std::max(1.0f, static_cast<float>(sampleRate * 0.008)));
+        stealDecayCoef = std::exp(-1.0f / std::max(1.0f, static_cast<float>(sampleRate * 0.0035)));
     }
 
     void loadFactoryWavetable(int index) {
@@ -314,6 +342,12 @@ public:
             smoothedDetune.setCurrentAndTargetValue(p.pDetune->load(std::memory_order_relaxed));
             smoothedWidth.setCurrentAndTargetValue(p.pWidth->load(std::memory_order_relaxed));
             smoothedSubPitch.setCurrentAndTargetValue(p.pSubPitch->load(std::memory_order_relaxed));
+            smoothedPitchBend.setCurrentAndTargetValue(p.pPitchBendSt ? p.pPitchBendSt->load(std::memory_order_relaxed) : 0.0f);
+            smoothedModWheel.setCurrentAndTargetValue(p.pModWheel ? p.pModWheel->load(std::memory_order_relaxed) : 0.0f);
+            smoothedFmRatio.setCurrentAndTargetValue(p.pFmRatio ? p.pFmRatio->load(std::memory_order_relaxed) : 1.0f);
+            for (int s = 0; s < VoiceParams::kNumMatrixSlots; ++s) {
+                smoothedMatAmt[(size_t)s] = p.pMatrixAmt[(size_t)s]->load(std::memory_order_relaxed);
+            }
             for (int i = 0; i < 3; ++i) {
                 smoothedLfoRates[i].setCurrentAndTargetValue(p.pLfoRate[i]->load(std::memory_order_relaxed));
             }
@@ -381,6 +415,7 @@ public:
     }
 
     float getLastModPos() const { return oscillator.getWavetablePosition(); }
+    float getLastModFm() const { return oscillator.getFMAmount(); }
     void setSharedWavetableSlots(std::shared_ptr<WavetableOscillator::WavetableSlot> mainSlot,
                                  std::shared_ptr<WavetableOscillator::WavetableSlot> previewSlot) noexcept {
         oscillator.setSharedWavetableSlots(std::move(mainSlot), std::move(previewSlot));
@@ -462,6 +497,9 @@ public:
         smoothedDetune.setTargetValue(p.pDetune->load(std::memory_order_relaxed));
         smoothedWidth.setTargetValue(p.pWidth->load(std::memory_order_relaxed));
         smoothedSubPitch.setTargetValue(p.pSubPitch->load(std::memory_order_relaxed));
+        smoothedPitchBend.setTargetValue(p.pPitchBendSt ? p.pPitchBendSt->load(std::memory_order_relaxed) : 0.0f);
+        smoothedModWheel.setTargetValue(p.pModWheel ? p.pModWheel->load(std::memory_order_relaxed) : 0.0f);
+        smoothedFmRatio.setTargetValue(p.pFmRatio ? p.pFmRatio->load(std::memory_order_relaxed) : 1.0f);
 
         for (int i = 0; i < 3; ++i) {
             smoothedLfoRates[i].setTargetValue(p.pLfoRate[i]->load(std::memory_order_relaxed)); // ★ Ver2.5 relaxed
@@ -556,34 +594,30 @@ public:
 
         // ★ Ver2.0: 18 レーン。極性はレーン毎に持つ。
         //   使用中のレーンだけを詰めて持ち、毎サンプルのループを短くする（未使用レーンのコストをゼロに）
-        int   matSrc_[VoiceParams::kNumMatrixSlots], matDest_[VoiceParams::kNumMatrixSlots];
+        int   matSrc_[VoiceParams::kNumMatrixSlots], matDest_[VoiceParams::kNumMatrixSlots], matSlot_[VoiceParams::kNumMatrixSlots];
         float matAmt_[VoiceParams::kNumMatrixSlots];
         bool  matBip_[VoiceParams::kNumMatrixSlots];
         int   numActiveLanes = 0;
-        // ==================================================================
-        // ★ Ver2.5 CPU: 「MATRIX で実際に使われているソース」のマスクを作る。
-        //
-        //   lfo1..3_on / mod1..3_on / mseg1..2_on は既定がすべて ON なので、
-        //   MATRIX のどこにも割り当てていなくても、全ボイスで毎サンプル
-        //   LFO 3 基 + Mod Env 3 基 + MSEG 2 基が動いていた。
-        //   その値は destMods に足されないので【誰も読まない】。
-        //   つまり計算しても結果に一切影響しない = スキップして完全に同じ音になる。
-        // ==================================================================
         bool srcUsed_[kNumSources] = { false };
         bool subVolModulated = false;
         for (int s = 0; s < VoiceParams::kNumMatrixSlots; ++s) {
             const int  src  = (int)p.pMatrixSrc[s]->load(std::memory_order_relaxed);
             const int  dst  = (int)p.pMatrixDest[s]->load(std::memory_order_relaxed);
             const float amt = p.pMatrixAmt[s]->load(std::memory_order_relaxed);
-            if (src <= 0 || src >= kNumSources || dst <= 0 || dst >= kNumDests) continue;
+            if (src <= 0 || src >= kNumSources || dst <= 0 || dst >= kNumDests) {
+                smoothedMatAmt[(size_t)s] = amt; // 非アクティブレーンは現在値に追従させて有効化時ジャンプ防止
+                continue;
+            }
 
             matSrc_[numActiveLanes]  = src;
             matDest_[numActiveLanes] = dst;
+            matSlot_[numActiveLanes] = s;
             matAmt_[numActiveLanes]  = amt;
             matBip_[numActiveLanes]  = p.pMatrixBip[s]->load(std::memory_order_relaxed) > 0.5f;
             ++numActiveLanes;
             srcUsed_[src] = true;
-            if (dst == 45 && std::abs(amt) > 1.0e-6f) subVolModulated = true;
+            if (dst == 45 && (std::abs(amt) > 1.0e-6f || std::abs(smoothedMatAmt[(size_t)s]) > 1.0e-6f))
+                subVolModulated = true;
         }
         // ★ 使われているソースだけを「動かす」。ON スイッチとの AND を取る。
         //   （runModEnv_ はボイス解放判定でも使うのでメンバー変数）
@@ -627,7 +661,6 @@ public:
         float velGateAlpha_ = smoothToAlpha(p.pVelGateSmooth->load(std::memory_order_relaxed));
         float trigRanAlpha_ = smoothToAlpha(p.pTrigRanSmooth->load(std::memory_order_relaxed));
         float velGateThr_   = juce::jlimit(0.0f, 1.0f, p.pVelGateN->load(std::memory_order_relaxed) / 127.0f);
-        float fmRatioBase_  = p.pFmRatio->load(std::memory_order_relaxed); // ★FM比率(ベース)。destMods[26]で変調
         // ★ Ver2.0: ソースは「自然な形（ENV/Vel系=0..1、LFO/MSEG=-1..1）」のまま保持し、
         //   極性変換は MATRIX のレーン毎に行う。
         float srcVelocity_ = currentVelocity;
@@ -919,7 +952,10 @@ public:
                     if (kSrcIsNativelyBipolar[srcIdx]) v = (v + 1.0f) * 0.5f;
                 }
 
-                destMods[matDest_[lane]] += v * matAmt_[lane];
+                // ★ Phase 4: matrix_amt_* を毎サンプル平滑化（WT Position 等への変調量ドラッグ時ジッパー根絶）
+                float& smAmt = smoothedMatAmt[(size_t)matSlot_[lane]];
+                smAmt += matAmtAlpha * (matAmt_[lane] - smAmt);
+                destMods[matDest_[lane]] += v * smAmt;
             }
 
             // ★ Phase 1: Formula Preview の Position 上書きも smoothedWtPos を通すことで
@@ -951,7 +987,7 @@ public:
 
             oscillator.setWavetablePosition(modPos);
             oscillator.setFMAmount(modFm);
-            oscillator.setFMRatio(juce::jlimit(0.25f, 16.0f, fmRatioBase_ + destMods[26] * 7.0f)); // ★FM Ratio宛先
+            oscillator.setFMRatio(juce::jlimit(0.25f, 16.0f, smoothedFmRatio.getNextValue() + destMods[26] * 7.0f)); // ★Phase 4: FM Ratio 平滑化
             oscillator.setWavetablePitchOffset(modWtPitch);
             float modPDecayAmt = juce::jlimit(-24.0f, 24.0f, smoothedPDecayAmt.getNextValue() + destMods[24] * 24.0f);   // ★P.Decay宛先
             float modPDecayTime = juce::jlimit(1.0f, 2000.0f, smoothedPDecayTime.getNextValue() + destMods[25] * 2000.0f); // ★P.Time宛先
@@ -982,9 +1018,9 @@ public:
                 glideFreqStage1 = targetFrequency;
                 currentFrequency = targetFrequency;
             }
-            // ★①マスターピッチ(スムージング付き) + ★MasterPitch宛先(destMods[23], ±12半音=±1oct相当) + ★ピッチベンド + ★ビブラート(Mod Wheel)
-            const float pbSt = (p.pPitchBendSt != nullptr) ? p.pPitchBendSt->load(std::memory_order_relaxed) : 0.0f;
-            const float mw = (p.pModWheel != nullptr) ? p.pModWheel->load(std::memory_order_relaxed) : 0.0f;
+            // ★ Phase 4: PitchBend / ModWheel も毎サンプル平滑化（大バッファ時の階段ジッパー根絶）
+            const float pbSt = smoothedPitchBend.getNextValue();
+            const float mw   = smoothedModWheel.getNextValue();
             const float vibDepth = (p.pVibDepth != nullptr) ? p.pVibDepth->load(std::memory_order_relaxed) : 0.0f;
             float vibSt = 0.0f;
             if (mw > 0.0001f && vibDepth > 0.0001f) {
@@ -1251,7 +1287,10 @@ private:
     juce::SmoothedValue<float> smoothedFltAFormant, smoothedFltACombMix, smoothedFltBFormant, smoothedFltBCombMix;
     juce::SmoothedValue<float> smoothedFltAEnvAmt, smoothedFltBEnvAmt, smoothedColorMix;
     juce::SmoothedValue<float> smoothedMasterPitch, smoothedDetune, smoothedWidth, smoothedSubPitch;
+    juce::SmoothedValue<float> smoothedPitchBend, smoothedModWheel, smoothedFmRatio;
     std::array<juce::SmoothedValue<float>, 3> smoothedLfoRates;
+    std::array<float, VoiceParams::kNumMatrixSlots> smoothedMatAmt = {};
+    float matAmtAlpha = 0.0028f;
 
     std::array<float, kNumSources> modSourceStates = { 0.0f }; // ★+Velocity/Vel>n/Trig.Ran
     bool seedModStates = true;                                 // ★ Ver2.2 ノートオン時に実測値で初期化する

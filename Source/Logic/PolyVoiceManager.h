@@ -34,6 +34,20 @@ public:
         }
     }
 
+    // ★ Phase 4: オーバーサンプリング切替時用・ヒープ確保ゼロのサンプルレート追従
+    void setSampleRateNoAlloc(double sampleRate) noexcept {
+        for (auto& voice : voices) {
+            voice.setSampleRateNoAlloc(sampleRate);
+        }
+    }
+
+    std::shared_ptr<WavetableOscillator::WavetableSlot> getMainWavetableSlot() const noexcept {
+        return voices.empty() ? nullptr : voices[0].getMainWavetableSlot();
+    }
+    std::shared_ptr<WavetableOscillator::WavetableSlot> getPreviewWavetableSlot() const noexcept {
+        return voices.empty() ? nullptr : voices[0].getPreviewWavetableSlot();
+    }
+
     void setMaxVoices(int numVoices) {
         const int clamped = std::clamp(numVoices, 1, 32);
         if (clamped < maxVoices) {
@@ -275,8 +289,21 @@ public:
                 liveModEnvValue[(size_t)i].store(v->getModEnvValue(i), std::memory_order_relaxed);
                 liveModEnvStage[(size_t)i].store(v->getModEnvStage(i), std::memory_order_relaxed);
             }
+            // ★ Phase 4: GUI スレッド波形表示用のロックフリー・ライブスナップショット公開
+            float aA = 0.0f, sA = 0.0f, aB = 0.0f, sB = 0.0f, aC = 0.0f, sC = 0.0f;
+            v->getMorphValues(aA, sA, aB, sB, aC, sC);
+            liveDispPos.store(v->getLastModPos(), std::memory_order_relaxed);
+            liveDispFm.store(v->getLastModFm(), std::memory_order_relaxed);
+            liveDispMorph[0].store(aA, std::memory_order_relaxed);
+            liveDispMorph[1].store(sA, std::memory_order_relaxed);
+            liveDispMorph[2].store(aB, std::memory_order_relaxed);
+            liveDispMorph[3].store(sB, std::memory_order_relaxed);
+            liveDispMorph[4].store(aC, std::memory_order_relaxed);
+            liveDispMorph[5].store(sC, std::memory_order_relaxed);
+            liveDispActive.store(true, std::memory_order_release);
         }
         else {
+            liveDispActive.store(false, std::memory_order_release);
             // ★ Ver2.2: 発音していなくても Free の LFO / MSEG は回り続けている。
             //   従来はここで一律 0 を書いていたため、ノートを離した瞬間に
             //   GUI の白ドットが中央へ飛び、次のノートでまた別の位置へワープしていた。
@@ -401,6 +428,21 @@ public:
         }
     }
 
+    // ★ Phase 4: GUI スレッドから完全にロックフリーでライブ波形表示状態を取得（voices[0] への競合アクセスを根絶）
+    bool getLiveDisplayState(float& pos, float& fmAmt,
+                             float& aA, float& sA, float& aB, float& sB, float& aC, float& sC) const noexcept {
+        if (!liveDispActive.load(std::memory_order_acquire)) return false;
+        pos   = liveDispPos.load(std::memory_order_relaxed);
+        fmAmt = liveDispFm.load(std::memory_order_relaxed);
+        aA    = liveDispMorph[0].load(std::memory_order_relaxed);
+        sA    = liveDispMorph[1].load(std::memory_order_relaxed);
+        aB    = liveDispMorph[2].load(std::memory_order_relaxed);
+        sB    = liveDispMorph[3].load(std::memory_order_relaxed);
+        aC    = liveDispMorph[4].load(std::memory_order_relaxed);
+        sC    = liveDispMorph[5].load(std::memory_order_relaxed);
+        return true;
+    }
+
     Mseg& getMsegEngine(int index) {
         return voices[0].getMsegEngine(index);
     }
@@ -436,4 +478,8 @@ private:
     std::array<std::atomic<float>, 3> liveModEnvValue = {};
     std::array<std::atomic<int>, 3>   liveModEnvStage = {};
     std::atomic<float> liveFltEnvA { 0.0f }, liveFltEnvB { 0.0f };
+    // ★ Phase 4: GUI 波形プレビュー用の完全ロックフリー・スナップショット
+    std::atomic<bool>  liveDispActive { false };
+    std::atomic<float> liveDispPos { 0.0f }, liveDispFm { 0.0f };
+    std::array<std::atomic<float>, 6> liveDispMorph = {};
 };

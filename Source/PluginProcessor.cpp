@@ -237,8 +237,16 @@ WavetableAudioProcessor::WavetableAudioProcessor()
     }
 
     voiceManager.init(vp);
+    // ★ Phase 4: GUI 専用 displayOscillator へ共有ロックフリースロットを配線
+    displayOscillator.setSharedWavetableSlots(voiceManager.getMainWavetableSlot(),
+                                              voiceManager.getPreviewWavetableSlot());
+    commitMsegState(0, msegStates[0]);
+    commitMsegState(1, msegStates[1]);
     voiceManager.updateMsegStates(msegStates[0], msegStates[1]);
-    lastMsegHash = computeMsegHash(); // ★ Ver2.5 (E2)
+    globalMsegs[0].pushNewState(msegStates[0]);
+    globalMsegs[1].pushNewState(msegStates[1]);
+    lastMsegGen = msegGeneration.load(std::memory_order_acquire);
+    lastMsegHash = computeMsegHash(); // 互換保持
 
     // ★ Ver2.5 (F1): ウェーブテーブルの生成はオシレーターのコンストラクタから外したので、
     //   ここで【1 セットだけ】作って全ボイスで共有する。
@@ -767,7 +775,9 @@ void WavetableAudioProcessor::setStateInformation(const void* data, int sizeInBy
         if (ms1.isNotEmpty()) {
             msegStates[1] = deserializeMsegState(ms1);
         }
-        voiceManager.updateMsegStates(msegStates[0], msegStates[1]);
+        // ★ Phase 4: スレッドセーフ転送スロット経由で Audio 側へ安全に反映
+        commitMsegState(0, msegStates[0]);
+        commitMsegState(1, msegStates[1]);
 
         juce::String chordStr = xmlState->getStringAttribute("ColorChord", "");
         if (chordStr.isNotEmpty()) {
@@ -811,6 +821,12 @@ void WavetableAudioProcessor::setStateInformation(const void* data, int sizeInBy
 // ==============================================================================
 void WavetableAudioProcessor::handleAsyncUpdate()
 {
+    // ★ Phase 4: オーバーサンプリング切替に伴うレイテンシ変更をメッセージスレッドから安全にホスト通知
+    const int newLatency = pendingLatencySamples.exchange(-1, std::memory_order_acq_rel);
+    if (newLatency >= 0) {
+        setLatencySamples(newLatency);
+    }
+
     const int idx = pendingWavetableIndex.exchange(-1000, std::memory_order_acquire);
     if (idx == -1000) return;
 
@@ -944,8 +960,15 @@ void WavetableAudioProcessor::prepareToPlay(double sampleRate, int samplesPerBlo
     int osMode = pOversampling ? juce::jlimit(0, 2, (int)pOversampling->load()) : 0;
     currentOversamplingMode = osMode;
     int factor = (osMode == 2 ? 4 : (osMode == 1 ? 2 : 1));
-    voiceManager.prepare(sampleRate * (double)factor, samplesPerBlock * factor);
+    voiceManager.setSampleRateNoAlloc(sampleRate * (double)factor);
 
+    // ★ Phase 4: 2x / 4x オーバーサンプリングの IIR レイテンシをホストへ厳密通知
+    const int osLatency = (osMode == 2 && oversampler4x) ? (int)std::lround(oversampler4x->getLatencyInSamples())
+                        : (osMode == 1 && oversampler2x) ? (int)std::lround(oversampler2x->getLatencyInSamples())
+                        : 0;
+    setLatencySamples(osLatency);
+
+    displayOscillator.prepare(sampleRate);
     displaySpectralMorph.prepare(sampleRate, samplesPerBlock);
 
     // ★ Ver2.2: グローバル LFO / MSEG クロック。
@@ -1140,11 +1163,8 @@ void WavetableAudioProcessor::publishIdleModsForDisplay()
 //   バイパス（既定）のものは一切呼ばれないので、使わなければ CPU コストはゼロ。
 //   FX の並び順は本線と同じ fx_ord_* に従う。
 // ==============================================================================
-void WavetableAudioProcessor::processSubBusFx(juce::AudioBuffer<float>& subBuf, int numSamples, double bpm)
+void WavetableAudioProcessor::processSubBusFx(juce::AudioBuffer<float>& subBuf, int numSamples, double bpm, const LiveFxParams& fx)
 {
-    // ★ Ver2.3: 判定は「そのエフェクトが ON」かつ「SUB へ送る」の AND。
-    //   これでカードの ON 表示と実際に鳴っている音が必ず一致する。
-    //   ノブの値は FX / DYN タブのものを共用する。
     const bool useCho = pChoOn->load(std::memory_order_relaxed)    > 0.5f && routeSub(RtChorus);
     const bool useDly = pDlyOn->load(std::memory_order_relaxed)    > 0.5f && routeSub(RtDelay);
     const bool useRev = pRevOn->load(std::memory_order_relaxed)    > 0.5f && routeSub(RtReverb);
@@ -1152,61 +1172,57 @@ void WavetableAudioProcessor::processSubBusFx(juce::AudioBuffer<float>& subBuf, 
     const bool useOtt = pOttOn->load(std::memory_order_relaxed)    > 0.5f && routeSub(RtOtt);
     const bool useSth = pSootheOn->load(std::memory_order_relaxed) > 0.5f && routeSub(RtSoothe);
 
+    if (!useDly) subDelay.notifyBypassed();
     if (!useCho && !useDly && !useRev && !useAmp && !useOtt && !useSth) return;
 
     auto* sl = subBuf.getWritePointer(0);
     auto* sr = subBuf.getWritePointer(1);
 
-    // ★ Ver2.0: OTT / Soothe を FX チェーンの前に適用（本線と同じ信号順）
+    // ★ Phase 4: SUB バスでも本線と同じ ModMatrix 変調済み・平滑化済みパラメータを適用
     if (useOtt)
     {
         OttMultiband::Params op;
-        op.depth       = pOttDepth->load();
-        op.time        = pOttTime->load();
-        op.masterUp    = pOttUp->load();
-        op.masterDown  = pOttDown->load();
-        op.outGainDb   = pOttGain->load();
-        op.gateFloorDb = pOttGate->load();
-        op.xoverLo     = pOttXLo->load();
-        op.xoverHi     = pOttXHi->load();
+        op.depth       = fx.ottDepth;
+        op.time        = pOttTime->load(std::memory_order_relaxed);
+        op.masterUp    = pOttUp->load(std::memory_order_relaxed);
+        op.masterDown  = pOttDown->load(std::memory_order_relaxed);
+        op.outGainDb   = pOttGain->load(std::memory_order_relaxed);
+        op.gateFloorDb = pOttGate->load(std::memory_order_relaxed);
+        op.xoverLo     = pOttXLo->load(std::memory_order_relaxed);
+        op.xoverHi     = pOttXHi->load(std::memory_order_relaxed);
         for (int b = 0; b < 3; ++b) {
-            op.bandUp[b]     = pOttBandUp[(size_t)b]->load();
-            op.bandDown[b]   = pOttBandDn[(size_t)b]->load();
-            op.bandGainDb[b] = pOttBandGain[(size_t)b]->load();
+            op.bandUp[b]     = pOttBandUp[(size_t)b]->load(std::memory_order_relaxed);
+            op.bandDown[b]   = pOttBandDn[(size_t)b]->load(std::memory_order_relaxed);
+            op.bandGainDb[b] = pOttBandGain[(size_t)b]->load(std::memory_order_relaxed);
         }
         subOtt.setParameters(op);
         subOtt.process(subBuf);
     }
     if (useSth) {
-        subSoothe.setParameters(pSootheDepth->load(), pSootheSelectivity->load(),
-                                pSootheSharpness->load(), pSootheFocus->load());
+        subSoothe.setParameters(fx.sootheDepth,
+                                pSootheSelectivity->load(std::memory_order_relaxed),
+                                pSootheSharpness->load(std::memory_order_relaxed),
+                                pSootheFocus->load(std::memory_order_relaxed));
         subSoothe.process(subBuf);
     }
 
     auto runSubFx = [&](int e)
     {
         if (e == 0 && useCho) {
-            subChorus.setParameters(pChoMix->load(), pChoDepth->load(), pChoSpeed->load(),
-                                    pChoWidth ? pChoWidth->load() : 1.0f, pChoTone ? pChoTone->load() : 0.5f);
+            subChorus.setParameters(fx.choMix, fx.choDepth, fx.choSpeed, fx.choWidth, fx.choTone);
             subChorus.processBlock(sl, sr, numSamples);
         }
         else if (e == 1 && useDly) {
-            subDelay.setParameters(pDlyTime->load(), pDlyFb->load(), pDlyMix->load(),
-                                   pDlyDamp->load(), pDlyPing->load() > 0.5f,
-                                   pDlyDuck ? pDlyDuck->load() : 0.5f,
-                                   pDlySync ? (int)pDlySync->load() : 0, bpm);
+            subDelay.setParameters(fx.dlyTime, fx.dlyFb, fx.dlyMix, fx.dlyDamp, fx.dlyPing,
+                                   fx.dlyDuck, fx.dlySync, (float)bpm);
             subDelay.processBlock(sl, sr, numSamples);
         }
         else if (e == 2 && useRev) {
-            subReverb.setParameters(pRevMix->load(), pRevSize->load(), pRevWidth->load(), pRevDecay->load(),
-                                    pRevDamp ? pRevDamp->load() : 0.3f,
-                                    pRevPreDelay ? pRevPreDelay->load() : 0.01f);
+            subReverb.setParameters(fx.revMix, fx.revSize, fx.revWidth, fx.revDecay, fx.revDamp, fx.revPre);
             subReverb.processBlock(sl, sr, numSamples);
         }
         else if (e == 3 && useAmp) {
-            subAmp.setParameters((int)pAmpType->load(), pAmpDrive->load(), pAmpMix->load(),
-                                 pAmpTone ? pAmpTone->load() : 0.5f,
-                                 pAmpPresence ? pAmpPresence->load() : 0.5f);
+            subAmp.setParameters(fx.ampType, fx.ampDrive, fx.ampMix, fx.ampTone, fx.ampPres);
             subAmp.processBlock(sl, sr, numSamples);
         }
     };
@@ -1234,21 +1250,23 @@ void WavetableAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, juc
         }
     }
 
-
-
     smoothedGain.setTargetValue(pGain->load(std::memory_order_relaxed));
 
-    // 最大発音数とMSEG状態の更新
+    // 最大発音数とスレッドセーフ MSEG 状態の更新
     voiceManager.setMaxVoices((int)pMaxVoices->load(std::memory_order_relaxed));
-    // ★ Ver2.5 (E2): 形状が変わったときだけ全ボイスへ配る。
-    //   従来は毎ブロック 32 ボイス x 2 基 = 24.5KB を無条件にコピーしていた。
+    // ★ Phase 4: GUI 所有の msegStates に直接触れず、SpinLock tryLock でティアリングゼロ転送
     {
-        const uint32_t h = computeMsegHash();
-        if (h != lastMsegHash) {
-            lastMsegHash = h;
-            voiceManager.updateMsegStates(msegStates[0], msegStates[1]);
-            globalMsegs[0].pushNewState(msegStates[0]);
-            globalMsegs[1].pushNewState(msegStates[1]);
+        const uint32_t gen = msegGeneration.load(std::memory_order_acquire);
+        if (gen != lastMsegGen) {
+            const juce::SpinLock::ScopedTryLockType lock(msegTransferLock);
+            if (lock.isLocked()) {
+                const MsegState s0 = msegAudioPending[0];
+                const MsegState s1 = msegAudioPending[1];
+                lastMsegGen = gen;
+                voiceManager.updateMsegStates(s0, s1);
+                globalMsegs[0].pushNewState(s0);
+                globalMsegs[1].pushNewState(s1);
+            }
         }
     }
 
@@ -1546,8 +1564,36 @@ void WavetableAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, juc
         arpeggiator.process(midiMessages, buffer.getNumSamples(), arpParams);
     }
 
-    for (const auto metadata : midiMessages) {
-        auto msg = metadata.getMessage();
+    const int numSamples = buffer.getNumSamples();
+
+    // ★ Ver2.0: SUB BYPASS FX 用のバス。ここに出たサブは
+    //   COLOR / OTT / Soothe / FX チェーンをすべて迂回し、マスターゲイン直前で合流する。
+    if (subBusBuffer.getNumSamples() < numSamples)
+        subBusBuffer.setSize(2, numSamples, false, false, true);
+    subBusBuffer.clear(0, numSamples);
+
+    // ★ Ver2.2: 発音していないときに GUI へ見せる変調量を先に用意しておく。
+    publishIdleModsForDisplay();
+
+    // ★ Phase 4: RT安全なオーバーサンプリング設定の動的追従（ヒープ確保ゼロ＋レイテンシをホスト通知）
+    const int targetOsMode = pOversampling ? juce::jlimit(0, 2, (int)pOversampling->load(std::memory_order_relaxed)) : 0;
+    if (targetOsMode != currentOversamplingMode)
+    {
+        currentOversamplingMode = targetOsMode;
+        const int factor = (currentOversamplingMode == 2 ? 4 : (currentOversamplingMode == 1 ? 2 : 1));
+        voiceManager.setSampleRateNoAlloc(baseSampleRate * (double)factor);
+        if (oversampler2x) oversampler2x->reset();
+        if (oversampler4x) oversampler4x->reset();
+
+        const int osLatency = (currentOversamplingMode == 2 && oversampler4x) ? (int)std::lround(oversampler4x->getLatencyInSamples())
+                            : (currentOversamplingMode == 1 && oversampler2x) ? (int)std::lround(oversampler2x->getLatencyInSamples())
+                            : 0;
+        pendingLatencySamples.store(osLatency, std::memory_order_release);
+        triggerAsyncUpdate();
+    }
+
+    auto handleMidiMessage = [&](const juce::MidiMessage& msg)
+    {
         if (msg.isNoteOn()) {
             if (colorEngine.getLearnState() == ColorIREngine::LearnState::Learning) colorEngine.addNote(msg.getNoteNumber());
             {
@@ -1566,95 +1612,93 @@ void WavetableAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, juc
             voiceManager.noteOff(msg.getNoteNumber(), pLegato->load(std::memory_order_relaxed) > 0.5f);
         }
         else if (msg.isPitchWheel()) {
-            // ★ ピッチベンド: 14-bit値 (0..16383, center=8192) をセミトーン値に変換（UP/DOWN独立設定対応）
             const int wheelVal = msg.getPitchWheelValue();
             const float upRange   = (pPbUp != nullptr)   ? pPbUp->load(std::memory_order_relaxed)   : 12.0f;
             const float downRange = (pPbDown != nullptr) ? pPbDown->load(std::memory_order_relaxed) : -12.0f;
 
             float pbSt = 0.0f;
             if (wheelVal >= 8192) {
-                const float t = (wheelVal - 8192) / 8191.0f; // 0.0 .. 1.0
+                const float t = (wheelVal - 8192) / 8191.0f;
                 pbSt = t * upRange;
             }
             else {
-                const float t = (8192 - wheelVal) / 8192.0f; // 0.0 .. 1.0
+                const float t = (8192 - wheelVal) / 8192.0f;
                 pbSt = t * downRange;
             }
             pitchBendSemitones.store(pbSt, std::memory_order_relaxed);
         }
         else if (msg.isController()) {
-            // ★ Modulation ホイール (CC 1): 0..127 -> 0.0..1.0
             if (msg.getControllerNumber() == 1) {
                 modWheelNorm.store(msg.getControllerValue() / 127.0f, std::memory_order_relaxed);
             }
         }
-    }
+    };
 
-    int numSamples = buffer.getNumSamples();
-
-    // ★ Ver2.0: SUB BYPASS FX 用のバス。ここに出たサブは
-    //   COLOR / OTT / Soothe / FX チェーンをすべて迂回し、マスターゲイン直前で合流する。
-    if (subBusBuffer.getNumSamples() < numSamples)
-        subBusBuffer.setSize(2, numSamples, false, false, true);
-    subBusBuffer.clear(0, numSamples);
-
-    // ★ Ver2.2: 発音していないときに GUI へ見せる変調量を先に用意しておく。
-    //   renderNextBlock がアクティブボイス無しと判断したときにこの値が公開される。
-    publishIdleModsForDisplay();
-
-    // ★ Phase 3: オーバーサンプリング設定の動的追従
-    int targetOsMode = pOversampling ? juce::jlimit(0, 2, (int)pOversampling->load(std::memory_order_relaxed)) : 0;
-    if (targetOsMode != currentOversamplingMode)
+    auto renderVoiceSlice = [&](int startSample, int sliceSamples)
     {
-        currentOversamplingMode = targetOsMode;
-        int factor = (currentOversamplingMode == 2 ? 4 : (currentOversamplingMode == 1 ? 2 : 1));
-        voiceManager.prepare(baseSampleRate * (double)factor, baseBlockSize * factor);
-        if (oversampler2x) oversampler2x->reset();
-        if (oversampler4x) oversampler4x->reset();
-    }
+        if (sliceSamples <= 0) return;
 
-    // 全ボイスのレンダリングと加算ミックス
-    if (currentOversamplingMode > 0)
-    {
-        auto* oversampler = (currentOversamplingMode == 2) ? oversampler4x.get() : oversampler2x.get();
-        if (oversampler != nullptr)
+        float* chPtrs[4] = {
+            buffer.getWritePointer(0) + startSample,
+            buffer.getWritePointer(1) + startSample,
+            subBusBuffer.getWritePointer(0) + startSample,
+            subBusBuffer.getWritePointer(1) + startSample
+        };
+
+        if (currentOversamplingMode > 0)
         {
-            float* chPtrs[4] = {
-                buffer.getWritePointer(0),
-                buffer.getWritePointer(1),
-                subBusBuffer.getWritePointer(0),
-                subBusBuffer.getWritePointer(1)
-            };
-            juce::dsp::AudioBlock<float> inBlock(chPtrs, 4, (size_t)numSamples);
-            auto osBlock = oversampler->processSamplesUp(inBlock);
+            auto* oversampler = (currentOversamplingMode == 2) ? oversampler4x.get() : oversampler2x.get();
+            if (oversampler != nullptr)
+            {
+                juce::dsp::AudioBlock<float> inBlock(chPtrs, 4, (size_t)sliceSamples);
+                auto osBlock = oversampler->processSamplesUp(inBlock);
 
-            float* osMainPtrs[2] = { osBlock.getChannelPointer(0), osBlock.getChannelPointer(1) };
-            float* osSubPtrs[2]  = { osBlock.getChannelPointer(2), osBlock.getChannelPointer(3) };
+                float* osMainPtrs[2] = { osBlock.getChannelPointer(0), osBlock.getChannelPointer(1) };
+                float* osSubPtrs[2]  = { osBlock.getChannelPointer(2), osBlock.getChannelPointer(3) };
 
-            juce::AudioBuffer<float> osMainBuffer(osMainPtrs, 2, (int)osBlock.getNumSamples());
-            juce::AudioBuffer<float> osSubBuffer(osSubPtrs, 2, (int)osBlock.getNumSamples());
+                juce::AudioBuffer<float> osMainBuffer(osMainPtrs, 2, (int)osBlock.getNumSamples());
+                juce::AudioBuffer<float> osSubBuffer(osSubPtrs, 2, (int)osBlock.getNumSamples());
 
-            osMainBuffer.clear();
-            osSubBuffer.clear();
+                osMainBuffer.clear();
+                osSubBuffer.clear();
 
-            voiceManager.renderNextBlock(osMainBuffer, osSubBuffer, currentBpm);
-
-            oversampler->processSamplesDown(inBlock);
+                voiceManager.renderNextBlock(osMainBuffer, osSubBuffer, currentBpm);
+                oversampler->processSamplesDown(inBlock);
+            }
+            else
+            {
+                juce::AudioBuffer<float> mainSlice(chPtrs, 2, sliceSamples);
+                juce::AudioBuffer<float> subSlice(chPtrs + 2, 2, sliceSamples);
+                voiceManager.renderNextBlock(mainSlice, subSlice, currentBpm);
+            }
         }
         else
         {
-            voiceManager.renderNextBlock(buffer, subBusBuffer, currentBpm);
+            juce::AudioBuffer<float> mainSlice(chPtrs, 2, sliceSamples);
+            juce::AudioBuffer<float> subSlice(chPtrs + 2, 2, sliceSamples);
+            voiceManager.renderNextBlock(mainSlice, subSlice, currentBpm);
         }
-    }
-    else
-    {
-        voiceManager.renderNextBlock(buffer, subBusBuffer, currentBpm);
-    }
 
-    // ★ Ver2.2: グローバル・クロックはレンダリングの「後」に進める。
-    //   こうするとこのブロックの noteOn がブロック先頭の位相へ同期し、
-    //   ボイス側が同じブロック分だけ進むので両者が正確に一致する。
-    advanceGlobalModClocks(numSamples, currentBpm);
+        // ★ グローバル・クロックもスライス長だけ正確に進める
+        advanceGlobalModClocks(sliceSamples, currentBpm);
+    };
+
+    // ★ Phase 4: サンプル精度 MIDI 処理（タイムスタンプ毎にゼロ確保サブブロック分割レンダリング）
+    int currentSample = 0;
+    for (const auto metadata : midiMessages)
+    {
+        const int eventSample = juce::jlimit(currentSample, numSamples, metadata.samplePosition);
+        if (eventSample > currentSample)
+        {
+            renderVoiceSlice(currentSample, eventSample - currentSample);
+            currentSample = eventSample;
+        }
+        handleMidiMessage(metadata.getMessage());
+    }
+    if (currentSample < numSamples)
+    {
+        renderVoiceSlice(currentSample, numSamples - currentSample);
+    }
 
     auto* left = buffer.getWritePointer(0); auto* right = buffer.getWritePointer(1);
 
@@ -1705,102 +1749,108 @@ void WavetableAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, juc
         smColorIrVol.setCurrentAndTargetValue(pColorIrVol->load());
     }
 
-    // ★ Ver2.0: OTT / Soothe は COLOR とは独立して動作する（COLOR OFF でも使える）
+    // ★ Ver2.0 + Phase 4: OTT / Soothe（内部で毎サンプル平滑化済み、SUB バスとも変調値を共有）
+    const float liveOttDepth = juce::jlimit(0.0f, 1.0f, pOttDepth->load(std::memory_order_relaxed) + voiceManager.getLiveDestMod(43));
+    const float liveSthDepth = juce::jlimit(0.0f, 1.0f, pSootheDepth->load(std::memory_order_relaxed) + voiceManager.getLiveDestMod(44));
     {
-        const bool ottOn = pOttOn->load() > 0.5f;
-        const bool sootheOn = pSootheOn->load() > 0.5f;
+        const bool ottOn = pOttOn->load(std::memory_order_relaxed) > 0.5f;
+        const bool sootheOn = pSootheOn->load(std::memory_order_relaxed) > 0.5f;
 
         if (ottOn)
         {
             OttMultiband::Params op;
-            op.depth       = juce::jlimit(0.0f, 1.0f, pOttDepth->load() + voiceManager.getLiveDestMod(43));
-            op.time        = pOttTime->load();
-            op.masterUp    = pOttUp->load();
-            op.masterDown  = pOttDown->load();
-            op.outGainDb   = pOttGain->load();
-            op.gateFloorDb = pOttGate->load();
-            op.xoverLo     = pOttXLo->load();
-            op.xoverHi     = pOttXHi->load();
+            op.depth       = liveOttDepth;
+            op.time        = pOttTime->load(std::memory_order_relaxed);
+            op.masterUp    = pOttUp->load(std::memory_order_relaxed);
+            op.masterDown  = pOttDown->load(std::memory_order_relaxed);
+            op.outGainDb   = pOttGain->load(std::memory_order_relaxed);
+            op.gateFloorDb = pOttGate->load(std::memory_order_relaxed);
+            op.xoverLo     = pOttXLo->load(std::memory_order_relaxed);
+            op.xoverHi     = pOttXHi->load(std::memory_order_relaxed);
             for (int b = 0; b < 3; ++b) {
-                op.bandUp[b]     = pOttBandUp[(size_t)b]->load();
-                op.bandDown[b]   = pOttBandDn[(size_t)b]->load();
-                op.bandGainDb[b] = pOttBandGain[(size_t)b]->load();
+                op.bandUp[b]     = pOttBandUp[(size_t)b]->load(std::memory_order_relaxed);
+                op.bandDown[b]   = pOttBandDn[(size_t)b]->load(std::memory_order_relaxed);
+                op.bandGainDb[b] = pOttBandGain[(size_t)b]->load(std::memory_order_relaxed);
             }
             colorEngine.setOttParameters(op);
         }
 
-        // Soothe は OFF のとき depth=0 を渡してフィルタバンクごと停止させる
-        const float liveSthDepth = juce::jlimit(0.0f, 1.0f, pSootheDepth->load() + voiceManager.getLiveDestMod(44));
+        // Soothe は OFF のとき depth=0 を渡して滑らかに停止させる
         colorEngine.setSootheParameters(sootheOn ? liveSthDepth : 0.0f,
-                                        pSootheSelectivity->load(),
-                                        pSootheSharpness->load(),
-                                        pSootheFocus->load());
+                                        pSootheSelectivity->load(std::memory_order_relaxed),
+                                        pSootheSharpness->load(std::memory_order_relaxed),
+                                        pSootheFocus->load(std::memory_order_relaxed));
 
-        // ★ Ver2.3: 本線へ掛けるのは「ON かつ OSC へ送る」ときだけ。
-        //   SUB 側は processSubBusFx() が専用インスタンスで処理する。
         const bool ottMain = ottOn && routeOsc(RtOtt);
         const bool sthMain = sootheOn && routeOsc(RtSoothe);
         if (ottMain || sthMain)
         {
-            // Soothe を本線へ掛けない場合は depth=0 でフィルタバンクごと止める
             if (!sthMain)
-                colorEngine.setSootheParameters(0.0f, pSootheSelectivity->load(),
-                                                pSootheSharpness->load(), pSootheFocus->load());
+                colorEngine.setSootheParameters(0.0f, pSootheSelectivity->load(std::memory_order_relaxed),
+                                                pSootheSharpness->load(std::memory_order_relaxed), pSootheFocus->load(std::memory_order_relaxed));
             colorEngine.processDynamics(buffer, ottMain);
         }
     }
 
-    // スムーザーを一括 advance + ModMatrix 変調を適用（OFF時も現在値に追従してON時のポップノイズを防止）
-    const float choMixVal   = juce::jlimit(0.0f, 1.0f, advance(smChoMix, pChoMix->load()) + voiceManager.getLiveDestMod(34));
-    const float choDepthVal = juce::jlimit(0.0f, 1.0f, advance(smChoDepth, pChoDepth->load()) + voiceManager.getLiveDestMod(35));
-    const float choSpeedVal = advance(smChoSpeed, pChoSpeed->load());
-    const float choWidthVal = advance(smChoWidth, pChoWidth ? pChoWidth->load() : 1.0f);
-    const float choToneVal  = advance(smChoTone, pChoTone ? pChoTone->load() : 0.5f);
+    // ★ Phase 4: 各 FX モジュール自身が毎サンプル平滑化を持つため、生の目標値＋ModMatrix変調値を直接渡す
+    //   （大バッファ 512/1024 サンプル時のブロック単位階段ジッパーおよび二重ラグを根絶、SUBバスへも完全同期）
+    LiveFxParams liveFx;
+    liveFx.ottDepth    = liveOttDepth;
+    liveFx.sootheDepth = liveSthDepth;
 
-    const float dlyTimeVal  = advance(smDlyTime, pDlyTime->load());
-    const float dlyFbVal    = juce::jlimit(0.0f, 0.95f, advance(smDlyFb, pDlyFb->load()) + voiceManager.getLiveDestMod(37));
-    const float dlyMixVal   = juce::jlimit(0.0f, 1.0f, advance(smDlyMix, pDlyMix->load()) + voiceManager.getLiveDestMod(36));
-    const float dlyDampVal  = advance(smDlyDamp, pDlyDamp->load());
-    const float dlyDuckVal  = advance(smDlyDuck, pDlyDuck ? pDlyDuck->load() : 0.5f);
-    const int   dlySyncVal  = pDlySync ? (int)pDlySync->load() : 0;
-    const bool  dlyPingVal  = pDlyPing->load() > 0.5f;
+    liveFx.choMix   = juce::jlimit(0.0f, 1.0f, pChoMix->load(std::memory_order_relaxed) + voiceManager.getLiveDestMod(34));
+    liveFx.choDepth = juce::jlimit(0.0f, 1.0f, pChoDepth->load(std::memory_order_relaxed) + voiceManager.getLiveDestMod(35));
+    liveFx.choSpeed = pChoSpeed->load(std::memory_order_relaxed);
+    liveFx.choWidth = pChoWidth ? pChoWidth->load(std::memory_order_relaxed) : 1.0f;
+    liveFx.choTone  = pChoTone  ? pChoTone->load(std::memory_order_relaxed)  : 0.5f;
 
-    const float revMixVal   = juce::jlimit(0.0f, 1.0f, advance(smRevMix, pRevMix->load()) + voiceManager.getLiveDestMod(38));
-    const float revSizeVal  = juce::jlimit(0.0f, 1.0f, advance(smRevSize, pRevSize->load()) + voiceManager.getLiveDestMod(39));
-    const float revWidthVal = advance(smRevWidth, pRevWidth->load());
-    const float revDecayVal = juce::jlimit(0.0f, 1.0f, advance(smRevDecay, pRevDecay->load()) + voiceManager.getLiveDestMod(40));
-    const float revDampVal  = advance(smRevDamp, pRevDamp ? pRevDamp->load() : 0.3f);
-    const float revPreVal   = advance(smRevPreDelay, pRevPreDelay ? pRevPreDelay->load() : 0.01f);
+    liveFx.dlyTime  = pDlyTime->load(std::memory_order_relaxed);
+    liveFx.dlyFb    = juce::jlimit(0.0f, 0.95f, pDlyFb->load(std::memory_order_relaxed) + voiceManager.getLiveDestMod(37));
+    liveFx.dlyMix   = juce::jlimit(0.0f, 1.0f,  pDlyMix->load(std::memory_order_relaxed) + voiceManager.getLiveDestMod(36));
+    liveFx.dlyDamp  = pDlyDamp->load(std::memory_order_relaxed);
+    liveFx.dlyDuck  = pDlyDuck ? pDlyDuck->load(std::memory_order_relaxed) : 0.5f;
+    liveFx.dlySync  = pDlySync ? (int)pDlySync->load(std::memory_order_relaxed) : 0;
+    liveFx.dlyPing  = pDlyPing->load(std::memory_order_relaxed) > 0.5f;
 
-    const int   ampTypeVal  = (int)pAmpType->load();
-    const float ampDriveVal = juce::jlimit(0.0f, 1.0f, advance(smAmpDrive, pAmpDrive->load()) + voiceManager.getLiveDestMod(41));
-    const float ampMixVal   = juce::jlimit(0.0f, 1.0f, advance(smAmpMix, pAmpMix->load()) + voiceManager.getLiveDestMod(42));
-    const float ampToneVal  = advance(smAmpTone, pAmpTone ? pAmpTone->load() : 0.5f);
-    const float ampPresVal  = advance(smAmpPresence, pAmpPresence ? pAmpPresence->load() : 0.5f);
+    liveFx.revMix   = juce::jlimit(0.0f, 1.0f, pRevMix->load(std::memory_order_relaxed) + voiceManager.getLiveDestMod(38));
+    liveFx.revSize  = juce::jlimit(0.0f, 1.0f, pRevSize->load(std::memory_order_relaxed) + voiceManager.getLiveDestMod(39));
+    liveFx.revWidth = pRevWidth->load(std::memory_order_relaxed);
+    liveFx.revDecay = juce::jlimit(0.0f, 1.0f, pRevDecay->load(std::memory_order_relaxed) + voiceManager.getLiveDestMod(40));
+    liveFx.revDamp  = pRevDamp     ? pRevDamp->load(std::memory_order_relaxed)     : 0.3f;
+    liveFx.revPre   = pRevPreDelay ? pRevPreDelay->load(std::memory_order_relaxed) : 0.01f;
+
+    liveFx.ampType  = (int)pAmpType->load(std::memory_order_relaxed);
+    liveFx.ampDrive = juce::jlimit(0.0f, 1.0f, pAmpDrive->load(std::memory_order_relaxed) + voiceManager.getLiveDestMod(41));
+    liveFx.ampMix   = juce::jlimit(0.0f, 1.0f, pAmpMix->load(std::memory_order_relaxed) + voiceManager.getLiveDestMod(42));
+    liveFx.ampTone  = pAmpTone     ? pAmpTone->load(std::memory_order_relaxed)     : 0.5f;
+    liveFx.ampPres  = pAmpPresence ? pAmpPresence->load(std::memory_order_relaxed) : 0.5f;
 
     // ★ FX チェーン（カードの順序 fx_ord_* に従って処理）。最終ミックスに対して1回処理。
     auto runFx = [&](int e) {
         if (e == 0) {
-            if (pChoOn->load() > 0.5f && routeOsc(RtChorus)) {
-                fxChorus.setParameters(choMixVal, choDepthVal, choSpeedVal, choWidthVal, choToneVal);
+            if (pChoOn->load(std::memory_order_relaxed) > 0.5f && routeOsc(RtChorus)) {
+                fxChorus.setParameters(liveFx.choMix, liveFx.choDepth, liveFx.choSpeed, liveFx.choWidth, liveFx.choTone);
                 fxChorus.processBlock(left, right, numSamples);
             }
         }
         else if (e == 1) {
-            if (pDlyOn->load() > 0.5f && routeOsc(RtDelay)) {
-                fxDelay.setParameters(dlyTimeVal, dlyFbVal, dlyMixVal, dlyDampVal, dlyPingVal, dlyDuckVal, dlySyncVal, currentBpm);
+            if (pDlyOn->load(std::memory_order_relaxed) > 0.5f && routeOsc(RtDelay)) {
+                fxDelay.setParameters(liveFx.dlyTime, liveFx.dlyFb, liveFx.dlyMix, liveFx.dlyDamp,
+                                      liveFx.dlyPing, liveFx.dlyDuck, liveFx.dlySync, (float)currentBpm);
                 fxDelay.processBlock(left, right, numSamples);
+            } else {
+                fxDelay.notifyBypassed();
             }
         }
         else if (e == 2) {
-            if (pRevOn->load() > 0.5f && routeOsc(RtReverb)) {
-                fxReverb.setParameters(revMixVal, revSizeVal, revWidthVal, revDecayVal, revDampVal, revPreVal);
+            if (pRevOn->load(std::memory_order_relaxed) > 0.5f && routeOsc(RtReverb)) {
+                fxReverb.setParameters(liveFx.revMix, liveFx.revSize, liveFx.revWidth, liveFx.revDecay, liveFx.revDamp, liveFx.revPre);
                 fxReverb.processBlock(left, right, numSamples);
             }
         }
         else if (e == 3) {
-            if (pAmpOn->load() > 0.5f && routeOsc(RtAmp)) {
-                fxAmp.setParameters(ampTypeVal, ampDriveVal, ampMixVal, ampToneVal, ampPresVal);
+            if (pAmpOn->load(std::memory_order_relaxed) > 0.5f && routeOsc(RtAmp)) {
+                fxAmp.setParameters(liveFx.ampType, liveFx.ampDrive, liveFx.ampMix, liveFx.ampTone, liveFx.ampPres);
                 fxAmp.processBlock(left, right, numSamples);
             }
         }
@@ -1812,8 +1862,8 @@ void WavetableAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, juc
     }
     for (int e = 0; e < kNumFxSlots; ++e) if (!doneFx[e]) runFx(e); // 重複時の漏れを最後に処理
 
-    // ★ Ver2.2e: サブバスへ「個別に選ばれた」効果だけを掛けてから合流する
-    processSubBusFx(subBusBuffer, numSamples, currentBpm);
+    // ★ Ver2.2e + Phase 4: サブバスへも変調・平滑化済みのパラメータを完全共有して処理
+    processSubBusFx(subBusBuffer, numSamples, currentBpm, liveFx);
 
     // ★ Ver2.3: SUB バスをここで合流させる（マスターゲインとリミッターは共通）
     {
@@ -1827,12 +1877,9 @@ void WavetableAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, juc
         left[i] *= cg; right[i] *= cg;
     }
 
-    if (pLimitOn->load() > 0.5f) {
-        masterLimiter.setCeiling(advance(smLimitCeil, pLimitCeil->load()));
+    if (pLimitOn->load(std::memory_order_relaxed) > 0.5f) {
+        masterLimiter.setCeiling(pLimitCeil->load(std::memory_order_relaxed));
         masterLimiter.process(buffer);
-    }
-    else {
-        smLimitCeil.setCurrentAndTargetValue(pLimitCeil->load());
     }
 
     for (int i = 0; i < numSamples; ++i) {

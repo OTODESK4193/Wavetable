@@ -766,7 +766,11 @@ int MsegEditorComponent::hitTestNode(const juce::Point<float>& pos) const
 }
 
 void MsegEditorComponent::loadState(const MsegState& newState) { state = newState; repaint(); }
-void MsegEditorComponent::updateDSP() { msegEngine.pushNewState(state); repaint(); }
+void MsegEditorComponent::updateDSP() {
+    if (onStateChanged) onStateChanged(state);
+    else                msegEngine.pushNewState(state);
+    repaint();
+}
 
 void MsegEditorComponent::paint(juce::Graphics& g)
 {
@@ -969,6 +973,7 @@ MsegPanel::MsegPanel(WavetableAudioProcessor& p, juce::AudioProcessorValueTreeSt
         };
 
         u.editor = std::make_unique<MsegEditorComponent>(processor.getMsegEngine(i), processor.msegStates[i]);
+        u.editor->onStateChanged = [this, i](const MsegState& st) { processor.commitMsegState(i, st); };
         addAndMakeVisible(*u.editor);
     }
 }
@@ -991,7 +996,7 @@ void MsegPanel::applyMsegPreset(int idx, const MsegPresets::Preset& preset)
 
     processor.msegStates[(size_t)idx] = st;
     msegs[(size_t)idx].editor->loadState(st);
-    processor.getMsegEngine(idx).pushNewState(st);
+    processor.commitMsegState(idx, st);
 }
 
 // ★ Ver2.2b: 再生ヘッドの更新（20Hz。表示専用でオーディオには影響しない）

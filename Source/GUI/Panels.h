@@ -198,6 +198,9 @@ public:
     // 現在の位相に対応する Y 値（再生ヘッドのドット位置）
     float valueAtPhase(float p) const;
 
+    // ★ Phase 4: スレッドセーフな MSEG 状態転送コールバック
+    std::function<void(const MsegState&)> onStateChanged;
+
 private:
     Mseg& msegEngine;
     MsegState& state;

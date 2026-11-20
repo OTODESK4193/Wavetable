@@ -58,8 +58,9 @@ public:
         delayTime = std::max(0.0f, delaySec);
     }
 
-    // ★ GUIスレッドから呼ばれる安全なデータ更新（ダブルバッファリング）
-    void pushNewState(const MsegState& newState) {
+    // ★ Phase 4: SpinLock による完全ティアリング防止（複数スレッド書込みにも安全・オーディオスレッドは tryLock で非ブロッキング）
+    void pushNewState(const MsegState& newState) noexcept {
+        const juce::SpinLock::ScopedLockType lock(stateLock);
         pendingState = newState;
         hasNewState.store(true, std::memory_order_release);
     }
@@ -76,8 +77,7 @@ public:
     }
 
     void advanceBlock(int numSamples, double bpm) noexcept {
-        // getNextSample() を通らないので、ここでも保留中の形状を取り込む
-        if (hasNewState.exchange(false, std::memory_order_acquire)) activeState = pendingState;
+        beginBlock();
         if (numSamples <= 0) return;
         phase += static_cast<double>(currentFreq(bpm)) * static_cast<double>(numSamples) / sampleRate;
         if (phase >= 1.0) phase -= std::floor(phase);
@@ -122,7 +122,11 @@ public:
     //   ブロック単位でしか来ないので挙動は変わらない。
     // ==========================================================================
     inline void beginBlock() noexcept {
-        if (hasNewState.exchange(false, std::memory_order_acquire)) activeState = pendingState;
+        if (!hasNewState.load(std::memory_order_acquire)) return;
+        const juce::SpinLock::ScopedTryLockType lock(stateLock);
+        if (lock.isLocked() && hasNewState.exchange(false, std::memory_order_acq_rel)) {
+            activeState = pendingState;
+        }
     }
 
     // ==========================================================================
@@ -201,6 +205,7 @@ private:
 
     MsegState activeState;
     MsegState pendingState;
+    mutable juce::SpinLock stateLock;
     std::atomic<bool> hasNewState{ false };
 
     // 位相(0.0~1.0)に対応するY値を計算

@@ -30,9 +30,7 @@ public:
     OttMultiband()
     {
         lp1.setType(juce::dsp::LinkwitzRileyFilterType::lowpass);
-        hp1.setType(juce::dsp::LinkwitzRileyFilterType::highpass);
         lp2.setType(juce::dsp::LinkwitzRileyFilterType::lowpass);
-        hp2.setType(juce::dsp::LinkwitzRileyFilterType::highpass);
         ap2.setType(juce::dsp::LinkwitzRileyFilterType::allpass);
         updateGateThresholds();
     }
@@ -40,17 +38,29 @@ public:
     void prepare(const juce::dsp::ProcessSpec& spec)
     {
         sampleRate = spec.sampleRate > 1000.0 ? spec.sampleRate : 44100.0;
-        lp1.prepare(spec); hp1.prepare(spec);
-        lp2.prepare(spec); hp2.prepare(spec);
+        lp1.prepare(spec);
+        lp2.prepare(spec);
         ap2.prepare(spec);
+        smXLo = tgtXLo;
+        smXHi = tgtXHi;
         updateCrossovers();
-        for (int b = 0; b < 3; ++b) { envL[b] = 0.0f; envR[b] = 0.0f; }
+        for (int b = 0; b < 3; ++b) {
+            envL[b] = 0.0f; envR[b] = 0.0f;
+            smUp[b] = tgtUp[b];
+            smDown[b] = tgtDown[b];
+            smBandGain[b] = tgtBandGain[b];
+        }
+        smDepth = tgtDepth;
+        smOutGain = tgtOutGain;
+        paramAlpha = 1.0f - std::exp(-1.0f / std::max(1.0f, (float)(sampleRate * 0.008))); // 8ms
+        xoverAlpha = 1.0f - std::exp(-16.0f / std::max(1.0f, (float)(sampleRate * 0.015))); // 15ms (16サンプル更新)
+        xoverCounter = 0;
         updateTimeCoefs();
     }
 
     void reset()
     {
-        lp1.reset(); hp1.reset(); lp2.reset(); hp2.reset(); ap2.reset();
+        lp1.reset(); lp2.reset(); ap2.reset();
         for (int b = 0; b < 3; ++b) { envL[b] = 0.0f; envR[b] = 0.0f; }
     }
 
@@ -71,52 +81,87 @@ public:
 
     void setParameters(const Params& p)
     {
-        depth = juce::jlimit(0.0f, 1.0f, p.depth);
-        outGainLinear = juce::Decibels::decibelsToGain(p.outGainDb);
+        tgtDepth = std::isfinite(p.depth) ? juce::jlimit(0.0f, 1.0f, p.depth) : 0.0f;
+        const float safeOutDb = std::isfinite(p.outGainDb) ? juce::jlimit(-24.0f, 24.0f, p.outGainDb) : 0.0f;
+        tgtOutGain = juce::Decibels::decibelsToGain(safeOutDb);
 
-        const float t = juce::jmap(juce::jlimit(0.0f, 1.0f, p.time), 0.15f, 4.0f);
+        const float safeTime = std::isfinite(p.time) ? juce::jlimit(0.0f, 1.0f, p.time) : 0.5f;
+        const float t = juce::jmap(safeTime, 0.15f, 4.0f);
         if (std::abs(t - timeMult) > 1.0e-4f) { timeMult = t; updateTimeCoefs(); }
 
-        const float gf = juce::jlimit(-70.0f, -20.0f, p.gateFloorDb);
+        const float gf = std::isfinite(p.gateFloorDb) ? juce::jlimit(-70.0f, -20.0f, p.gateFloorDb) : -45.0f;
         if (std::abs(gf - gateFloorDb) > 1.0e-4f) { gateFloorDb = gf; updateGateThresholds(); }
 
-        const float xl = juce::jlimit(40.0f, 1000.0f, p.xoverLo);
-        const float xh = juce::jlimit(1000.0f, 15000.0f, p.xoverHi);
-        if (std::abs(xl - xLo) > 0.5f || std::abs(xh - xHi) > 0.5f)
-        {
-            xLo = xl; xHi = juce::jmax(xh, xl * 2.0f);
-            updateCrossovers();
-        }
+        const float nyqMax = std::max(1200.0f, (float)sampleRate * 0.44f);
+        const float xl = std::isfinite(p.xoverLo) ? juce::jlimit(40.0f, std::min(1000.0f, nyqMax * 0.45f), p.xoverLo) : 140.0f;
+        const float xh = std::isfinite(p.xoverHi) ? juce::jlimit(std::max(1000.0f, xl * 2.0f), std::min(15000.0f, nyqMax), p.xoverHi) : 3800.0f;
+        tgtXLo = xl;
+        tgtXHi = xh;
 
-        const float mUp   = juce::jlimit(0.0f, 1.0f, p.masterUp);
-        const float mDown = juce::jlimit(0.0f, 1.0f, p.masterDown);
+        const float mUp   = std::isfinite(p.masterUp)   ? juce::jlimit(0.0f, 1.0f, p.masterUp)   : 0.5f;
+        const float mDown = std::isfinite(p.masterDown) ? juce::jlimit(0.0f, 1.0f, p.masterDown) : 0.5f;
         for (int b = 0; b < 3; ++b)
         {
-            up[b]   = mUp   * juce::jlimit(0.0f, 1.0f, p.bandUp[b]);
-            down[b] = mDown * juce::jlimit(0.0f, 1.0f, p.bandDown[b]);
-            bandGain[b] = juce::Decibels::decibelsToGain(juce::jlimit(-24.0f, 24.0f, p.bandGainDb[b]));
+            const float bu = std::isfinite(p.bandUp[b])   ? juce::jlimit(0.0f, 1.0f, p.bandUp[b])   : 0.0f;
+            const float bd = std::isfinite(p.bandDown[b]) ? juce::jlimit(0.0f, 1.0f, p.bandDown[b]) : 0.0f;
+            const float bg = std::isfinite(p.bandGainDb[b]) ? juce::jlimit(-24.0f, 24.0f, p.bandGainDb[b]) : 0.0f;
+            tgtUp[b]       = mUp   * bu;
+            tgtDown[b]     = mDown * bd;
+            tgtBandGain[b] = juce::Decibels::decibelsToGain(bg);
         }
     }
 
     void process(juce::AudioBuffer<float>& buffer)
     {
-        if (depth <= 0.001f && std::abs(outGainLinear - 1.0f) < 1.0e-4f) return;
         if (buffer.getNumChannels() < 2) return;
 
         const int numSamples = buffer.getNumSamples();
         auto* outL = buffer.getWritePointer(0);
         auto* outR = buffer.getWritePointer(1);
+        const float pAlpha = paramAlpha;
 
         for (int i = 0; i < numSamples; ++i)
         {
-            const float inL = outL[i], inR = outR[i];
+            // ★ Phase 4: 毎サンプルのパラメータ平滑化（ModMatrix dest 43 変調・ノブ操作ジッパーゼロ）
+            smDepth   += pAlpha * (tgtDepth   - smDepth);
+            smOutGain += pAlpha * (tgtOutGain - smOutGain);
+            for (int b = 0; b < 3; ++b)
+            {
+                smUp[b]       += pAlpha * (tgtUp[b]       - smUp[b]);
+                smDown[b]     += pAlpha * (tgtDown[b]     - smDown[b]);
+                smBandGain[b] += pAlpha * (tgtBandGain[b] - smBandGain[b]);
+            }
 
-            // --- 3 バンド分割（Linkwitz-Riley + オールパス位相補正）---
-            float lowL  = lp1.processSample(0, inL),  lowR  = lp1.processSample(1, inR);
-            float mhL   = hp1.processSample(0, inL),  mhR   = hp1.processSample(1, inR);
-            float midL  = lp2.processSample(0, mhL),  midR  = lp2.processSample(1, mhR);
-            float highL = hp2.processSample(0, mhL),  highR = hp2.processSample(1, mhR);
-            lowL = ap2.processSample(0, lowL);        lowR  = ap2.processSample(1, lowR);
+            if ((xoverCounter++ & 15) == 0)
+            {
+                if (std::abs(tgtXLo - smXLo) > 0.1f || std::abs(tgtXHi - smXHi) > 0.1f)
+                {
+                    smXLo += xoverAlpha * (tgtXLo - smXLo);
+                    smXHi += xoverAlpha * (tgtXHi - smXHi);
+                    updateCrossovers();
+                }
+            }
+
+            const float inL = std::isfinite(outL[i]) ? outL[i] : 0.0f;
+            const float inR = std::isfinite(outR[i]) ? outR[i] : 0.0f;
+
+            // --- 3 バンド分割（2出力 LR4 クロスオーバー + オールパス位相整合）---
+            //   lp1 の 2出力オーバーロードにより LP4+HP4 == AP(xLo) を厳密保存かつフィルタ負荷半減
+            float lowL = 0.0f, mhL = 0.0f, lowR = 0.0f, mhR = 0.0f;
+            lp1.processSample(0, inL, lowL, mhL);
+            lp1.processSample(1, inR, lowR, mhR);
+
+            float midL = 0.0f, highL = 0.0f, midR = 0.0f, highR = 0.0f;
+            lp2.processSample(0, mhL, midL, highL);
+            lp2.processSample(1, mhR, midR, highR);
+
+            lowL = ap2.processSample(0, lowL);
+            lowR = ap2.processSample(1, lowR);
+
+            // ★ Phase 4: LR4 オールパス位相に厳密一致した Dry を生成
+            //   これにより depth=0.5 付近の 140Hz / 3.8kHz 180°逆相キャンセルノッチが数学的に完全ゼロ！
+            const float dryAlignedL = lowL + midL + highL;
+            const float dryAlignedR = lowR + midR + highR;
 
             float* bL[3] = { &lowL, &midL, &highL };
             float* bR[3] = { &lowR, &midR, &highR };
@@ -128,20 +173,26 @@ public:
                 float& e = envL[b];
                 e = (peak > e) ? (atkCoef[b] * e + (1.0f - atkCoef[b]) * peak)
                                : (relCoef[b] * e + (1.0f - relCoef[b]) * peak);
+                if (e < 1.0e-15f) e = 0.0f;
 
                 const float gr = computeGain(e, b);
-                *bL[b] *= gr * bandGain[b];
-                *bR[b] *= gr * bandGain[b];
+                const float totalG = gr * smBandGain[b];
+                *bL[b] *= totalG;
+                *bR[b] *= totalG;
 
                 lastGain[b] = gr; // 表示用（ブロック末の値を後でまとめて公開）
             }
 
-            const float wetL = (lowL + midL + highL) * outGainLinear * kOttBaseTrim;
-            const float wetR = (lowR + midR + highR) * outGainLinear * kOttBaseTrim;
+            const float wetL = (lowL + midL + highL) * smOutGain * kOttBaseTrim;
+            const float wetR = (lowR + midR + highR) * smOutGain * kOttBaseTrim;
 
-            outL[i] = inL * (1.0f - depth) + wetL * depth;
-            outR[i] = inR * (1.0f - depth) + wetR * depth;
+            outL[i] = dryAlignedL * (1.0f - smDepth) + wetL * smDepth;
+            outR[i] = dryAlignedR * (1.0f - smDepth) + wetR * smDepth;
         }
+
+        lp1.snapToZero();
+        lp2.snapToZero();
+        ap2.snapToZero();
 
         // ★ Ver2.0: GUI メーター用（ブロックに 1 回だけ公開。表示専用）
         for (int b = 0; b < 3; ++b)
@@ -160,8 +211,8 @@ public:
     {
         return (band >= 0 && band < 3) ? visEnv[band].load(std::memory_order_relaxed) : 0.0f;
     }
-    float getXOverLo() const noexcept { return xLo; }
-    float getXOverHi() const noexcept { return xHi; }
+    float getXOverLo() const noexcept { return tgtXLo; }
+    float getXOverHi() const noexcept { return tgtXHi; }
 
 private:
     // ★ Colors / Ver2.7: 帯域別しきい値 (Low -30dB / Mid -24dB / High -20dB)
@@ -184,7 +235,7 @@ private:
         {
             // Downward 4:1 (dBリニア指数補間)
             const float f = std::pow(ratio, -0.75f);
-            gain = std::pow(f, down[band]);
+            gain = std::pow(f, smDown[band]);
         }
         else
         {
@@ -199,16 +250,19 @@ private:
                 gate = juce::jlimit(0.0f, 1.0f, gate);
                 f = 1.0f + (f - 1.0f) * gate;
             }
-            gain = std::pow(f, up[band]);
+            gain = std::pow(f, smUp[band]);
         }
         return gain;
     }
 
     void updateCrossovers()
     {
-        lp1.setCutoffFrequency(xLo); hp1.setCutoffFrequency(xLo);
-        lp2.setCutoffFrequency(xHi); hp2.setCutoffFrequency(xHi);
-        ap2.setCutoffFrequency(xHi);
+        const float nyqMax = std::max(1200.0f, (float)sampleRate * 0.44f);
+        const float cLo = juce::jlimit(40.0f, std::min(1000.0f, nyqMax * 0.45f), smXLo);
+        const float cHi = juce::jlimit(std::max(1000.0f, cLo * 2.0f), std::min(15000.0f, nyqMax), smXHi);
+        lp1.setCutoffFrequency(cLo);
+        lp2.setCutoffFrequency(cHi);
+        ap2.setCutoffFrequency(cHi);
     }
 
     void updateTimeCoefs()
@@ -231,17 +285,25 @@ private:
     }
 
     double sampleRate = 44100.0;
-    juce::dsp::LinkwitzRileyFilter<float> lp1, hp1, lp2, hp2, ap2;
+    juce::dsp::LinkwitzRileyFilter<float> lp1, lp2, ap2;
 
-    float depth = 0.5f, outGainLinear = 1.0f, timeMult = 1.0f;
-    float xLo = 140.0f, xHi = 3800.0f;
+    float tgtDepth = 0.5f, smDepth = 0.5f;
+    float tgtOutGain = 1.0f, smOutGain = 1.0f;
+    float timeMult = 1.0f;
+    float tgtXLo = 140.0f, smXLo = 140.0f;
+    float tgtXHi = 3800.0f, smXHi = 3800.0f;
+    float paramAlpha = 0.0028f, xoverAlpha = 0.024f;
+    int   xoverCounter = 0;
     float atkCoef[3] = { 0.99f, 0.99f, 0.99f };
     float relCoef[3] = { 0.999f, 0.999f, 0.999f };
     float gateFloorDb = -45.0f, noiseFloorLinear = 0.0f, gateBottomLinear = 0.0f;
 
-    float up[3]   = { 0.30f, 0.20f, 0.08f };
-    float down[3] = { 0.38f, 0.35f, 0.30f };
-    float bandGain[3] = { 1.0f, 1.0f, 1.0f };
+    float tgtUp[3]       = { 0.30f, 0.20f, 0.08f };
+    float tgtDown[3]     = { 0.38f, 0.35f, 0.30f };
+    float tgtBandGain[3] = { 1.0f,  1.0f,  1.0f  };
+    float smUp[3]        = { 0.30f, 0.20f, 0.08f };
+    float smDown[3]      = { 0.38f, 0.35f, 0.30f };
+    float smBandGain[3]  = { 1.0f,  1.0f,  1.0f  };
 
     float envL[3] = { 0.0f, 0.0f, 0.0f };
     float envR[3] = { 0.0f, 0.0f, 0.0f };
@@ -254,11 +316,8 @@ private:
 
 // ==============================================================================
 // SootheResonance : 16 バンド高密度・高精度レゾナンス抑制（Soothe2 スタイル）
-//   - 16 バンド幾何級数配置（150Hz .. 15kHz、2k〜6kHz 帯に 5 バンド集中）
-//   - Pink Spectral Weighting（1/f 傾斜補正）による高域ピーキー成分の完全検出
-//   - Local Contrast Detection（局所スペクトル対比）による自然な倍音温存
-//   - デュアル時定数スムージング（Atk: 2.5ms / Rel: 35ms）による透明な音響処理
-//   - Q 最適化 (1.8 .. 8.0) によりコムフィルタ中抜け・位相干渉を解消
+//   - ★ Phase 4: 隣接バンド重複減算の局所厳密正規化（低Sharpness時の -0.85 逆相漏れ根絶）
+//   - ★ Phase 4: 全パラメータ (Depth/Select/Sharpness/Focus) のスムージング＆NaN/デノーマル保護
 // ==============================================================================
 class SootheResonance
 {
@@ -278,14 +337,18 @@ public:
 
         for (int b = 0; b < kNumBands; ++b)
         {
-            centre[(size_t)b] = f0 * std::pow(2.0f, k * (float)b);
-            centre[(size_t)b] = juce::jmin(centre[(size_t)b], nyq);
-
-            // Pink Spectral Weighting テーブル: sqrt(f / 1000Hz)
+            centre[(size_t)b] = juce::jmin(f0 * std::pow(2.0f, k * (float)b), nyq);
             pinkWeight[(size_t)b] = std::sqrt(centre[(size_t)b] / 1000.0f);
+            g[(size_t)b] = juce::jlimit(0.0001f, 30.0f, std::tan(piOverSr * centre[(size_t)b]));
+            tgtFocusWeight[(size_t)b] = 1.0f;
+            smFocusWeight[(size_t)b]  = 1.0f;
         }
 
-        setSharpness(0.5f);
+        tgtSharpness = 0.5f;
+        smSharpness  = 0.5f;
+        applySharpness(smSharpness);
+        smDepth = tgtDepth;
+        smThreshold = tgtThreshold;
         reset();
 
         const float sr32 = (float)sampleRate;
@@ -296,6 +359,11 @@ public:
         // ゲイン平滑化用デュアル時定数（Atk: 2.5ms, Rel: 35ms）
         gainSmoothAtk = std::exp(-1.0f / (0.0025f * sr32));
         gainSmoothRel = std::exp(-1.0f / (0.0350f * sr32));
+
+        // パラメータ平滑化 (8ms)
+        paramAlpha = 1.0f - std::exp(-1.0f / std::max(1.0f, 0.008f * sr32));
+        sharpAlpha = 1.0f - std::exp(-16.0f / std::max(1.0f, 0.012f * sr32));
+        sharpCounter = 0;
     }
 
     void reset()
@@ -314,106 +382,128 @@ public:
 
     void setParameters(float depth01, float select01, float sharp01, float focus) noexcept
     {
-        depth = juce::jlimit(0.0f, 1.0f, depth01);
+        tgtDepth = std::isfinite(depth01) ? juce::jlimit(0.0f, 1.0f, depth01) : 0.0f;
 
-        // Select: 高いほど閾値が下がり、わずかな突出にも鋭敏に反応
-        excessThreshold = juce::jmap(juce::jlimit(0.0f, 1.0f, select01), 2.40f, 1.08f);
+        const float s01 = std::isfinite(select01) ? juce::jlimit(0.0f, 1.0f, select01) : 0.5f;
+        tgtThreshold = juce::jmap(s01, 2.40f, 1.08f);
 
-        const float sh = juce::jlimit(0.0f, 1.0f, sharp01);
-        if (std::abs(sh - sharpness) > 1.0e-4f)
-            setSharpness(sh);
+        tgtSharpness = std::isfinite(sharp01) ? juce::jlimit(0.0f, 1.0f, sharp01) : 0.5f;
 
-        const float f = juce::jlimit(-1.0f, 1.0f, focus);
+        const float f = std::isfinite(focus) ? juce::jlimit(-1.0f, 1.0f, focus) : 0.0f;
         if (std::abs(f - focusAmt) > 1.0e-4f)
         {
             focusAmt = f;
             for (int b = 0; b < kNumBands; ++b)
             {
                 const float t = (float)b / (float)(kNumBands - 1);
-                focusWeight[(size_t)b] = juce::jlimit(0.15f, 1.0f, 1.0f + focusAmt * (2.0f * t - 1.0f));
+                tgtFocusWeight[(size_t)b] = juce::jlimit(0.15f, 1.0f, 1.0f + focusAmt * (2.0f * t - 1.0f));
             }
         }
     }
 
     void process(juce::AudioBuffer<float>& buffer)
     {
-        if (depth <= 0.001f || buffer.getNumChannels() < 2) return;
+        if (buffer.getNumChannels() < 2) return;
+        if (tgtDepth <= 0.0001f && smDepth <= 0.0001f)
+        {
+            smDepth = 0.0f;
+            return;
+        }
 
         const int numSamples = buffer.getNumSamples();
         auto* dL = buffer.getWritePointer(0);
         auto* dR = buffer.getWritePointer(1);
+        const float pAlpha = paramAlpha;
 
         for (int i = 0; i < numSamples; ++i)
         {
+            smDepth     += pAlpha * (tgtDepth     - smDepth);
+            smThreshold += pAlpha * (tgtThreshold - smThreshold);
+            for (int b = 0; b < kNumBands; ++b)
+                smFocusWeight[(size_t)b] += pAlpha * (tgtFocusWeight[(size_t)b] - smFocusWeight[(size_t)b]);
+
+            if ((sharpCounter++ & 15) == 0 && std::abs(tgtSharpness - smSharpness) > 1.0e-4f)
+            {
+                smSharpness += sharpAlpha * (tgtSharpness - smSharpness);
+                applySharpness(smSharpness);
+            }
+
+            const float inL = std::isfinite(dL[i]) ? dL[i] : 0.0f;
+            const float inR = std::isfinite(dR[i]) ? dR[i] : 0.0f;
+
             float bandL[kNumBands], bandR[kNumBands];
             float normEnv[kNumBands];
+            float rawCut[kNumBands];
             float sumNorm = 0.0f;
 
             // --- 1) 16 バンド TPT バンドパス解析 & エンベロープ更新 ---
             for (int b = 0; b < kNumBands; ++b)
             {
-                bandL[b] = bandpass(b, 0, dL[i]);
-                bandR[b] = bandpass(b, 1, dR[i]);
+                bandL[b] = bandpass(b, 0, inL);
+                bandR[b] = bandpass(b, 1, inR);
 
                 const float peak = juce::jmax(std::abs(bandL[b]), std::abs(bandR[b]));
                 float& e = env[(size_t)b];
                 e = (peak > e) ? (envAtk * e + (1.0f - envAtk) * peak)
                                : (envRel * e + (1.0f - envRel) * peak);
+                if (e < 1.0e-15f) e = 0.0f;
 
-                // Pink Spectral Weighting: 高域のエネルギーを聴覚・物理特性に合わせて正規化
                 normEnv[b] = e * pinkWeight[(size_t)b];
                 sumNorm += normEnv[b];
             }
 
-            // --- 2) 全体平均と Local Contrast（局所対比）の算出 ---
+            // --- 2) 全体平均と Local Contrast（局所対比）によるターゲット減衰算出 ---
             const float meanNorm = sumNorm / (float)kNumBands;
-
-            float corrL = 0.0f, corrR = 0.0f;
             for (int b = 0; b < kNumBands; ++b)
             {
-                // 左右の隣接バンドによる局所スペクトルの床（近傍フロア）
                 float localFloor;
-                if (b == 0)
-                    localFloor = normEnv[1];
-                else if (b == kNumBands - 1)
-                    localFloor = normEnv[kNumBands - 2];
-                else
-                    localFloor = 0.5f * (normEnv[b - 1] + normEnv[b + 1]);
+                if (b == 0)                  localFloor = normEnv[1];
+                else if (b == kNumBands - 1) localFloor = normEnv[kNumBands - 2];
+                else                         localFloor = 0.5f * (normEnv[b - 1] + normEnv[b + 1]);
 
-                // 局所床 (65%) と全体平均 (35%) の適応型ハイブリッドリファレンス
                 const float refLevel = 0.65f * localFloor + 0.35f * meanNorm + 1.0e-7f;
                 const float excess   = normEnv[b] / refLevel;
 
-                // --- 3) 突出判定とターゲット減衰量の算出 ---
                 float target = 1.0f;
-                if (excess > excessThreshold)
+                if (excess > smThreshold && smDepth > 1.0e-5f)
                 {
-                    const float over = excessThreshold / excess; // 0..1
-                    target = std::pow(over, depth * focusWeight[(size_t)b] * 1.6f);
+                    const float over = smThreshold / excess; // 0..1
+                    target = std::pow(over, smDepth * smFocusWeight[(size_t)b] * 1.6f);
                     target = juce::jlimit(0.02f, 1.0f, target); // 最大 -34dB 抑制
                 }
 
-                // デュアル時定数ゲインスムージング（突発共鳴は即座に抑制、解除は滑らかに）
-                float& g = curGain[(size_t)b];
-                const float coef = (target < g) ? gainSmoothAtk : gainSmoothRel;
-                g = coef * g + (1.0f - coef) * target;
-
-                // --- 4) 逆相減算補正量の集計 ---
-                // ★ TPT SVF のユニティゲイン Bell 型 Peaking EQ カット
-                // bp の中心ゲインは Q (= 1/R2) なので、R2 * bp の中心ゲインが厳密に 1.0 になる。
-                // (1.0f - g) * R2 * bp を原信号から引くことで、中心周波数が厳密に g 倍に減衰し、
-                // 両肩での位相回転によるコムフィルタ干渉・不自然なピーク強調（耳障りな強調）が完全に解消される！
-                const float cut = (1.0f - g) * R2;
-                if (cut > 1.0e-5f)
-                {
-                    corrL += bandL[b] * cut;
-                    corrR += bandR[b] * cut;
-                }
+                float& gCur = curGain[(size_t)b];
+                const float coef = (target < gCur) ? gainSmoothAtk : gainSmoothRel;
+                gCur = coef * gCur + (1.0f - coef) * target;
+                rawCut[b] = std::max(0.0f, 1.0f - gCur);
             }
 
-            // 減算方式で共鳴のみを除去
-            dL[i] -= corrL;
-            dR[i] -= corrR;
+            // --- 3) ★ Phase 4: 隣接バンド重複応答の局所厳密正規化 ---
+            //   低 Sharpness (Q=1.8) で隣接バンド同士が重なって合計減算率が 1.0 を超過し
+            //   逆相漏れ (-0.85)・金属的位相歪みを起こす問題を、近傍アクティブ減算量の
+            //   実部重み和 localSum で上界 0.98 に正規化して完全根絶（単一帯域カットは100%深度維持）。
+            float corrL = 0.0f, corrR = 0.0f;
+            for (int b = 0; b < kNumBands; ++b)
+            {
+                const float rc = rawCut[b];
+                if (rc <= 1.0e-5f) continue;
+
+                float localSum = rc;
+                if (b >= 1)            localSum += overlap1 * rawCut[b - 1];
+                if (b + 1 < kNumBands) localSum += overlap1 * rawCut[b + 1];
+                if (b >= 2)            localSum += overlap2 * rawCut[b - 2];
+                if (b + 2 < kNumBands) localSum += overlap2 * rawCut[b + 2];
+                if (b >= 3)            localSum += overlap3 * rawCut[b - 3];
+                if (b + 3 < kNumBands) localSum += overlap3 * rawCut[b + 3];
+
+                const float effCut = (localSum > 0.94f) ? (rc * (0.94f / localSum)) : rc;
+                const float cut = effCut * R2;
+                corrL += bandL[b] * cut;
+                corrR += bandR[b] * cut;
+            }
+
+            dL[i] = inL - corrL;
+            dR[i] = inR - corrR;
         }
 
         // GUI 表示用アトミック変数へ公開
@@ -441,7 +531,7 @@ public:
     {
         return (b >= 0 && b < kNumBands) ? centre[(size_t)b] : 1000.0f;
     }
-    bool isActive() const noexcept { return depth > 0.001f; }
+    bool isActive() const noexcept { return tgtDepth > 0.001f || smDepth > 0.001f; }
 
 private:
     inline float bandpass(int b, int ch, float x) noexcept
@@ -455,21 +545,23 @@ private:
         const float bp = gb * hp + z1;  z1 = gb * hp + bp;
         const float lp = gb * bp + z2;  z2 = gb * bp + lp;
 
-        if (std::abs(z1) < 1.0e-15f) z1 = 0.0f;
-        if (std::abs(z2) < 1.0e-15f) z2 = 0.0f;
-        return bp;
+        if (!std::isfinite(z1) || std::abs(z1) < 1.0e-15f) z1 = 0.0f;
+        if (!std::isfinite(z2) || std::abs(z2) < 1.0e-15f) z2 = 0.0f;
+        return std::isfinite(bp) ? bp : 0.0f;
     }
 
-    void setSharpness(float sh)
+    void applySharpness(float sh) noexcept
     {
-        sharpness = sh;
-        // 16 バンド用に最適化した Q: 1.8 .. 8.0（コムフィルタの谷を防ぎ、位相干渉を解消）
-        const float q = juce::jmap(sh, 1.8f, 8.0f);
+        const float q = juce::jmap(juce::jlimit(0.0f, 1.0f, sh), 1.8f, 8.0f);
         R2 = 1.0f / q;
+        // 幾何級数比 r = 2^0.4429237 = 1.3593564 における k=±1, ±2, ±3 隣接バンドの実部重複係数
+        const float q2 = q * q;
+        overlap1 = 1.0f / (1.0f + q2 * 0.389019f);
+        overlap2 = 1.0f / (1.0f + q2 * 1.707107f);
+        overlap3 = 1.0f / (1.0f + q2 * 4.467811f);
 
         for (int b = 0; b < kNumBands; ++b)
         {
-            g[(size_t)b] = juce::jlimit(0.0001f, 30.0f, std::tan(piOverSr * centre[(size_t)b]));
             h[(size_t)b] = 1.0f / (1.0f + R2 * g[(size_t)b] + g[(size_t)b] * g[(size_t)b]);
         }
     }
@@ -477,10 +569,16 @@ private:
     double sampleRate = 44100.0;
     float  piOverSr = juce::MathConstants<float>::pi / 44100.0f;
 
-    float depth = 0.0f, excessThreshold = 2.0f, sharpness = -1.0f, focusAmt = -99.0f;
+    float tgtDepth = 0.0f, smDepth = 0.0f;
+    float tgtThreshold = 2.0f, smThreshold = 2.0f;
+    float tgtSharpness = 0.5f, smSharpness = 0.5f;
+    float focusAmt = -99.0f;
     float envAtk = 0.99f, envRel = 0.999f;
     float gainSmoothAtk = 0.99f, gainSmoothRel = 0.999f;
+    float paramAlpha = 0.0028f, sharpAlpha = 0.03f;
+    int   sharpCounter = 0;
     float R2 = 0.25f;
+    float overlap1 = 0.1f, overlap2 = 0.02f, overlap3 = 0.005f;
 
     std::array<float, kNumBands> centre {};
     std::array<float, kNumBands> pinkWeight {};
@@ -488,7 +586,8 @@ private:
     std::array<float, kNumBands> h {};
     std::array<float, kNumBands> env {};
     std::array<float, kNumBands> curGain {};
-    std::array<float, kNumBands> focusWeight {};
+    std::array<float, kNumBands> tgtFocusWeight {};
+    std::array<float, kNumBands> smFocusWeight {};
 
     float s1[kNumBands][2] = {};
     float s2[kNumBands][2] = {};

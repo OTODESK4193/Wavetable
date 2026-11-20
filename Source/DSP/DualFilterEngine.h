@@ -50,6 +50,14 @@ public:
         secB.prepare(sampleRate, spec);
     }
 
+    // ★ Phase 4: オーバーサンプリング切替時用・ヒープ確保ゼロのサンプルレート追従
+    void setSampleRateNoAlloc(double sr) noexcept
+    {
+        sampleRate = (sr > 1000.0) ? sr : 44100.0;
+        secA.setSampleRateNoAlloc(sampleRate);
+        secB.setSampleRateNoAlloc(sampleRate);
+    }
+
     void reset()
     {
         secA.reset();
@@ -320,6 +328,19 @@ private:
             combDelay.prepare(spec);
             combDelay.setMaximumDelayInSamples((int)(sr * 0.05) + 16);
 
+            reset();
+            snapCoefficientsToTarget();
+        }
+
+        void setSampleRateNoAlloc(double sr) noexcept
+        {
+            sampleRate = sr;
+            piOverSr = juce::MathConstants<float>::pi / (float)sr;
+            maxG = std::tan(juce::MathConstants<float>::pi * 0.45f);
+            maxCutoff = juce::jmin(20000.0f, (float)sr * 0.45f);
+            dcBlockCoeff = std::exp(-2.0f * juce::MathConstants<float>::pi * 5.0f / (float)sr);
+            ladderL.prepare(sr);
+            ladderR.prepare(sr);
             reset();
             snapCoefficientsToTarget();
         }

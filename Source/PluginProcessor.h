@@ -57,30 +57,36 @@ public:
     juce::AudioProcessorValueTreeState& getAPVTS() { return apvts; }
     float* getOutputScopePtr() { return outputScopeData.data(); }
 
+    // ★ Phase 4: GUI スレッド専用の displayOscillator + ロックフリー・ライブスナップショットで
+    //   波形表示を生成し、オーディオスレッド稼働中の voices[0] への無ロック競合アクセスを完全根絶
     void getStaticWaveform(std::array<float, 512>& buffer) {
-        bool active = voiceManager.hasActiveVoices();
+        const int mA = (int)pMorphAMode->load(std::memory_order_relaxed);
+        const int mB = (int)pMorphBMode->load(std::memory_order_relaxed);
+        const int mC = (int)pMorphCMode->load(std::memory_order_relaxed);
+        const int fmWave = (int)pFmWave->load(std::memory_order_relaxed);
+        const float fmRatio = pFmRatio ? pFmRatio->load(std::memory_order_relaxed) : 1.0f;
 
-        int mA = (int)pMorphAMode->load(std::memory_order_relaxed);
-        int mB = (int)pMorphBMode->load(std::memory_order_relaxed);
-        int mC = (int)pMorphCMode->load(std::memory_order_relaxed);
-
-        float aA, sA, aB, sB, aC, sC;
-        if (active) {
-            voiceManager.getMorphValues(aA, sA, aB, sB, aC, sC);
-        } else {
-            float currentPos = pPos->load(std::memory_order_relaxed);
+        float dispPos = 0.0f, dispFm = 0.0f;
+        float aA = 0.0f, sA = 0.0f, aB = 0.0f, sB = 0.0f, aC = 0.0f, sC = 0.0f;
+        if (!voiceManager.getLiveDisplayState(dispPos, dispFm, aA, sA, aB, sB, aC, sC)) {
+            dispPos = pPos->load(std::memory_order_relaxed);
+            dispFm  = pFm->load(std::memory_order_relaxed);
             aA = pMorphAAmt->load(std::memory_order_relaxed);
             sA = pMorphAShift->load(std::memory_order_relaxed);
             aB = pMorphBAmt->load(std::memory_order_relaxed);
             sB = pMorphBShift->load(std::memory_order_relaxed);
             aC = pMorphCAmt->load(std::memory_order_relaxed);
             sC = pMorphCShift->load(std::memory_order_relaxed);
-
-            voiceManager.setUIParams(currentPos, pFm->load(std::memory_order_relaxed), (int)pFmWave->load(std::memory_order_relaxed), pFmRatio->load(std::memory_order_relaxed));
-            voiceManager.setUIMorph(mA, aA, sA, mB, aB, sB, mC, aC, sC);
         }
 
-        voiceManager.generateSingleCycle(buffer);
+        displayOscillator.setWavetablePosition(dispPos);
+        displayOscillator.setFMAmount(dispFm);
+        displayOscillator.setFMWaveform(fmWave);
+        displayOscillator.setFMRatio(fmRatio);
+        displayOscillator.setMorphA(mA, aA, sA);
+        displayOscillator.setMorphB(mB, aB, sB);
+        displayOscillator.setMorphC(mC, aC, sC);
+        displayOscillator.generateSingleCycle(buffer);
 
         displaySpectralMorph.processSingleCycleForDisplay(buffer, mA, aA, sA, mB, aB, sB, mC, aC, sC);
     }
@@ -125,10 +131,12 @@ public:
         {
             voiceManager.loadPreviewWavetable(tempFile);
             voiceManager.setFormulaPreviewActive(true);
+            displayOscillator.setFormulaPreviewActive(true);
         }
         else
         {
             voiceManager.setFormulaPreviewActive(false);
+            displayOscillator.setFormulaPreviewActive(false);
         }
     }
 
@@ -150,6 +158,18 @@ public:
 
     MsegState msegStates[2];
     Mseg& getMsegEngine(int index) { return voiceManager.getMsegEngine(index); }
+
+    // ★ Phase 4: GUI / プリセットロードからの MSEG 更新を SpinLock 保護のステージング領域へ安全にコミット
+    //   オーディオスレッドは msegStates に直接触れず、tryLock でティアリングゼロのコピーを取得する
+    void commitMsegState(int idx, const MsegState& st) noexcept
+    {
+        if (idx < 0 || idx >= 2) return;
+        {
+            const juce::SpinLock::ScopedLockType lock(msegTransferLock);
+            msegAudioPending[(size_t)idx] = st;
+        }
+        msegGeneration.fetch_add(1, std::memory_order_release);
+    }
 
     std::atomic<bool> presetLoadedFlag{ false };
     std::atomic<bool> forceScopeUpdate{ false };
@@ -195,6 +215,7 @@ private:
     std::atomic<float> previewVelocity{ 0.85f };
     std::atomic<int>   previewDurationMs{ 900 };
     ZeroLatencyLimiter masterLimiter;
+    WavetableOscillator displayOscillator; // ★ Phase 4: GUI スレッド専用の波形表示オシレータ（共有ロックフリースロット使用）
     SpectralMorphProcessor displaySpectralMorph;
 
     // ==========================================================================
@@ -240,7 +261,16 @@ private:
     AmpSim           subAmp;
     OttMultiband     subOtt;
     SootheResonance  subSoothe;
-    void processSubBusFx(juce::AudioBuffer<float>& sub, int numSamples, double bpm = 120.0);
+    struct LiveFxParams {
+        float ottDepth = 0.0f;
+        float sootheDepth = 0.0f;
+        float choMix = 0.0f, choDepth = 0.0f, choSpeed = 0.5f, choWidth = 1.0f, choTone = 0.5f;
+        float dlyTime = 0.25f, dlyFb = 0.0f, dlyMix = 0.0f, dlyDamp = 0.3f, dlyDuck = 0.5f;
+        int   dlySync = 0; bool dlyPing = false;
+        float revMix = 0.0f, revSize = 0.5f, revWidth = 1.0f, revDecay = 0.5f, revDamp = 0.3f, revPre = 0.01f;
+        int   ampType = 0; float ampDrive = 0.0f, ampMix = 0.0f, ampTone = 0.5f, ampPres = 0.5f;
+    };
+    void processSubBusFx(juce::AudioBuffer<float>& sub, int numSamples, double bpm, const LiveFxParams& fx);
 
     // ★ Ver2.0: SUB BYPASS FX 用のサブ専用バス（FX チェーンを迂回してマスター直前で合流）
     juce::AudioBuffer<float> subBusBuffer;
@@ -287,27 +317,18 @@ private:
     //   ここではフラグを立てるだけにして、実際の処理はメッセージスレッドで行う。
     // ==========================================================================
     std::atomic<int> pendingWavetableIndex{ -1000 }; // -1000 = 予約なし
+    std::atomic<int> pendingLatencySamples{ -1 };    // ★ Phase 4: RT安全なレイテンシ通知用 (-1 = 通知なし)
     void handleAsyncUpdate() override;
 
-    // ==========================================================================
-    // ★ Ver2.6 バグ修正: 「いま実際に読み込まれている波形」を 1 か所で管理する
-    //
-    //   -1     = カスタム / 埋め込み波形
-    //   0..9   = ファクトリー波形の番号
-    //   -1000  = 未ロード
-    //
-    //   従来は processBlock が osc_wave パラメータと lastWaveIdxProcessor を
-    //   比べてファクトリー波形を読み直していた。ところがカスタム波形を選んでも
-    //   osc_wave は変わらない仕様なので、
-    //     「カスタム波形を使うプリセット」を再生中に読み込むと、
-    //     プリセットに残っていた古い osc_wave の値でファクトリー波形へ
-    //     上書きされてしまう
-    //   という不具合があった（Ver2.5 以前からの問題）。
-    //   実際に何を読んだかをここに記録し、それと突き合わせることで解消する。
-    // ==========================================================================
     std::atomic<int> loadedWaveIdx{ -1000 };
 
-    // ★ Ver2.5 (E2): MSEG 形状が変わったときだけ全ボイスへ配るための簡易チェックサム
+    // ★ Phase 4: スレッドセーフ MSEG 転送スロット（msegStates は GUI 専用、Audio は tryLock のみ）
+    mutable juce::SpinLock msegTransferLock;
+    MsegState msegAudioPending[2];
+    std::atomic<uint32_t> msegGeneration{ 1 };
+    uint32_t lastMsegGen = 0;
+
+    // 互換保持用（未使用）
     uint32_t computeMsegHash() const noexcept;
     uint32_t lastMsegHash = 0xFFFFFFFFu;
 
