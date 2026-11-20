@@ -309,14 +309,16 @@ private:
         {
             sampleRate = sr;
             piOverSr = juce::MathConstants<float>::pi / (float)sr;
-            maxG = std::tan(juce::MathConstants<float>::pi * 0.49f);
-            maxCutoff = juce::jmin(20000.0f, (float)sr * 0.49f);
+            // ★ 安全なナイキストマージン (0.45 * sr) により tan() 発散・負ラップを構造的に根絶
+            maxG = std::tan(juce::MathConstants<float>::pi * 0.45f);
+            maxCutoff = juce::jmin(20000.0f, (float)sr * 0.45f);
+            dcBlockCoeff = std::exp(-2.0f * juce::MathConstants<float>::pi * 5.0f / (float)sr);
 
             ladderL.prepare(sr);
             ladderR.prepare(sr);
 
             combDelay.prepare(spec);
-            combDelay.setMaximumDelayInSamples((int)(sr * 0.05) + 8);
+            combDelay.setMaximumDelayInSamples((int)(sr * 0.05) + 16);
 
             reset();
             snapCoefficientsToTarget();
@@ -336,6 +338,8 @@ private:
 
             for (int i = 0; i < 4; ++i)
                 for (int ch = 0; ch < 2; ++ch) ds[i][ch] = 0.0f;
+            acidDcX1[0] = acidDcX1[1] = 0.0f;
+            acidDcY1[0] = acidDcY1[1] = 0.0f;
 
             for (int st = 0; st < 2; ++st)
                 for (int ch = 0; ch < 2; ++ch) { drvS1[st][ch] = 0.0f; drvS2[st][ch] = 0.0f; }
@@ -345,6 +349,8 @@ private:
             dcX1[0] = dcX1[1] = 0.0f;
             dcY1[0] = dcY1[1] = 0.0f;
 
+            ladderL.reset();
+            ladderR.reset();
             combDelay.reset();
             counter = 0;
         }
@@ -357,15 +363,36 @@ private:
             inT = t; inCutoff = cutoff; inRes = res;
             inFormant = formantAmt; inCombWet = combWet; inSlope24 = s24;
 
-            type      = juce::jlimit(0, (int)NumFilterTypes - 1, t);
-            tgtCutoff = juce::jlimit(20.0f, maxCutoff, cutoff);
-            tgtRes    = juce::jlimit(0.0f, 1.0f, res);
-            formant   = juce::jlimit(0.0f, 1.0f, formantAmt);
-            combMix   = juce::jlimit(0.0f, 1.0f, combWet);
+            const int  newType    = juce::jlimit(0, (int)NumFilterTypes - 1, t);
+            const bool typeChanged  = (newType != type);
+            const bool slopeTurnedOn = (s24 && !slope24);
+
+            type      = newType;
+            tgtCutoff = std::isfinite(cutoff)     ? juce::jlimit(20.0f, maxCutoff, cutoff) : 1000.0f;
+            tgtRes    = std::isfinite(res)        ? juce::jlimit(0.0f, 1.0f, res)          : 0.0f;
+            formant   = std::isfinite(formantAmt) ? juce::jlimit(0.0f, 1.0f, formantAmt)   : 0.0f;
+            combMix   = std::isfinite(combWet)    ? juce::jlimit(0.0f, 1.0f, combWet)      : 0.5f;
             slope24   = s24;
+
+            if (typeChanged)
+            {
+                // ★ フィルタータイプ切替時: 過去モードの残留状態・古い係数による暴走クリックを防止
+                clearStateForType(type);
+                snapCoefficientsToTarget();
+                counter = kCoefInterval;
+            }
+            else if (slopeTurnedOn)
+            {
+                // ★ 12dB -> 24dB 切替時: 未使用だった2段目の古い残響をクリア
+                for (int ch = 0; ch < 2; ++ch) {
+                    s1[1][ch] = s2[1][ch] = 0.0f;
+                    drvS1[1][ch] = drvS2[1][ch] = 0.0f;
+                    for (int s = 4; s < 8; ++s) apState[s][ch] = 0.0f;
+                }
+            }
         }
 
-        // 16 サンプルごとに係数を再計算し、間は滑らかに線形補間
+        // 16 サンプルごとに係数を再計算し、毎サンプル滑らかに線形補間（オフバイワン修正済み）
         inline void tick() noexcept
         {
             if (counter <= 0)
@@ -373,14 +400,13 @@ private:
                 recalcTargetsAndDeltas();
                 counter = kCoefInterval;
             }
-            else
-            {
-                g  += dG;
-                R2 += dR2;
-                fg[0] += dFg[0]; fg[1] += dFg[1]; fg[2] += dFg[2];
-                combDelaySamples += dCombDelay;      // ★ 毎サンプルのスムーズなディレイ追従
-                combFeedback     += dCombFeedback;
-            }
+
+            g  += dG;
+            R2 += dR2;
+            fR += dFR;
+            fg[0] += dFg[0]; fg[1] += dFg[1]; fg[2] += dFg[2];
+            combDelaySamples += dCombDelay;
+            combFeedback     += dCombFeedback;
             --counter;
 
             if (type <= (int)Notch || type == (int)DriveSVF)
@@ -391,6 +417,8 @@ private:
 
         inline float process(int ch, float x) noexcept
         {
+            if (!std::isfinite(x)) x = 0.0f;
+
             switch (type)
             {
                 case LadderLPF:
@@ -398,17 +426,17 @@ private:
 
                 case Comb:
                 {
-                    // ★ Thiran オールパス補間ディレイ（高域減衰ゼロ）
+                    // ★ Lagrange3rd 補間ディレイ（リアルタイム遅延変調時の整数境界クリックを完全解消）
                     combDelay.setDelay(combDelaySamples);
                     const float delayed = combDelay.popSample(ch);
 
-                    // ★ DC ブロッカー (R = 0.9995, 1次HPF ~5Hz) でラッチアップ完全防止
-                    const float dcIn = delayed;
-                    const float dcOut = dcIn - dcX1[ch] + 0.9995f * dcY1[ch];
-                    dcX1[ch] = dcIn;
-                    dcY1[ch] = dcOut;
+                    // ★ DC ブロッカー (5Hz SR連動) + NaN/デノーマル保護
+                    const float dcIn = std::isfinite(delayed) ? delayed : 0.0f;
+                    float dcOut = dcIn - dcX1[ch] + dcBlockCoeff * dcY1[ch];
+                    if (!std::isfinite(dcOut) || std::abs(dcOut) > kStateLimit) { dcOut = 0.0f; dcX1[ch] = 0.0f; }
+                    dcX1[ch] = snapToZero(dcIn);
+                    dcY1[ch] = snapToZero(dcOut);
 
-                    // ★ Karplus-Strong レゾネーター（非線形飽和 + 最大 0.995 サステイン）
                     const float saturated = std::tanh(x + dcOut * combFeedback);
                     combDelay.pushSample(ch, snapToZero(saturated));
                     return saturated;
@@ -419,14 +447,17 @@ private:
                     combDelay.setDelay(combDelaySamples);
                     const float delayed = combDelay.popSample(ch);
 
-                    const float dcIn = delayed;
-                    const float dcOut = dcIn - dcX1[ch] + 0.9995f * dcY1[ch];
-                    dcX1[ch] = dcIn;
-                    dcY1[ch] = dcOut;
+                    const float dcIn = std::isfinite(delayed) ? delayed : 0.0f;
+                    float dcOut = dcIn - dcX1[ch] + dcBlockCoeff * dcY1[ch];
+                    if (!std::isfinite(dcOut) || std::abs(dcOut) > kStateLimit) { dcOut = 0.0f; dcX1[ch] = 0.0f; }
+                    dcX1[ch] = snapToZero(dcIn);
+                    dcY1[ch] = snapToZero(dcOut);
 
-                    // クリーン線形フィードバック + Dry/Wet ミックス
-                    combDelay.pushSample(ch, snapToZero(x + dcOut * combFeedback));
-                    return x * (1.0f - combMix) + delayed * combMix;
+                    // ★ 緩やかなソフトリミット飽和により通常域はクリーンなまま高FB(0.98)での発散・クリップを防止
+                    const float fbRaw = x + dcOut * combFeedback;
+                    const float fbSafe = (std::abs(fbRaw) <= 1.0f) ? fbRaw : (2.0f * std::tanh(fbRaw * 0.5f));
+                    combDelay.pushSample(ch, snapToZero(fbSafe));
+                    return x * (1.0f - combMix) + dcIn * combMix;
                 }
 
                 case Vowel:
@@ -446,7 +477,7 @@ private:
 
                 default:
                 {
-                    // 0=LPF, 1=HPF, 2=BPF, 3=Notch (全て svfStage で正確に処理)
+                    // 0=LPF, 1=HPF, 2=BPF, 3=Notch
                     float out = svfStage(0, ch, x, type);
                     if (slope24) out = svfStage(1, ch, out, type);
                     return out;
@@ -455,6 +486,47 @@ private:
         }
 
     private:
+        void clearStateForType(int t) noexcept
+        {
+            switch (t)
+            {
+                case LadderLPF:
+                    ladderL.reset(); ladderR.reset();
+                    break;
+                case Comb:
+                case CombPlus:
+                    combDelay.reset();
+                    dcX1[0] = dcX1[1] = dcY1[0] = dcY1[1] = 0.0f;
+                    break;
+                case Vowel:
+                    for (int b = 0; b < 3; ++b)
+                        for (int ch = 0; ch < 2; ++ch) { fs1[b][ch] = 0.0f; fs2[b][ch] = 0.0f; }
+                    break;
+                case Phaser:
+                    for (int s = 0; s < 8; ++s)
+                        for (int ch = 0; ch < 2; ++ch) apState[s][ch] = 0.0f;
+                    apPrev[0] = apPrev[1] = 0.0f;
+                    break;
+                case DiodeAcid:
+                    for (int i = 0; i < 4; ++i)
+                        for (int ch = 0; ch < 2; ++ch) ds[i][ch] = 0.0f;
+                    acidDcX1[0] = acidDcX1[1] = acidDcY1[0] = acidDcY1[1] = 0.0f;
+                    break;
+                case SampleHold:
+                    shPhase[0] = shPhase[1] = 0.0f;
+                    shHeld[0] = shHeld[1] = 0.0f;
+                    break;
+                case DriveSVF:
+                    for (int st = 0; st < 2; ++st)
+                        for (int ch = 0; ch < 2; ++ch) { drvS1[st][ch] = 0.0f; drvS2[st][ch] = 0.0f; }
+                    break;
+                default:
+                    for (int st = 0; st < 2; ++st)
+                        for (int ch = 0; ch < 2; ++ch) { s1[st][ch] = 0.0f; s2[st][ch] = 0.0f; }
+                    break;
+            }
+        }
+
         // 高速・非分岐ソフトサチュレーター
         static inline float softSaturate(float v) noexcept
         {
@@ -469,8 +541,6 @@ private:
 
             const float yHP = h * (x - (R2 + g) * z1 - z2);
             const float yBP = yHP * g + z1;
-            // ★ フィードバック経路のソフトサチュレーションにより、
-            //    レゾナンス最大時にも破綻せず温かい正弦波自己発振を獲得
             const float satBP = softSaturate(yBP);
             z1 = yHP * g + satBP;
             const float yLP = satBP * g + z2;
@@ -487,7 +557,7 @@ private:
 
             if (outMode == (int)HPF)   return yHP;
             if (outMode == (int)BPF)   return yBP;
-            if (outMode == (int)Notch) return yHP + yLP; // ★ 完全なゼロトラップ Notch
+            if (outMode == (int)Notch) return yHP + yLP;
             return yLP;
         }
 
@@ -495,7 +565,7 @@ private:
         {
             static const float bandGain[3] = { 1.2f, 1.0f, 0.8f };
             float out = 0.0f;
-            const float norm = 2.0f * fR; // 1/Q 正規化
+            const float norm = 2.0f * fR; // 1/Q 正規化（毎サンプル補間済み fR）
 
             for (int b = 0; b < 3; ++b)
             {
@@ -528,7 +598,6 @@ private:
         {
             const float fb = juce::jlimit(0.0f, 0.95f, tgtRes * 0.95f);
             const int stages = slope24 ? 8 : 4;
-            // 左右でカットオフに ±1.5% のオフセットを与え、広大なステレオ音場を創出
             const float spreadG = (ch == 0) ? ladderG * 0.985f : ladderG * 1.015f;
 
             float inAp = std::tanh(x + fb * apPrev[ch]);
@@ -538,7 +607,7 @@ private:
                 float& z = apState[s][ch];
                 const float v = (inAp - z) * spreadG;
                 const float lp = v + z;
-                z = lp + v;
+                z = snapToZero(lp + v);
                 inAp = 2.0f * lp - inAp;
             }
 
@@ -553,42 +622,53 @@ private:
             return x * (1.0f - combMix) + inAp * combMix;
         }
 
-        // ★ 新規フィルター 9: TB-303 Diode Acid Filter
+        // ★ TB-303 Diode Acid Filter（NaN/発散保護 + 5Hz DC ブロッカー追加）
         inline float processDiodeAcid(int ch, float x) noexcept
         {
-            // TB-303 特有の非対称ダイオード飽和
             const float fb = juce::jlimit(0.0f, 0.98f, tgtRes * 0.98f);
             const float fbSig = ds[3][ch];
             const float sat = (fbSig > 0.0f) ? std::tanh(fbSig * 1.5f) : (fbSig / (1.0f + std::abs(fbSig)));
             float u = x - fb * 4.0f * sat;
 
-            // 4段ダイオードラダーカスケード
             for (int i = 0; i < 4; ++i)
             {
                 float& z = ds[i][ch];
                 const float v = (u - z) * ladderG;
                 const float lp = v + z;
                 z = lp + v;
+                if (!std::isfinite(z) || std::abs(z) > kStateLimit)
+                {
+                    for (int j = 0; j < 4; ++j) ds[j][ch] = 0.0f;
+                    acidDcX1[ch] = acidDcY1[ch] = 0.0f;
+                    return 0.0f;
+                }
+                z = snapToZero(z);
                 u = lp;
             }
-            return u;
+
+            // 非対称ダイオード飽和による DC オフセットを 5Hz HPF で除去
+            float dcOut = u - acidDcX1[ch] + dcBlockCoeff * acidDcY1[ch];
+            if (!std::isfinite(dcOut) || std::abs(dcOut) > kStateLimit) { dcOut = 0.0f; u = 0.0f; }
+            acidDcX1[ch] = snapToZero(u);
+            acidDcY1[ch] = snapToZero(dcOut);
+            return dcOut;
         }
 
-        // ★ 新規フィルター 10: Sample & Hold Decimator Filter (Serum Decimator)
+        // ★ Sample & Hold Decimator Filter（正規化位相加算により Cutoff 急上昇時の破綻を根絶）
         inline float processSampleHold(int ch, float x) noexcept
         {
-            const float rate = (float)sampleRate / std::max(20.0f, tgtCutoff);
-            shPhase[ch] += 1.0f;
-            if (shPhase[ch] >= rate)
+            const float inc = juce::jlimit(1.0e-5f, 1.0f, tgtCutoff / (float)sampleRate);
+            shPhase[ch] += inc;
+            if (shPhase[ch] >= 1.0f)
             {
-                shPhase[ch] -= rate;
+                shPhase[ch] -= std::floor(shPhase[ch]);
                 shHeld[ch] = x;
             }
             const float resAmt = tgtRes * 0.7f;
             return shHeld[ch] * (1.0f - resAmt * 0.3f) + (shHeld[ch] - x) * resAmt;
         }
 
-        // ★ 新規フィルター 11: Drive SVF (MS-20 / OTA Style Driven SVF)
+        // ★ Drive SVF (MS-20 / OTA Style Driven SVF — NaN/発散/デノーマル保護完備)
         inline float processDriveSVF(int ch, float x) noexcept
         {
             const float drive = 1.0f + tgtRes * 3.0f;
@@ -603,6 +683,16 @@ private:
             const float yLP = satBP * g + z2;
             z2 = satBP * g + yLP;
 
+            if (!std::isfinite(z1) || !std::isfinite(z2)
+                || std::abs(z1) > kStateLimit || std::abs(z2) > kStateLimit)
+            {
+                z1 = z2 = 0.0f;
+                drvS1[1][ch] = drvS2[1][ch] = 0.0f;
+                return 0.0f;
+            }
+            z1 = snapToZero(z1);
+            z2 = snapToZero(z2);
+
             float out = yLP;
             if (slope24)
             {
@@ -614,6 +704,15 @@ private:
                 z1b = yHP2 * g + satBP2;
                 const float yLP2 = satBP2 * g + z2b;
                 z2b = satBP2 * g + yLP2;
+
+                if (!std::isfinite(z1b) || !std::isfinite(z2b)
+                    || std::abs(z1b) > kStateLimit || std::abs(z2b) > kStateLimit)
+                {
+                    z1b = z2b = 0.0f;
+                    return 0.0f;
+                }
+                z1b = snapToZero(z1b);
+                z2b = snapToZero(z2b);
                 out = yLP2;
             }
             return out;
@@ -624,10 +723,11 @@ private:
             recalcTargetsAndDeltas();
             g  += dG  * (float)kCoefInterval;
             R2 += dR2 * (float)kCoefInterval;
+            fR += dFR * (float)kCoefInterval;
             for (int b = 0; b < 3; ++b) fg[b] += dFg[b] * (float)kCoefInterval;
             combDelaySamples += dCombDelay * (float)kCoefInterval;
             combFeedback     += dCombFeedback * (float)kCoefInterval;
-            dG = dR2 = 0.0f;
+            dG = dR2 = dFR = 0.0f;
             dFg[0] = dFg[1] = dFg[2] = 0.0f;
             dCombDelay = dCombFeedback = 0.0f;
             h = 1.0f / (1.0f + R2 * g + g * g);
@@ -642,7 +742,8 @@ private:
             {
                 float f1 = 800.0f, f2 = 1150.0f, f3 = 2900.0f;
                 getVowelFreqs(formant, tgtCutoff, (float)sampleRate, f1, f2, f3);
-                fR = 1.0f / (2.0f * vowelQ(tgtRes));
+                const float fRt = 1.0f / (2.0f * vowelQ(tgtRes));
+                dFR = (fRt - fR) * inv;
 
                 const float t[3] = { f1, f2, f3 };
                 for (int b = 0; b < 3; ++b)
@@ -658,7 +759,6 @@ private:
             if (type == (int)Comb || type == (int)CombPlus)
             {
                 const float maxDelay = (float)(sampleRate * 0.05);
-                // ★ チューニング補正: 1サンプル差し引くことで音階を完全一致
                 const float idealDelay = (float)sampleRate / std::max(20.0f, tgtCutoff);
                 tgtCombDelaySamples = juce::jlimit(2.0f, maxDelay, idealDelay - 1.0f);
                 dCombDelay = (tgtCombDelaySamples - combDelaySamples) * inv;
@@ -667,7 +767,7 @@ private:
                 tgtCombFeedback = juce::jlimit(0.0f, maxFb, tgtRes * maxFb);
                 dCombFeedback = (tgtCombFeedback - combFeedback) * inv;
 
-                dG = dR2 = 0.0f;
+                dG = dR2 = dFR = 0.0f;
                 dFg[0] = dFg[1] = dFg[2] = 0.0f;
                 return;
             }
@@ -676,7 +776,7 @@ private:
             {
                 ladderL.setParameters(tgtCutoff, tgtRes);
                 ladderR.setParameters(tgtCutoff, tgtRes);
-                dG = dR2 = 0.0f;
+                dG = dR2 = dFR = 0.0f;
                 dFg[0] = dFg[1] = dFg[2] = 0.0f;
                 dCombDelay = dCombFeedback = 0.0f;
                 return;
@@ -684,11 +784,12 @@ private:
 
             if (type == (int)DiodeAcid)
             {
-                // TB-303 レゾナンスによるカットオフ上方シフト
-                const float effCutoff = tgtCutoff * (1.0f + 0.35f * tgtRes * tgtRes);
+                // ★ Phase 2: 上方シフト後の effCutoff を必ず maxCutoff (<= 0.45*sr) にクランプし、
+                //   約16.3kHz (@44.1kHz, res=1) での std::tan() 負ラップ暴落バグを完全根絶
+                const float effCutoff = juce::jlimit(20.0f, maxCutoff, tgtCutoff * (1.0f + 0.35f * tgtRes * tgtRes));
                 const float gt = juce::jlimit(0.0001f, maxG, std::tan(piOverSr * effCutoff));
                 dG = (gt - g) * inv;
-                dR2 = 0.0f;
+                dR2 = dFR = 0.0f;
                 dCombDelay = dCombFeedback = 0.0f;
                 dFg[0] = dFg[1] = dFg[2] = 0.0f;
                 return;
@@ -696,7 +797,7 @@ private:
 
             if (type == (int)SampleHold)
             {
-                dG = dR2 = 0.0f;
+                dG = dR2 = dFR = 0.0f;
                 dCombDelay = dCombFeedback = 0.0f;
                 dFg[0] = dFg[1] = dFg[2] = 0.0f;
                 return;
@@ -706,7 +807,6 @@ private:
             float targetQ = resToQ(tgtRes);
             if (slope24 && (type <= (int)Notch || type == (int)DriveSVF))
             {
-                // ★ 24dB カスケード時は sqrt(Q) にスケーリングして 40dB 爆発と音痩せを根絶
                 targetQ = std::sqrt(targetQ);
             }
 
@@ -715,14 +815,16 @@ private:
 
             dG  = (gt  - g)  * inv;
             dR2 = (R2t - R2) * inv;
+            dFR = 0.0f;
             dCombDelay = dCombFeedback = 0.0f;
             dFg[0] = dFg[1] = dFg[2] = 0.0f;
         }
 
         double sampleRate = 44100.0;
         float  piOverSr = juce::MathConstants<float>::pi / 44100.0f;
-        float  maxG = 30.0f;
-        float  maxCutoff = 20000.0f;
+        float  maxG = 6.314f;
+        float  maxCutoff = 19845.0f;
+        float  dcBlockCoeff = 0.99929f;
 
         int   inT = -1; float inCutoff = -1.0f, inRes = -1.0f, inFormant = -1.0f, inCombWet = -1.0f;
         bool  inSlope24 = false;
@@ -746,9 +848,9 @@ private:
         float fs2[3][2] = {};
         float fg[3] = { 0.05f, 0.05f, 0.05f };
         float dFg[3] = { 0.0f, 0.0f, 0.0f };
-        float fR = 0.25f;
+        float fR = 0.25f, dFR = 0.0f;
 
-        // Comb (Thiran オールパス補間 + DC ブロッカー + サンプル補間)
+        // Comb (Lagrange3rd 補間 + DC ブロッカー + サンプル補間)
         float combDelaySamples = 100.0f, tgtCombDelaySamples = 100.0f, dCombDelay = 0.0f;
         float combFeedback = 0.0f, tgtCombFeedback = 0.0f, dCombFeedback = 0.0f;
         float dcX1[2] = { 0.0f, 0.0f };
@@ -760,6 +862,8 @@ private:
 
         // Diode Acid
         float ds[4][2] = {};
+        float acidDcX1[2] = { 0.0f, 0.0f };
+        float acidDcY1[2] = { 0.0f, 0.0f };
 
         // Sample & Hold
         float shPhase[2] = { 0.0f, 0.0f };
@@ -770,7 +874,7 @@ private:
         float drvS2[2][2] = {};
 
         LadderFilter ladderL, ladderR;
-        juce::dsp::DelayLine<float, juce::dsp::DelayLineInterpolationTypes::Thiran> combDelay;
+        juce::dsp::DelayLine<float, juce::dsp::DelayLineInterpolationTypes::Lagrange3rd> combDelay;
     };
 
     double sampleRate = 44100.0;

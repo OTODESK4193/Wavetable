@@ -10,6 +10,8 @@
 // - Guaranteed causal delay (10ms center +/- 4ms max mod) prevents negative delay clicks
 // - Quadrature sin/cos LFO for smooth, lush spatialization
 // - Built-in low-cut filter prevents low-end bass phase cancellation
+// - Phase 2: Fixed 0.05 depth discontinuity bug, added per-sample parameter smoothing
+//            and O(1) NaN-safe fractional delay interpolation
 //==============================================================================
 class DimensionChorus
 {
@@ -32,22 +34,31 @@ public:
         toneStateL = 0.0f;
         toneStateR = 0.0f;
 
+        smoothAlpha = 1.0f - std::exp(-1.0f / std::max(1.0f, (float)(currentSampleRate * 0.008))); // 8ms
+
         updateCoefficients();
+        smoothedMix       = targetMix;
+        smoothedDepth     = targetDepth;
+        smoothedWidth     = targetWidth;
+        smoothedToneCoeff = targetToneCoeff;
+        smoothedLfoInc    = targetLfoInc;
     }
 
     void setParameters(float mixValue, float depthValue, float speedValue, float widthValue = 1.0f, float toneValue = 0.5f)
     {
-        // mix: 0..1 (もし100等のパーセント値が渡されても安全に正規化)
-        mix = (mixValue > 1.0f) ? juce::jlimit(0.0f, 1.0f, mixValue * 0.01f) : juce::jlimit(0.0f, 1.0f, mixValue);
-        
-        // depth: 0..1 (0..0.02秒またはパーセント等の異なる入力を一貫して0..1に正規化)
-        if (depthValue > 1.0f) depthNorm = juce::jlimit(0.0f, 1.0f, depthValue * 0.01f);
-        else if (depthValue > 0.05f) depthNorm = juce::jlimit(0.0f, 1.0f, depthValue);
-        else depthNorm = juce::jlimit(0.0f, 1.0f, depthValue * 50.0f);
-        
-        speed = juce::jlimit(0.05f, 10.0f, speedValue);
-        width = juce::jlimit(0.0f, 1.0f, widthValue);
-        tone = juce::jlimit(0.0f, 1.0f, toneValue);
+        // mix: 0..1 (万が一 100 等のパーセント値が渡されても安全に正規化)
+        const float safeMix = std::isfinite(mixValue) ? mixValue : 0.0f;
+        targetMix = (safeMix > 1.0f) ? juce::jlimit(0.0f, 1.0f, safeMix * 0.01f)
+                                     : juce::jlimit(0.0f, 1.0f, safeMix);
+
+        // ★ Phase 2: depth 0.05 境界の 20 倍ジャンプバグを完全修正 (0..1 の単調連続カーブ)
+        const float safeDepth = std::isfinite(depthValue) ? depthValue : 0.0f;
+        targetDepth = (safeDepth > 1.0f) ? juce::jlimit(0.0f, 1.0f, safeDepth * 0.01f)
+                                         : juce::jlimit(0.0f, 1.0f, safeDepth);
+
+        speed = std::isfinite(speedValue) ? juce::jlimit(0.05f, 10.0f, speedValue) : 0.5f;
+        targetWidth = std::isfinite(widthValue) ? juce::jlimit(0.0f, 1.0f, widthValue) : 1.0f;
+        tone = std::isfinite(toneValue) ? juce::jlimit(0.0f, 1.0f, toneValue) : 0.5f;
 
         updateCoefficients();
     }
@@ -62,59 +73,80 @@ public:
         hpfStateR = 0.0f;
         toneStateL = 0.0f;
         toneStateR = 0.0f;
+        smoothedMix = targetMix;
+        smoothedDepth = targetDepth;
+        smoothedWidth = targetWidth;
+        smoothedToneCoeff = targetToneCoeff;
+        smoothedLfoInc = targetLfoInc;
     }
 
     void processBlock(float* left, float* right, int numSamples)
     {
-        if (mix <= 0.0001f || bufferSize < 2) return;
-        if (left == nullptr || right == nullptr) return;
+        if (left == nullptr || right == nullptr || numSamples <= 0 || bufferSize < 2) return;
+        if (targetMix <= 0.0001f && smoothedMix <= 0.0001f)
+        {
+            smoothedMix = 0.0f;
+            return;
+        }
 
         const float centerSamples = 0.010f * (float)currentSampleRate; // 10ms center
-        // 最大変調幅 4.0ms（center 10ms なので 6ms..14ms となり負遅延は絶対に生じない）
-        const float maxModSamples = 0.004f * (float)currentSampleRate * depthNorm;
-        const float crossK = 0.5f * width; // Roland Dimension D: 0.5 でモノラル和 -6dB 保証
+        const float maxModBase    = 0.004f * (float)currentSampleRate; // 最大 ±4.0ms (6ms..14ms 因果保証)
+        const float alpha         = smoothAlpha;
 
         for (int i = 0; i < numSamples; ++i)
         {
-            float inL = left[i];
-            float inR = right[i];
+            smoothedMix       += alpha * (targetMix       - smoothedMix);
+            smoothedDepth     += alpha * (targetDepth     - smoothedDepth);
+            smoothedWidth     += alpha * (targetWidth     - smoothedWidth);
+            smoothedToneCoeff += alpha * (targetToneCoeff - smoothedToneCoeff);
+            smoothedLfoInc    += alpha * (targetLfoInc    - smoothedLfoInc);
+
+            const float inL = std::isfinite(left[i])  ? left[i]  : 0.0f;
+            const float inR = std::isfinite(right[i]) ? right[i] : 0.0f;
 
             // 100Hz 1次HPF: コーラス遅延線へ送る信号から低域をカットし、低域位相干渉・音痩せを完全防止
             hpfStateL += hpfCoeff * (inL - hpfStateL);
             hpfStateR += hpfCoeff * (inR - hpfStateR);
-            float sendL = inL - hpfStateL;
-            float sendR = inR - hpfStateR;
+            if (!std::isfinite(hpfStateL) || std::abs(hpfStateL) < 1.0e-15f) hpfStateL = 0.0f;
+            if (!std::isfinite(hpfStateR) || std::abs(hpfStateR) < 1.0e-15f) hpfStateR = 0.0f;
+
+            const float sendL = inL - hpfStateL;
+            const float sendR = inR - hpfStateR;
 
             delayBufferL[(size_t)writePos] = sendL;
             delayBufferR[(size_t)writePos] = sendR;
 
             // 直交サイン波 (Quadrature LFO): L=sin, R=cos (90度位相差)
-            float lfoAngle = lfoPhase * 6.283185307f;
-            float modL = std::sin(lfoAngle);
-            float modR = std::cos(lfoAngle);
+            const float lfoAngle = lfoPhase * 6.283185307f;
+            const float modL = std::sin(lfoAngle);
+            const float modR = std::cos(lfoAngle);
 
-            lfoPhase += lfoInc;
-            if (lfoPhase >= 1.0f) lfoPhase -= 1.0f;
+            lfoPhase += smoothedLfoInc;
+            if (lfoPhase >= 1.0f) lfoPhase -= std::floor(lfoPhase);
 
-            float dTimeL = centerSamples + maxModSamples * modL;
-            float dTimeR = centerSamples + maxModSamples * modR;
+            const float maxModSamples = maxModBase * smoothedDepth;
+            const float dTimeL = centerSamples + maxModSamples * modL;
+            const float dTimeR = centerSamples + maxModSamples * modR;
 
             float wetL = readInterpolated(delayBufferL, (float)writePos - dTimeL);
             float wetR = readInterpolated(delayBufferR, (float)writePos - dTimeR);
 
             // Tone LPフィルタ（コーラス成分の高域ギラつきを調整）
-            toneStateL += toneCoeff * (wetL - toneStateL);
-            toneStateR += toneCoeff * (wetR - toneStateR);
+            toneStateL += smoothedToneCoeff * (wetL - toneStateL);
+            toneStateR += smoothedToneCoeff * (wetR - toneStateR);
+            if (!std::isfinite(toneStateL) || std::abs(toneStateL) < 1.0e-15f) toneStateL = 0.0f;
+            if (!std::isfinite(toneStateR) || std::abs(toneStateR) < 1.0e-15f) toneStateR = 0.0f;
             wetL = toneStateL;
             wetR = toneStateR;
 
             // 非対称クロスカップリング (Dimension D 方式)
-            float dimL = wetL - crossK * wetR;
-            float dimR = wetR - crossK * wetL;
+            const float crossK = 0.5f * smoothedWidth;
+            const float dimL = wetL - crossK * wetR;
+            const float dimR = wetR - crossK * wetL;
 
             // Dry / Wet 合成
-            left[i]  = inL + dimL * mix;
-            right[i] = inR + dimR * mix;
+            left[i]  = inL + dimL * smoothedMix;
+            right[i] = inR + dimR * smoothedMix;
 
             writePos++;
             if (writePos >= bufferSize) writePos = 0;
@@ -128,41 +160,46 @@ private:
     int writePos = 0;
 
     float lfoPhase = 0.0f;
-    float lfoInc = 0.0f;
-    float mix = 0.0f;
-    float depthNorm = 0.3f;
     float speed = 0.5f;
-    float width = 1.0f;
     float tone = 0.5f;
 
+    float smoothAlpha = 0.0028f;
+    float targetMix = 0.0f,        smoothedMix = 0.0f;
+    float targetDepth = 0.3f,      smoothedDepth = 0.3f;
+    float targetWidth = 1.0f,      smoothedWidth = 1.0f;
+    float targetToneCoeff = 0.5f,  smoothedToneCoeff = 0.5f;
+    float targetLfoInc = 0.0f,     smoothedLfoInc = 0.0f;
+
     float hpfCoeff = 0.014f;
-    float toneCoeff = 0.5f;
     float hpfStateL = 0.0f, hpfStateR = 0.0f;
     float toneStateL = 0.0f, toneStateR = 0.0f;
 
     void updateCoefficients()
     {
         if (currentSampleRate <= 0.0) return;
-        lfoInc = speed / (float)currentSampleRate;
+        targetLfoInc = speed / (float)currentSampleRate;
 
         // HPF 100Hz
-        float fcHpf = 100.0f;
+        const float fcHpf = std::min(100.0f, (float)currentSampleRate * 0.45f);
         hpfCoeff = 1.0f - std::exp(-6.2831853f * fcHpf / (float)currentSampleRate);
 
-        // Tone LP: 1.2kHz .. 16kHz
-        float fcTone = 1200.0f * std::pow(13.33f, tone);
-        toneCoeff = 1.0f - std::exp(-6.2831853f * fcTone / (float)currentSampleRate);
+        // Tone LP: 1.2kHz .. 16kHz (Nyquist安全クランプ付き)
+        const float fcTone = std::min(1200.0f * std::pow(13.33f, tone), (float)currentSampleRate * 0.45f);
+        targetToneCoeff = 1.0f - std::exp(-6.2831853f * fcTone / (float)currentSampleRate);
     }
 
-    inline float readInterpolated(const std::vector<float>& buffer, float readPos)
+    // ★ O(1) ラップ＋NaN耐性線形補間読み出し
+    inline float readInterpolated(const std::vector<float>& buffer, float readPos) const noexcept
     {
-        while (readPos < 0.0f) readPos += (float)bufferSize;
-        while (readPos >= (float)bufferSize) readPos -= (float)bufferSize;
+        if (!std::isfinite(readPos) || bufferSize < 2) return 0.0f;
+        const float sz = (float)bufferSize;
+        readPos -= sz * std::floor(readPos / sz);
 
         int idx0 = (int)readPos;
-        int idx1 = idx0 + 1;
-        if (idx1 >= bufferSize) idx1 = 0;
-        float frac = readPos - (float)idx0;
+        if (idx0 < 0) idx0 = 0;
+        else if (idx0 >= bufferSize) idx0 = bufferSize - 1;
+        const int idx1 = (idx0 + 1 < bufferSize) ? (idx0 + 1) : 0;
+        const float frac = readPos - (float)idx0;
 
         return buffer[(size_t)idx0] + frac * (buffer[(size_t)idx1] - buffer[(size_t)idx0]);
     }
