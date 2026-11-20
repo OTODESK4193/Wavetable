@@ -827,6 +827,47 @@ void WavetableAudioProcessor::handleAsyncUpdate()
         setLatencySamples(newLatency);
     }
 
+    // ★ ARP Pro: Euclid SyncRND をウィンドウ閉鎖中でも確実に APVTS へ反映（世代番号でレース完全防止）
+    {
+        const uint32_t reqGen = euclidRndRequestedGenAtomic.load(std::memory_order_acquire);
+        const int newOffset = pendingRandomEuclidOffset.exchange(-1, std::memory_order_acq_rel);
+        if (newOffset >= 0) {
+            if (auto* param = apvts.getParameter("main_arp_euclid_offset"))
+                param->setValueNotifyingHost(param->convertTo0to1((float)newOffset));
+            euclidRndAppliedGen.store(reqGen, std::memory_order_release);
+        }
+    }
+
+    // ★ ARP Pro: Step Seq SyncRND を SpinLock + 世代番号でティアリングゼロかつウィンドウ閉鎖中でも APVTS へ反映
+    if (pendingStepSeqRndFlag.exchange(false, std::memory_order_acq_rel))
+    {
+        StepSeqRndPattern pat;
+        uint32_t reqGen = 0;
+        {
+            const juce::SpinLock::ScopedLockType lock(stepSeqRndLock);
+            pat = pendingStepSeqPattern;
+            reqGen = stepSeqRndRequestedGenAtomic.load(std::memory_order_acquire);
+        }
+
+        if (auto* p = apvts.getParameter("main_arp_loop_start"))
+            p->setValueNotifyingHost(p->convertTo0to1((float)pat.loopStart));
+        if (auto* p = apvts.getParameter("main_arp_loop_end"))
+            p->setValueNotifyingHost(p->convertTo0to1((float)pat.loopEnd));
+        for (int i = 0; i < 16; ++i)
+        {
+            const juce::String sIdx(i);
+            if (auto* p = apvts.getParameter("main_arp_step_vel_" + sIdx))
+                p->setValueNotifyingHost(p->convertTo0to1(pat.vel[(size_t)i]));
+            if (auto* p = apvts.getParameter("main_arp_step_gate_" + sIdx))
+                p->setValueNotifyingHost(p->convertTo0to1(pat.dur[(size_t)i]));
+            if (auto* p = apvts.getParameter("main_arp_step_oct_" + sIdx))
+                p->setValueNotifyingHost(p->convertTo0to1((float)pat.oct[(size_t)i]));
+            if (auto* p = apvts.getParameter("main_arp_step_act_" + sIdx))
+                p->setValueNotifyingHost(pat.act[(size_t)i] ? 1.0f : 0.0f);
+        }
+        stepSeqRndAppliedGen.store(reqGen, std::memory_order_release);
+    }
+
     const int idx = pendingWavetableIndex.exchange(-1000, std::memory_order_acquire);
     if (idx == -1000) return;
 
@@ -1370,9 +1411,12 @@ void WavetableAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, juc
         arpParams.euclidEnable = pMainArpEuclidOn ? (pMainArpEuclidOn->load(std::memory_order_relaxed) > 0.5f) : false;
         arpParams.euclidSteps = pMainArpEuclidSteps ? juce::jlimit(1, 32, (int)pMainArpEuclidSteps->load(std::memory_order_relaxed)) : 16;
         arpParams.euclidHits = pMainArpEuclidHits ? juce::jlimit(1, 32, (int)std::round(pMainArpEuclidHits->load(std::memory_order_relaxed) + modArpHits * 16.0f)) : 4;
-        arpParams.euclidOffset = pMainArpEuclidOffset ? juce::jlimit(0, 31, (int)pMainArpEuclidOffset->load(std::memory_order_relaxed)) : 0;
+        const bool euclidWaitingApvts = (euclidRndAppliedGen.load(std::memory_order_acquire) != euclidRndRequestedGen);
+        arpParams.euclidOffset = euclidWaitingApvts
+            ? juce::jlimit(0, 31, activeEuclidRndOffset)
+            : (pMainArpEuclidOffset ? juce::jlimit(0, 31, (int)pMainArpEuclidOffset->load(std::memory_order_relaxed)) : 0);
 
-        // ★ 新設: Euclid SyncRnd (拍/小節周期で OFFSET ノブをランダマイズ)
+        // ★ ARP Pro: Euclid SyncRnd (世代番号 + AsyncUpdate でウィンドウ閉鎖中でも巻き戻り・チャタリングゼロ)
         bool euclidSyncRndOn = pMainArpEuclidSyncRnd ? (pMainArpEuclidSyncRnd->load(std::memory_order_relaxed) > 0.5f) : false;
         if (euclidSyncRndOn && arpParams.enable && arpParams.euclidEnable)
         {
@@ -1410,11 +1454,15 @@ void WavetableAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, juc
             if (triggerRandom && arpParams.euclidSteps > 1)
             {
                 int curOffset = arpParams.euclidOffset;
-                int newRnd = juce::Random::getSystemRandom().nextInt(arpParams.euclidSteps);
+                int newRnd = arpSyncRng.nextInt(arpParams.euclidSteps);
                 if (newRnd == curOffset)
                     newRnd = (newRnd + 1) % arpParams.euclidSteps;
-                pendingRandomEuclidOffset.store(newRnd, std::memory_order_release);
+                activeEuclidRndOffset = newRnd;
                 arpParams.euclidOffset = newRnd;
+                const uint32_t nextGen = ++euclidRndRequestedGen;
+                euclidRndRequestedGenAtomic.store(nextGen, std::memory_order_release);
+                pendingRandomEuclidOffset.store(newRnd, std::memory_order_release);
+                triggerAsyncUpdate();
             }
         }
         else
@@ -1428,14 +1476,14 @@ void WavetableAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, juc
 
         arpParams.stepSeqEnable = pMainArpStepOn ? (pMainArpStepOn->load(std::memory_order_relaxed) > 0.5f) : false;
         bool stepSyncRndOn = pMainArpStepSyncRnd ? (pMainArpStepSyncRnd->load(std::memory_order_relaxed) > 0.5f) : false;
-        if (!stepSyncRndOn)
-        {
-            hasActiveStepSeqPattern = false;
-        }
+
+        // ★ APVTS への反映待ちの極小期間のみ即時キャッシュを参照し、反映完了後は手動編集を 100% 即座に受け付ける
+        const bool stepWaitingApvts = stepSyncRndOn
+            && (stepSeqRndAppliedGen.load(std::memory_order_acquire) != stepSeqRndRequestedGen);
 
         int lStart = pMainArpLoopStart ? juce::jlimit(0, 15, (int)pMainArpLoopStart->load(std::memory_order_relaxed) - 1) : 0;
         int lEnd   = pMainArpLoopEnd   ? juce::jlimit(0, 15, (int)pMainArpLoopEnd->load(std::memory_order_relaxed) - 1)   : 15;
-        if (stepSyncRndOn && hasActiveStepSeqPattern)
+        if (stepWaitingApvts)
         {
             lStart = activeStepSeqPattern.loopStart - 1;
             lEnd   = activeStepSeqPattern.loopEnd - 1;
@@ -1446,7 +1494,7 @@ void WavetableAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, juc
         for (int i = 0; i < 16; ++i)
         {
             auto& sc = arpParams.steps[(size_t)i];
-            if (stepSyncRndOn && hasActiveStepSeqPattern)
+            if (stepWaitingApvts)
             {
                 sc.active       = activeStepSeqPattern.act[(size_t)i];
                 sc.velocity     = activeStepSeqPattern.vel[(size_t)i];
@@ -1464,7 +1512,7 @@ void WavetableAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, juc
             sc.ratchet = 1;
         }
 
-        // ★ 新設: 16-Step Sequencer SyncRND (拍/小節周期で Vel/Dur/Oct/Step/Loop を自動スマートランダマイズ)
+        // ★ ARP Pro: 16-Step Sequencer SyncRND (SpinLock + 世代番号 + AsyncUpdate + StepSeqのみ独立リセット)
         if (stepSyncRndOn && arpParams.enable && arpParams.stepSeqEnable)
         {
             int rateIdx = pMainArpStepSyncRate ? juce::jlimit(0, 5, (int)pMainArpStepSyncRate->load(std::memory_order_relaxed)) : 2;
@@ -1500,30 +1548,29 @@ void WavetableAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, juc
 
             if (triggerRandom)
             {
-                auto& rng = juce::Random::getSystemRandom();
                 StepSeqRndPattern pat;
 
-                // 音楽的ループ範囲 (Startは左端 1 固定、Endのみランダマイズ: 4, 5, 6, 8, 10, 12, 16)
+                // 音楽的ループ範囲 (Startは左端 1 固定、Endのみランダマイズ: 4, 5, 6, 8, 12, 16)
                 static const int kCommonLoopEnds[] = { 4, 5, 6, 8, 8, 12, 16, 16 };
                 pat.loopStart = 1;
-                pat.loopEnd   = kCommonLoopEnds[rng.nextInt(8)];
+                pat.loopEnd   = kCommonLoopEnds[arpSyncRng.nextInt(8)];
 
                 for (int i = 0; i < 16; ++i)
                 {
                     // 1ステップ目・ループ開始点は必ずON、他は75%でON (全休符防止)
-                    pat.act[(size_t)i] = (i == 0 || i == pat.loopStart - 1) ? true : (rng.nextFloat() < 0.75f);
+                    pat.act[(size_t)i] = (i == 0 || i == pat.loopStart - 1) ? true : (arpSyncRng.nextFloat() < 0.75f);
 
                     // Velocity: アクセント拍は高め、ダイナミクスを付与
                     if (i % 4 == 0)
-                        pat.vel[(size_t)i] = 0.85f + rng.nextFloat() * 0.15f;
+                        pat.vel[(size_t)i] = 0.85f + arpSyncRng.nextFloat() * 0.15f;
                     else
-                        pat.vel[(size_t)i] = 0.45f + rng.nextFloat() * 0.50f;
+                        pat.vel[(size_t)i] = 0.45f + arpSyncRng.nextFloat() * 0.50f;
 
                     // Duration: 0.30..0.95
-                    pat.dur[(size_t)i] = 0.30f + rng.nextFloat() * 0.65f;
+                    pat.dur[(size_t)i] = 0.30f + arpSyncRng.nextFloat() * 0.65f;
 
                     // Octave: 0 (60%), +1 (20%), -1 (12%), +2/-2 (8%)
-                    float octRnd = rng.nextFloat();
+                    float octRnd = arpSyncRng.nextFloat();
                     int octVal = 0;
                     if (octRnd < 0.60f)      octVal = 0;
                     else if (octRnd < 0.80f) octVal = 1;
@@ -1534,12 +1581,19 @@ void WavetableAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, juc
                 }
 
                 activeStepSeqPattern = pat;
-                hasActiveStepSeqPattern = true;
+                const uint32_t nextGen = ++stepSeqRndRequestedGen;
+                {
+                    const juce::SpinLock::ScopedTryLockType lock(stepSeqRndLock);
+                    if (lock.isLocked())
+                    {
+                        pendingStepSeqPattern = pat;
+                        stepSeqRndRequestedGenAtomic.store(nextGen, std::memory_order_release);
+                        pendingStepSeqRndFlag.store(true, std::memory_order_release);
+                        triggerAsyncUpdate();
+                    }
+                }
 
-                pendingStepSeqPattern = pat;
-                pendingStepSeqRndFlag.store(true, std::memory_order_release);
-
-                // 即座に当ブロックの arpParams にもアトミック反映 (Tearing防止)
+                // 即座に当ブロックの arpParams にも反映
                 arpParams.loopStart = pat.loopStart - 1;
                 arpParams.loopEnd   = pat.loopEnd - 1;
                 for (int i = 0; i < 16; ++i)
@@ -1551,8 +1605,20 @@ void WavetableAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, juc
                     sc.octaveOffset = pat.oct[(size_t)i];
                 }
 
-                // ★ ランダマイズがトリガーされるごとに再生位置を先頭に戻し、決定されたLOOP範囲を演奏する！
-                arpeggiator.resetStep();
+                // ★ ポリメトリック独立維持: Step Seq 側のみ先頭へ戻し、Euclid リズム周期は止めずに継続
+                arpeggiator.resetStepSeqOnly();
+            }
+            else if (stepWaitingApvts && !pendingStepSeqRndFlag.load(std::memory_order_acquire))
+            {
+                // 万一前回 tryLock 競合で通知漏れした場合の自動リトライ（RT完全安全）
+                const juce::SpinLock::ScopedTryLockType lock(stepSeqRndLock);
+                if (lock.isLocked())
+                {
+                    pendingStepSeqPattern = activeStepSeqPattern;
+                    stepSeqRndRequestedGenAtomic.store(stepSeqRndRequestedGen, std::memory_order_release);
+                    pendingStepSeqRndFlag.store(true, std::memory_order_release);
+                    triggerAsyncUpdate();
+                }
             }
         }
         else

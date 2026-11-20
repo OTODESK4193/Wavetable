@@ -32,9 +32,8 @@ public:
     void refreshTheme() override;
     void applyModRings(const float* minD, const float* maxD, const float* live);
 
-    void setStepGetter(std::function<int()> getter) { stepGetter = std::move(getter); }
-    void setOffsetRndGetter(std::function<int()> getter) { offsetRndGetter = std::move(getter); }
-    void setStepPatternConsumer(std::function<bool(WavetableAudioProcessor::StepSeqRndPattern&)> consumer) { stepPatternConsumer = std::move(consumer); }
+    void setStepGetter(std::function<int()> getter)       { stepGetter = std::move(getter); }
+    void setEuclidStepGetter(std::function<int()> getter) { euclidStepGetter = std::move(getter); }
 
 private:
     void drawEuclideanCircle(juce::Graphics& g, juce::Rectangle<float> area) const;
@@ -46,8 +45,8 @@ private:
 
     juce::AudioProcessorValueTreeState& vtsRef;
     std::function<int()> stepGetter;
-    std::function<int()> offsetRndGetter;
-    std::function<bool(WavetableAudioProcessor::StepSeqRndPattern&)> stepPatternConsumer;
+    std::function<int()> euclidStepGetter;
+    float liveEuclidHitsMod = 0.0f;
 
     // --- 左セクション: BASIC CONTROLS ---
     GlowToggle arpOn { "ARP ON" }, arpLatch { "LATCH" }, arpSync { "SYNC" };

@@ -195,52 +195,6 @@ void ArpPanel::resized()
 
 void ArpPanel::panelTimerTick()
 {
-    // Euclid SyncRnd による OFFSET ノブ自動更新
-    if (offsetRndGetter)
-    {
-        int newOffset = offsetRndGetter();
-        if (newOffset >= 0)
-        {
-            if (auto* param = vtsRef.getParameter("main_arp_euclid_offset"))
-            {
-                param->setValueNotifyingHost(param->convertTo0to1((float)newOffset));
-            }
-        }
-    }
-
-    // 16-Step Sequencer SyncRnd による新パターン自動反映 (ノイズ/Tearing防止)
-    if (stepPatternConsumer)
-    {
-        WavetableAudioProcessor::StepSeqRndPattern pat;
-        if (stepPatternConsumer(pat))
-        {
-            if (auto* p = vtsRef.getParameter("main_arp_loop_start"))
-                p->setValueNotifyingHost(p->convertTo0to1((float)pat.loopStart));
-            if (auto* p = vtsRef.getParameter("main_arp_loop_end"))
-                p->setValueNotifyingHost(p->convertTo0to1((float)pat.loopEnd));
-
-            dummyLoopStartSlider.setValue((double)pat.loopStart, juce::dontSendNotification);
-            dummyLoopEndSlider.setValue((double)pat.loopEnd, juce::dontSendNotification);
-            for (int i = 0; i < 16; ++i)
-            {
-                dummyVelSliders[(size_t)i].setValue((double)pat.vel[(size_t)i], juce::dontSendNotification);
-                dummyGateSliders[(size_t)i].setValue((double)pat.dur[(size_t)i], juce::dontSendNotification);
-                dummyOctSliders[(size_t)i].setValue((double)pat.oct[(size_t)i], juce::dontSendNotification);
-                dummyActiveBtns[(size_t)i].setToggleState(pat.act[(size_t)i], juce::dontSendNotification);
-
-                if (auto* p = vtsRef.getParameter("main_arp_step_vel_" + juce::String(i)))
-                    p->setValueNotifyingHost(p->convertTo0to1(pat.vel[(size_t)i]));
-                if (auto* p = vtsRef.getParameter("main_arp_step_gate_" + juce::String(i)))
-                    p->setValueNotifyingHost(p->convertTo0to1(pat.dur[(size_t)i]));
-                if (auto* p = vtsRef.getParameter("main_arp_step_oct_" + juce::String(i)))
-                    p->setValueNotifyingHost(p->convertTo0to1((float)pat.oct[(size_t)i]));
-                if (auto* p = vtsRef.getParameter("main_arp_step_act_" + juce::String(i)))
-                    p->setValueNotifyingHost(pat.act[(size_t)i] ? 1.0f : 0.0f);
-            }
-            repaint();
-        }
-    }
-
     // スケール構成音の更新
     int key = (int)vtsRef.getRawParameterValue("scale_key")->load();
     int type = (int)vtsRef.getRawParameterValue("scale_type")->load();
@@ -323,12 +277,40 @@ void ArpPanel::drawEuclideanCircle(juce::Graphics& g, juce::Rectangle<float> are
     const float r  = std::min(area.getWidth(), area.getHeight()) * 0.45f;
 
     const int totalSteps = juce::jlimit(1, 32, (int)euclidStepsK.getValue());
-    const int hits       = juce::jlimit(1, 32, (int)euclidHitsK.getValue());
+    // ★ Matrix 変調 (dest 32: Euclid Hits) も円形ビジュアライザへライブ反映
+    const int hits       = juce::jlimit(1, 32, (int)std::round(euclidHitsK.getValue() + (double)liveEuclidHitsMod * 16.0));
     const int offset     = (int)euclidOffsetK.getValue();
     const bool active    = euclidOn.getToggleState();
+    const int playStep   = (euclidStepGetter && arpOn.getToggleState() && active) ? euclidStepGetter() : -1;
 
-    g.setColour(WTColors::knobTrack.withAlpha(0.6f));
+    g.setColour(WTColors::knobTrack.withAlpha(active ? 0.65f : 0.30f));
     g.drawEllipse(cx - r, cy - r, r * 2.0f, r * 2.0f, 1.5f);
+
+    // ★ Euclid ON 時: ヒット点同士を結ぶ淡い幾何学ポリゴン（リズム構造を直感可視化）
+    if (active)
+    {
+        juce::Path poly;
+        bool firstPt = true;
+        for (int i = 0; i < totalSteps; ++i)
+        {
+            const int s = ((i + offset) % totalSteps + totalSteps) % totalSteps;
+            const bool isHit = (hits >= totalSteps) || (((s * hits) % totalSteps) < hits);
+            if (!isHit) continue;
+            const float angle = (float)i / (float)totalSteps * juce::MathConstants<float>::twoPi - juce::MathConstants<float>::halfPi;
+            const float px = cx + std::cos(angle) * r;
+            const float py = cy + std::sin(angle) * r;
+            if (firstPt) { poly.startNewSubPath(px, py); firstPt = false; }
+            else         { poly.lineTo(px, py); }
+        }
+        if (!firstPt)
+        {
+            poly.closeSubPath();
+            g.setColour(WTColors::accentColor.withAlpha(0.14f));
+            g.fillPath(poly);
+            g.setColour(WTColors::accentColor.withAlpha(0.42f));
+            g.strokePath(poly, juce::PathStrokeType(1.1f));
+        }
+    }
 
     // 最大32ステップでも各点が美しく際立つよう、ステップ数に応じてサイズを最適化
     const float hitROuter = (totalSteps > 20) ? 3.5f : 4.5f;
@@ -342,7 +324,8 @@ void ArpPanel::drawEuclideanCircle(juce::Graphics& g, juce::Rectangle<float> are
         const float py = cy + std::sin(angle) * r;
 
         const int s = ((i + offset) % totalSteps + totalSteps) % totalSteps;
-        const bool isHit = ((s * hits) % totalSteps) < hits;
+        const bool isHit = (hits >= totalSteps) || (((s * hits) % totalSteps) < hits);
+        const bool isCurrent = (i == playStep);
 
         if (isHit && active)
         {
@@ -353,10 +336,25 @@ void ArpPanel::drawEuclideanCircle(juce::Graphics& g, juce::Rectangle<float> are
         }
         else
         {
-            g.setColour(WTColors::textDim.withAlpha(0.4f));
+            g.setColour(WTColors::textDim.withAlpha(active ? 0.45f : 0.25f));
             g.fillEllipse(px - missR, py - missR, missR * 2.0f, missR * 2.0f);
         }
+
+        // ★ 独立 Euclid プレイヘッド（同時 ON 時のポリメトリック回転を視覚化）
+        if (isCurrent)
+        {
+            const float ringR = (isHit ? hitROuter : missR) + 3.2f;
+            g.setColour(juce::Colours::white.withAlpha(isHit ? 0.95f : 0.55f));
+            g.drawEllipse(px - ringR, py - ringR, ringR * 2.0f, ringR * 2.0f, isHit ? 1.8f : 1.2f);
+        }
     }
+
+    // 中央に比率表示 (例: "5 / 16")
+    const int effHits = std::min(hits, totalSteps);
+    g.setColour(active ? WTColors::text.withAlpha(0.85f) : WTColors::textDim.withAlpha(0.4f));
+    g.setFont(juce::Font(juce::FontOptions(12.0f, juce::Font::bold)));
+    g.drawText(juce::String(effHits) + " / " + juce::String(totalSteps),
+               cx - 32.0f, cy - 8.0f, 64.0f, 16.0f, juce::Justification::centred);
 }
 
 void ArpPanel::drawStepSequencer(juce::Graphics& g, juce::Rectangle<float> area)
@@ -389,7 +387,8 @@ void ArpPanel::drawStepSequencer(juce::Graphics& g, juce::Rectangle<float> area)
     const float yStep = yOct + hOct + 6.0f;
     const float hStep = 28.0f;
 
-    const int currentStep = (stepGetter && arpOn.getToggleState()) ? stepGetter() : -1;
+    const bool seqEnabled = stepSeqOn.getToggleState();
+    const int currentStep = (stepGetter && arpOn.getToggleState() && seqEnabled) ? stepGetter() : -1;
 
     // --- 1. 左側ラベル列 ---
     g.setFont(juce::Font(juce::FontOptions(9.5f, juce::Font::bold)));
@@ -560,6 +559,13 @@ void ArpPanel::drawStepSequencer(juce::Graphics& g, juce::Rectangle<float> area)
         g.setFont(juce::Font(juce::FontOptions(9.5f, juce::Font::bold)));
         g.drawText(juce::String(i + 1), btnRect, juce::Justification::centred);
     }
+
+    // ★ STEP SEQ OFF 時は 16-Step エリアを上品に半透明ディムし、有効/無効を一目で判別可能に
+    if (!seqEnabled)
+    {
+        g.setColour(WTColors::bg.withAlpha(0.48f));
+        g.fillRoundedRectangle(area.reduced(1.0f), 5.0f);
+    }
 }
 
 void ArpPanel::mouseDown(const juce::MouseEvent& e)
@@ -593,7 +599,7 @@ void ArpPanel::mouseDown(const juce::MouseEvent& e)
         {
             currentDragRow = DragRow::Loop;
             const int s = juce::jlimit(1, 16, step + 1);
-            dummyLoopStartSlider.setValue(1, juce::dontSendNotification);
+            dummyLoopStartSlider.setValue(1, juce::sendNotification);
             dummyLoopEndSlider.setValue(s, juce::sendNotification);
         }
         else if (y >= yVel && y < yDur)
@@ -654,7 +660,7 @@ void ArpPanel::mouseDrag(const juce::MouseEvent& e)
     case DragRow::Loop:
     {
         const int s = juce::jlimit(1, 16, step + 1);
-        dummyLoopStartSlider.setValue(1, juce::dontSendNotification);
+        dummyLoopStartSlider.setValue(1, juce::sendNotification);
         dummyLoopEndSlider.setValue(s, juce::sendNotification);
         break;
     }
@@ -673,7 +679,7 @@ void ArpPanel::mouseDrag(const juce::MouseEvent& e)
     case DragRow::Octave:
     {
         const float midY = yOct + hOct * 0.5f;
-        const float norm = (midY - y) / (hOct * 0.22f);
+        const float norm = (midY - y) / (hOct * 0.44f); // ★ mouseDown と感度を完全一致
         const int oct = juce::jlimit(-2, 2, (int)std::round(norm));
         dummyOctSliders[(size_t)step].setValue(oct, juce::sendNotification);
         break;
@@ -710,5 +716,6 @@ void ArpPanel::applyModRings(const float* mn, const float* mx, const float* lv)
     WTUI::applyModRing(swingK,      mn[31], mx[31], lv[31]);
     WTUI::applyModRing(euclidHitsK, mn[32], mx[32], lv[32]);
     WTUI::applyModRing(rateHzK,     mn[33], mx[33], lv[33]);
+    liveEuclidHitsMod = lv[32];
 }
 

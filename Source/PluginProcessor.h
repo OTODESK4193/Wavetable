@@ -176,8 +176,8 @@ public:
     bool isCustomWavetableLoaded() const { return customWavetableLoaded.load(); }
     juce::String getCustomWavetablePath() const { return currentCustomWavetablePath; }
     int getFactoryIndex() const { return (int)pWave->load(); }
-    int getArpCurrentStep() const noexcept { return arpeggiator.getCurrentStep(); }
-    int consumePendingRandomEuclidOffset() noexcept { return pendingRandomEuclidOffset.exchange(-1, std::memory_order_acq_rel); }
+    int getArpCurrentStep() const noexcept       { return arpeggiator.getCurrentStep(); }
+    int getArpCurrentEuclidStep() const noexcept { return arpeggiator.getCurrentEuclidStep(); }
 
     struct StepSeqRndPattern {
         int loopStart = 1;
@@ -187,15 +187,6 @@ public:
         std::array<int, 16> oct {};
         std::array<bool, 16> act {};
     };
-    bool consumePendingStepSeqPattern(StepSeqRndPattern& out) noexcept
-    {
-        if (pendingStepSeqRndFlag.exchange(false, std::memory_order_acq_rel))
-        {
-            out = pendingStepSeqPattern;
-            return true;
-        }
-        return false;
-    }
 
     // ★ 変更：ID（番号）ではなく、プリセットの「名前」を記憶する
     juce::String lastSelectedPresetName = "Init";
@@ -419,6 +410,10 @@ private:
     std::atomic<float>* pMainArpEuclidSyncRnd = nullptr;
     std::atomic<float>* pMainArpEuclidSyncRate = nullptr;
     std::atomic<int> pendingRandomEuclidOffset { -1 };
+    int activeEuclidRndOffset = 0;
+    uint32_t euclidRndRequestedGen = 0;
+    std::atomic<uint32_t> euclidRndRequestedGenAtomic { 0 };
+    std::atomic<uint32_t> euclidRndAppliedGen { 0 };
     int64_t lastEuclidSyncCycle = -1;
     double freeEuclidBeatAccum = 0.0;
     std::atomic<float>* pMainArpHumanVel = nullptr;
@@ -428,10 +423,14 @@ private:
     std::atomic<float>* pMainArpStepSyncRate = nullptr;
     int64_t lastStepSyncCycle = -1;
     double freeStepBeatAccum = 0.0;
+    juce::SpinLock stepSeqRndLock;
     std::atomic<bool> pendingStepSeqRndFlag { false };
     StepSeqRndPattern pendingStepSeqPattern;
-    bool hasActiveStepSeqPattern = false;
+    uint32_t stepSeqRndRequestedGen = 0;
+    std::atomic<uint32_t> stepSeqRndRequestedGenAtomic { 0 };
+    std::atomic<uint32_t> stepSeqRndAppliedGen { 0 };
     StepSeqRndPattern activeStepSeqPattern;
+    juce::Random arpSyncRng;
     std::atomic<float>* pMainArpLoopStart = nullptr;
     std::atomic<float>* pMainArpLoopEnd = nullptr;
     std::array<std::atomic<float>*, 16> pMainArpStepVel {}, pMainArpStepGate {}, pMainArpStepAct {}, pMainArpStepTie {}, pMainArpStepOct {};

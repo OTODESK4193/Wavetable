@@ -167,10 +167,7 @@ WavetableAudioProcessorEditor::WavetableAudioProcessorEditor(WavetableAudioProce
     }
 
     arpPanel.setStepGetter([this] { return audioProcessor.getArpCurrentStep(); });
-    arpPanel.setOffsetRndGetter([this] { return audioProcessor.consumePendingRandomEuclidOffset(); });
-    arpPanel.setStepPatternConsumer([this](WavetableAudioProcessor::StepSeqRndPattern& pat) {
-        return audioProcessor.consumePendingStepSeqPattern(pat);
-    });
+    arpPanel.setEuclidStepGetter([this] { return audioProcessor.getArpCurrentEuclidStep(); });
 
     // スケーリング切り替えコールバック (Config パネルから呼出)
     configPanel.onScaleRequested = [this](float scale)
