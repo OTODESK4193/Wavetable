@@ -1,17 +1,17 @@
 // ==========================================
 // File: ValueKnob.h
 // ロータリースライダー。
-//  ★ Ver2.0:
+//  ★ Ver2.0+:
 //    - 値はノブ中央に常時表示する（描画は ArcDialLookAndFeel 側）
-//    - 左ダブルクリック : 数値を直接入力
-//    - 右ダブルクリック : デフォルト値へ復帰
-//      （JUCE は右ボタンの mouseDoubleClick を必ずしも発行しないため、
-//        mouseDown 側で自前に二度押しを判定する）
+//    - 左ダブルクリック  : 数値を直接入力
+//    - Ctrl + 左クリック : デフォルト値へ復帰
+//    - 右クリック        : Modulation Matrix クイック設定メニュー (onRightClick)
 //    - ドラッグ中のポップアップ表示は廃止（中央表示と二重になるため）
 // ==========================================
 #pragma once
 
 #include <JuceHeader.h>
+#include <functional>
 #include "ColorPalette.h"
 
 class ValueKnob : public juce::Slider
@@ -19,41 +19,49 @@ class ValueKnob : public juce::Slider
 public:
     ValueKnob() = default;
 
+    // 右クリック時のメニュー表示コールバック（WTPanel::addKnob が自動接続）
+    std::function<void(ValueKnob&)> onRightClick;
+
     void mouseDown(const juce::MouseEvent& e) override
     {
         if (e.mods.isRightButtonDown())
         {
-            const auto now = juce::Time::getMillisecondCounter();
-            if (lastRightDownMs != 0 && (now - lastRightDownMs) < kDoubleClickMs)
-            {
-                lastRightDownMs = 0;
-                resetToDefault();
-            }
-            else
-            {
-                lastRightDownMs = now;
-            }
+            if (onRightClick) onRightClick(*this);
             return; // 右ボタンではドラッグによる値変更を行わない
         }
 
+        if (e.mods.isLeftButtonDown() && (e.mods.isCommandDown() || e.mods.isCtrlDown()))
+        {
+            ctrlResetPending = true;
+            resetToDefault();
+            return; // リセット直後のドラッグ誤動作を防止
+        }
+
+        ctrlResetPending = false;
         juce::Slider::mouseDown(e);
     }
 
     void mouseDrag(const juce::MouseEvent& e) override
     {
-        if (e.mods.isRightButtonDown()) return;
+        if (e.mods.isRightButtonDown() || ctrlResetPending) return;
         juce::Slider::mouseDrag(e);
     }
 
     void mouseUp(const juce::MouseEvent& e) override
     {
         if (e.mods.isRightButtonDown()) return;
+        if (ctrlResetPending)
+        {
+            ctrlResetPending = false;
+            return;
+        }
         juce::Slider::mouseUp(e);
     }
 
     void mouseDoubleClick(const juce::MouseEvent& e) override
     {
-        if (e.mods.isRightButtonDown()) { resetToDefault(); return; }
+        if (e.mods.isRightButtonDown() || e.mods.isCommandDown() || e.mods.isCtrlDown())
+            return;
         showTextEntry();
     }
 
@@ -66,10 +74,6 @@ public:
         const double d = (double)props["default_value"];
         setValue(d, juce::sendNotificationSync);
     }
-
-private:
-    static constexpr juce::uint32 kDoubleClickMs = 450;
-    juce::uint32 lastRightDownMs = 0;
 
     void showTextEntry()
     {
@@ -89,10 +93,14 @@ private:
         auto& box = juce::CallOutBox::launchAsynchronously(std::move(editor),
                                                            getScreenBounds(), nullptr);
 
-        edPtr->onReturnKey = [this, edPtr, &box]
+        juce::Component::SafePointer<ValueKnob> safeThis(this);
+        edPtr->onReturnKey = [safeThis, edPtr, &box]
         {
-            const double v = edPtr->getText().getDoubleValue();
-            setValue(v, juce::sendNotificationSync); // Slider が自動でレンジにクランプ
+            if (safeThis != nullptr)
+            {
+                const double v = edPtr->getText().getDoubleValue();
+                safeThis->setValue(v, juce::sendNotificationSync); // Slider が自動でレンジにクランプ
+            }
             box.dismiss();
         };
         edPtr->onEscapeKey = [&box] { box.dismiss(); };
@@ -103,4 +111,7 @@ private:
             if (safe != nullptr) safe->grabKeyboardFocus();
         });
     }
+
+private:
+    bool ctrlResetPending = false;
 };

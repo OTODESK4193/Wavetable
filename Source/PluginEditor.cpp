@@ -138,6 +138,34 @@ WavetableAudioProcessorEditor::WavetableAudioProcessorEditor(WavetableAudioProce
              &matrixPanel, &fxPanel, &arpPanel, &colorPanel, &dynPanel, &configPanel })
         content.addChildComponent(*c);
 
+    // ノブ右クリックメニュー用のタブ ID・マトリクス定数の整合をコンパイル時検証
+    static_assert((int)Tab::Main   == WTUI::TabId::kMain);
+    static_assert((int)Tab::Filter == WTUI::TabId::kFilter);
+    static_assert((int)Tab::Lfo    == WTUI::TabId::kLfo);
+    static_assert((int)Tab::Mseg   == WTUI::TabId::kMseg);
+    static_assert((int)Tab::Env    == WTUI::TabId::kEnv);
+    static_assert((int)Tab::Matrix == WTUI::TabId::kMatrix);
+    static_assert((int)Tab::Color  == WTUI::TabId::kColor);
+    static_assert((int)Tab::Dyn    == WTUI::TabId::kDyn);
+    static_assert((int)Tab::Fx     == WTUI::TabId::kFx);
+    static_assert((int)Tab::Arp    == WTUI::TabId::kArp);
+    static_assert((int)Tab::Config == WTUI::TabId::kConfig);
+    static_assert(WTUI::kMatrixSlotsCount   == WavetableAudioProcessor::kNumMatrixSlots);
+    static_assert(WTUI::kMatrixSourcesCount == BassSynthVoice::kNumSources);
+    static_assert(WTUI::kMatrixDestsCount   == BassSynthVoice::kNumDests);
+
+    // 全パネルのノブ右クリックメニューからタブ切替（MATRIX / LFO / MSEG / ENV / CONFIG）を接続
+    for (auto* panel : std::initializer_list<WTPanel*>{
+             &mainPanel, &filterPanel, &lfoPanel, &msegPanel, &envPanel,
+             &matrixPanel, &fxPanel, &arpPanel, &colorPanel, &dynPanel, &configPanel })
+    {
+        panel->onNavigateTab = [this](int tabId)
+        {
+            if (tabId >= 0 && tabId < kNumTabs)
+                setActiveTab((Tab)tabId);
+        };
+    }
+
     arpPanel.setStepGetter([this] { return audioProcessor.getArpCurrentStep(); });
     arpPanel.setOffsetRndGetter([this] { return audioProcessor.consumePendingRandomEuclidOffset(); });
     arpPanel.setStepPatternConsumer([this](WavetableAudioProcessor::StepSeqRndPattern& pat) {
@@ -287,6 +315,7 @@ WavetableAudioProcessorEditor::WavetableAudioProcessorEditor(WavetableAudioProce
 
 WavetableAudioProcessorEditor::~WavetableAudioProcessorEditor()
 {
+    juce::PopupMenu::dismissAllActiveMenus();
     stopTimer();
     mainPanel.clearAttachments();
     filterPanel.clearAttachments();
@@ -637,7 +666,7 @@ void WavetableAudioProcessorEditor::paintContent(juce::Graphics& g)
 
     g.setColour(WTColors::textDim);
     g.setFont(juce::Font(juce::FontOptions(11.0f)));
-    g.drawText("OTODESK  |  Polyphonic Wavetable Synthesizer V1.1.0B039", 22, 40, 520, 14,
+    g.drawText("OTODESK  |  Polyphonic Wavetable Synthesizer V1.1.0B040", 22, 40, 520, 14,
                juce::Justification::centredLeft);
 
     // 現在のウェーブテーブル名

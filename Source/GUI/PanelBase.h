@@ -13,6 +13,7 @@
 #include "ColorPalette.h"
 #include "ValueKnob.h"
 #include "GlowToggle.h"
+#include "KnobModMenu.h"
 
 namespace WTUI
 {
@@ -169,6 +170,9 @@ public:
         paramAtts.clear();
     }
 
+    // ノブ右クリックメニューから MATRIX / LFO / MSEG / ENV / CONFIG タブへ遷移するコールバック
+    std::function<void(int tabId)> onNavigateTab;
+
 protected:
     juce::AudioProcessorValueTreeState& apvts;
 
@@ -200,7 +204,7 @@ protected:
         {
             sliderAtts.push_back(std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment>(apvts, paramID, s));
 
-            // ★ Ver2.0: 右ダブルクリックで戻すためのデフォルト値を保持しておく
+            // Ctrl+左クリック / 右クリックメニューで戻すためのデフォルト値を保持しておく
             if (auto* prm = apvts.getParameter(paramID))
                 s.getProperties().set("default_value",
                                       (double)prm->getNormalisableRange().convertFrom0to1(prm->getDefaultValue()));
@@ -214,6 +218,22 @@ protected:
                 if (r.start >= -1.001 && r.end <= 1.001)
                     unit = WTUI::Unit::Percent;
             }
+        }
+
+        // 右クリックで Modulation Matrix クイック設定メニューを開く
+        if (auto* vk = dynamic_cast<ValueKnob*>(&s))
+        {
+            juce::Component::SafePointer<WTPanel> safePanel(this);
+            vk->onRightClick = [safePanel, paramID, text](ValueKnob& k)
+            {
+                if (safePanel == nullptr) return;
+                auto nav = [safePanel](int tabId)
+                {
+                    if (safePanel != nullptr && safePanel->onNavigateTab)
+                        safePanel->onNavigateTab(tabId);
+                };
+                WTUI::KnobModMenu::showForKnob(k, safePanel->apvts, paramID, text, nav);
+            };
         }
 
         knobAccents.push_back({ &s, accent });
