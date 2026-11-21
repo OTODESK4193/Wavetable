@@ -268,6 +268,11 @@ WavetableAudioProcessor::WavetableAudioProcessor()
         userWavetableFolders.clear();
         userWavetableFolders.addTokens(foldersStr, "|", "");
     }
+    juce::String favsStr = propertiesFile.getValue("FavoriteWavetables", "");
+    if (favsStr.isNotEmpty()) {
+        favoriteWavetables.clear();
+        favoriteWavetables.addTokens(favsStr, "|", "");
+    }
 }
 
 WavetableAudioProcessor::~WavetableAudioProcessor() {
@@ -981,6 +986,63 @@ void WavetableAudioProcessor::setUserFolders(const juce::StringArray& folders) {
     propertiesFile.saveIfNeeded();
 }
 
+void WavetableAudioProcessor::setFavorites(const juce::StringArray& favs) {
+    favoriteWavetables = favs;
+
+    juce::PropertiesFile::Options options;
+    options.applicationName = "Wavetable1.1.0";
+    options.filenameSuffix = ".settings";
+    options.osxLibrarySubFolder = "Application Support";
+    options.folderName = "OtodeskWavetable";
+
+    juce::PropertiesFile propertiesFile(options);
+    propertiesFile.setValue("FavoriteWavetables", favs.joinIntoString("|"));
+    propertiesFile.saveIfNeeded();
+}
+
+void WavetableAudioProcessor::performPanicReset() noexcept
+{
+    arpeggiator.reset();
+    if (midiNotesMutex.try_lock()) {
+        activeMidiNotes.clear();
+        midiNotesMutex.unlock();
+    }
+    arpNotesScratch.clear();
+
+    previewNoteRequest.store(-1, std::memory_order_relaxed);
+    previewActiveNote.store(-1, std::memory_order_relaxed);
+    previewSamplesRemaining.store(0, std::memory_order_relaxed);
+    BassSynthVoice::setPreviewPositionOverride(-1.0f);
+
+    pitchBendSemitones.store(0.0f, std::memory_order_relaxed);
+
+    voiceManager.panicReset();
+
+    if (oversampler2x) oversampler2x->reset();
+    if (oversampler4x) oversampler4x->reset();
+
+    colorEngine.reset();
+
+    fxChorus.reset();
+    fxDelay.reset();
+    fxReverb.reset();
+    fxAmp.reset();
+
+    subChorus.reset();
+    subDelay.reset();
+    subReverb.reset();
+    subAmp.reset();
+    subOtt.reset();
+    subSoothe.reset();
+    subBusBuffer.clear();
+
+    masterLimiter.reset();
+
+    outputScopeData.fill(0.0f);
+    tempScopeBuffer.fill(0.0f);
+    scopeWriteIndex = 0;
+}
+
 void WavetableAudioProcessor::prepareToPlay(double sampleRate, int samplesPerBlock)
 {
     baseSampleRate = sampleRate;
@@ -1279,6 +1341,14 @@ void WavetableAudioProcessor::processSubBusFx(juce::AudioBuffer<float>& subBuf, 
 void WavetableAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::MidiBuffer& midiMessages)
 {
     juce::ScopedNoDenormals noDenormals; buffer.clear(); if (buffer.getNumChannels() < 2) return;
+
+    // ★ Panic ボタン要求の即時処理 (ロックフリー・オーディオスレッドで全DSP状態を完全クリア)
+    if (panicRequested.exchange(false, std::memory_order_acq_rel))
+    {
+        performPanicReset();
+        midiMessages.clear();
+        return;
+    }
 
     double currentBpm = 120.0;
     double currentPpq = 0.0;
@@ -1697,6 +1767,26 @@ void WavetableAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, juc
             if (msg.getControllerNumber() == 1) {
                 modWheelNorm.store(msg.getControllerValue() / 127.0f, std::memory_order_relaxed);
             }
+            else if (msg.isAllSoundOff()) {
+                performPanicReset();
+            }
+            else if (msg.isAllNotesOff()) {
+                if (midiNotesMutex.try_lock()) {
+                    activeMidiNotes.clear();
+                    midiNotesMutex.unlock();
+                }
+                voiceManager.allNotesOff();
+            }
+        }
+        else if (msg.isAllSoundOff()) {
+            performPanicReset();
+        }
+        else if (msg.isAllNotesOff()) {
+            if (midiNotesMutex.try_lock()) {
+                activeMidiNotes.clear();
+                midiNotesMutex.unlock();
+            }
+            voiceManager.allNotesOff();
         }
     };
 
@@ -1967,7 +2057,10 @@ void WavetableAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, juc
         masterLimiter.process(buffer);
     }
 
+    // ★ 最終出力 NaN / Inf / 異常値サニタイズ (万一の数値破綻からスピーカー・ホストを100%保護)
     for (int i = 0; i < numSamples; ++i) {
+        if (!std::isfinite(left[i]))  left[i]  = 0.0f;
+        if (!std::isfinite(right[i])) right[i] = 0.0f;
         tempScopeBuffer[(size_t)scopeWriteIndex] = (left[i] + right[i]) * 0.5f;
         scopeWriteIndex++;
         if (scopeWriteIndex >= 512) { outputScopeData = tempScopeBuffer; scopeWriteIndex = 0; }

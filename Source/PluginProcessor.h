@@ -153,8 +153,12 @@ public:
     void setUserFolders(const juce::StringArray& folders);
     juce::StringArray getUserFolders() const { return userWavetableFolders; }
 
-    void setFavorites(const juce::StringArray& favs) { favoriteWavetables = favs; }
+    void setFavorites(const juce::StringArray& favs);
     juce::StringArray getFavorites() const { return favoriteWavetables; }
+
+    // ★ Panic ボタン用: GUI スレッドからロックフリーで全音即時停止＆全DSP状態クリアを要求
+    void requestPanic() noexcept { panicRequested.store(true, std::memory_order_release); }
+    void performPanicReset() noexcept;
 
     MsegState msegStates[2];
     Mseg& getMsegEngine(int index) { return voiceManager.getMsegEngine(index); }
@@ -199,6 +203,7 @@ private:
     PolyVoiceManager voiceManager;
 
     // ★ 追加: プレビュー再生の状態 (ロックフリー、processBlock 内で消費)
+    std::atomic<bool>  panicRequested{ false };
     std::atomic<int>   previewNoteRequest{ -1 };
     std::atomic<int>   previewActiveNote{ -1 };
     std::atomic<int>   previewSamplesRemaining{ 0 };

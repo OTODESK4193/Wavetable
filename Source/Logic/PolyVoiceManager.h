@@ -119,6 +119,35 @@ public:
         return false;
     }
 
+    // ★ Panic / 全ボイス・ノートスタック・GUIライブ変調表示の完全即時リセット (オーディオスレッド専用)
+    void panicReset() noexcept {
+        noteStack.clear();
+        for (auto& v : voices) {
+            v.panicReset();
+        }
+        for (auto& m : liveDestMods) {
+            m.store(0.0f, std::memory_order_relaxed);
+        }
+        idleDestMods.fill(0.0f);
+        for (int i = 0; i < 3; ++i) {
+            liveModEnvValue[(size_t)i].store(0.0f, std::memory_order_relaxed);
+            liveModEnvStage[(size_t)i].store(0, std::memory_order_relaxed);
+        }
+        liveFltEnvA.store(0.0f, std::memory_order_relaxed);
+        liveFltEnvB.store(0.0f, std::memory_order_relaxed);
+        liveDispActive.store(false, std::memory_order_release);
+    }
+
+    // ★ MIDI CC 123 (All Notes Off) 用: 押下スタックをクリアし全アクティブボイスを自然リリースへ移行
+    void allNotesOff() noexcept {
+        noteStack.clear();
+        for (auto& v : voices) {
+            if (v.getIsActive()) {
+                v.noteOff(false);
+            }
+        }
+    }
+
     void noteOn(int noteNumber, float velocity, bool legatoEnabled) {
         // ==================================================================
         // ★ Ver2.6.2 不具合修正: レガートは「別の鍵がまだ押されている」ときだけ成立する

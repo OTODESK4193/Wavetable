@@ -1630,7 +1630,11 @@ private:
         if (!readAudioReaderMonoSafe(*reader, rawBuf)) return;
 
         const int detectedFrameSize = inferFrameSize(rawBuf.getNumSamples(), chunkFrameSize);
-        publishAndBuildMipmaps(targetSlot, std::move(rawBuf), detectedFrameSize, true);
+        // ★ Formula生成波形 ("bs_formula_temp_*" / "FormulaWavetable.wav") は数式でフレーム間位相が
+        //   数学的に定義されているため、相互相関位相整列による意図的なグレイン移動・PWMの巻き戻しを防止する
+        const juce::String fn = file.getFileName();
+        const bool isFormulaWave = fn.startsWith("bs_formula_temp_") || fn.startsWith("FormulaWavetable");
+        publishAndBuildMipmaps(targetSlot, std::move(rawBuf), detectedFrameSize, !isFormulaWave);
     }
 
     static int powerOfTwoOrder(int n) noexcept {

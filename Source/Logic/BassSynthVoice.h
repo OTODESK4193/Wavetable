@@ -407,6 +407,44 @@ public:
         for (auto& env : modEnvs) env.noteOff();
     }
 
+    // ★ Panic / 全音即時停止・DSP内部状態完全クリア (オーディオスレッド専用・RT安全)
+    void panicReset() noexcept {
+        isActive = false;
+        currentNoteNumber = -1;
+        currentVelocity = 0.0f;
+
+        stealTailL = 0.0f; stealTailR = 0.0f;
+        stealSubTailL = 0.0f; stealSubTailR = 0.0f;
+        lastVoiceOutL = 0.0f; lastVoiceOutR = 0.0f;
+        lastSubOutL = 0.0f; lastSubOutR = 0.0f;
+        stealTailActive = false;
+
+        ampEnv.reset();
+        filterEnvA.reset();
+        filterEnvB.reset();
+        for (auto& env : modEnvs) env.reset();
+
+        oscillator.resetPhase(false);
+        spectralMorph.reset();
+        spLatchA = false; spLatchB = false; spLatchC = false;
+
+        dualFilter.reset();
+        subFilter.reset();
+        shaper.reset();
+        subShaper.reset();
+
+        modSourceStates.fill(0.0f);
+        seedModStates = true;
+        lastDestMods.fill(0.0f);
+        lastFltEnvA = 0.0f;
+        lastFltEnvB = 0.0f;
+        smoothedMatAmt.fill(0.0f);
+
+        tempEnvBuffer.clear();
+        tempSubBuffer.clear();
+        tempWavetableBuffer.clear();
+    }
+
     void updateMsegStates(const MsegState& state0, const MsegState& state1) {
         msegs[0].pushNewState(state0);
         msegs[1].pushNewState(state1);

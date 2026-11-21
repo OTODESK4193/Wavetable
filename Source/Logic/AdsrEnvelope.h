@@ -47,6 +47,13 @@ public:
         }
     }
 
+    // ★ Panic / 全音即時停止用: リリースを経由せず即座に Idle (0.0f) へリセット
+    void reset() noexcept {
+        state = State::Idle;
+        currentValue = 0.0f;
+        justResetFlag = false;
+    }
+
     // オシレーターの位相リセットタイミングを通知するフラグ
     bool popJustReset() {
         bool result = justResetFlag;

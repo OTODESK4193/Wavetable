@@ -71,6 +71,7 @@ private:
     juce::TextButton prevPresetBtn   { juce::String::fromUTF8("\xe2\x97\x80") };
     juce::Label      presetNameLabel;
     juce::TextButton nextPresetBtn   { juce::String::fromUTF8("\xe2\x96\xb6") };
+    juce::TextButton panicBtn        { "PANIC" };
     juce::TextButton wtBrowseBtn     { "WT BROWSE" };
     juce::TextButton prevWaveBtn     { juce::String::fromUTF8("\xe2\x97\x80") };
     juce::TextButton nextWaveBtn     { juce::String::fromUTF8("\xe2\x96\xb6") };

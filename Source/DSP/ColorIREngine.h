@@ -835,6 +835,22 @@ public:
         smoothedIrVol = targetIrVol.load(std::memory_order_relaxed);
     }
 
+    // ★ Panic 時用: 学習済みコードや生成済みIR本体は保持したまま、残響テールとフィルター・ダイナミクス内部状態を完全クリア
+    void reset() noexcept
+    {
+        convEngineA.reset();
+        convEngineB.reset();
+        preFilterL1.reset(); preFilterL2.reset();
+        preFilterR1.reset(); preFilterR2.reset();
+        postFilterL.reset(); postFilterR.reset();
+        ott.reset();
+        soothe.reset();
+        sparkleArp.reset();
+        wetBufferA.clear();
+        wetBufferB.clear();
+        dryBuffer.clear();
+    }
+
     LearnState getLearnState() const { return state.load(); }
     void setLearnState(LearnState newState) {
         if (newState == LearnState::Learning) { std::lock_guard<std::mutex> lock(chordMutex); learnedNotes.clear(); }

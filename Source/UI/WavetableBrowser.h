@@ -2,11 +2,12 @@
 #include <JuceHeader.h>
 #include <array>
 #include <vector>
+#include <cmath>
 #include "../GUI/ColorPalette.h"
 #include "../Logic/FormulaParser.h"
 #include "../Logic/FormulaGenerator.h"
 
-// ★ 追加: 生成中の波形をミニスコープとして描画する小さなコンポーネント
+// ★ 生成中の波形をミニスコープとして描画するコンポーネント
 class MiniScope : public juce::Component
 {
 public:
@@ -45,16 +46,18 @@ public:
         for (size_t i = 0; i < samples.size(); ++i)
         {
             float x = b.getX() + b.getWidth() * (float)i / (float)(samples.size() - 1);
-            float y = b.getCentreY() - samples[i] * b.getHeight() * 0.45f;
+            float y = b.getCentreY() - juce::jlimit(-1.1f, 1.1f, samples[i]) * b.getHeight() * 0.45f;
             if (i == 0) path.startNewSubPath(x, y);
             else        path.lineTo(x, y);
         }
 
         // 4. 太めのグロー線（外側二重ストローク）
-        juce::ColourGradient glowGrad(WTColors::mint.withAlpha(0.25f), b.getX(), 0.0f,
-                                       WTColors::lavender.withAlpha(0.25f), b.getRight(), 0.0f, false);
+        juce::ColourGradient glowGrad(WTColors::mint.withAlpha(0.22f), b.getX(), 0.0f,
+                                      WTColors::lavender.withAlpha(0.22f), b.getRight(), 0.0f, false);
         g.setGradientFill(glowGrad);
-        // メイン波形線 (鮮やか)
+        g.strokePath(path, juce::PathStrokeType(4.5f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+
+        // 5. メイン波形線 (鮮やか)
         juce::ColourGradient grad(WTColors::mint, b.getX(), 0.0f, WTColors::lavender, b.getRight(), 0.0f, false);
         g.setGradientFill(grad);
         g.strokePath(path, juce::PathStrokeType(2.0f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
@@ -64,8 +67,7 @@ private:
     std::vector<float> samples;
 };
 
-// ★ 追加: STOCK ボタン用。左クリックは通常の TextButton と同じ（保存）、
-//   右クリックだけ別のコールバック（削除）に振り分ける。
+// ★ STOCK ボタン用。左クリックは保存、右クリックはスロット消去
 class StockButton : public juce::TextButton
 {
 public:
@@ -73,7 +75,7 @@ public:
 
     void mouseDown(const juce::MouseEvent& e) override
     {
-        if (e.mods.isPopupMenu()) // 右クリック（Mac の Ctrl+クリックも含む）
+        if (e.mods.isPopupMenu())
         {
             if (onRightClick) onRightClick();
             return;
@@ -96,12 +98,11 @@ private:
     float globalGenerationMax = 0.0f;
     std::vector<float> frameMaxes;
     bool shouldUpdateSynthOnComplete = false;
+    bool pendingPreviewRegenerate = false;
 
 public:
-
     FormulaPanel()
     {
-        // ★ 数式ジェネレーターUI (index.html のロジック移植)。トグルは廃止し、常にジェネレーターとして動作する。
         addAndMakeVisible(categoryBox);
         addAndMakeVisible(waveBox);
         addAndMakeVisible(waveDescLabel);
@@ -117,7 +118,7 @@ public:
         categoryBox.setSelectedItemIndex(0, juce::dontSendNotification);
         categoryBox.onChange = [this] { rebuildWaveList(); };
 
-        waveBox.onChange = [this] { stockMorphActive = false; updateWaveDesc(); regenerateFormula(); };
+        waveBox.onChange = [this] { stockMorphActive = false; syncSerumModeFromSelectedWave(); updateWaveDesc(); regenerateFormula(); };
 
         for (int i = 0; i < FormulaGen::SLOT_COUNT; ++i)
         {
@@ -157,20 +158,39 @@ public:
         formulaEditor.setColour(juce::TextEditor::textColourId, WTColors::text);
         formulaEditor.setColour(juce::TextEditor::outlineColourId, WTColors::panelLine);
         formulaEditor.setColour(juce::TextEditor::focusedOutlineColourId, WTColors::mint);
-        formulaEditor.setTextToShowWhenEmpty("Formula will appear here...", WTColors::textDim);
+        formulaEditor.setTextToShowWhenEmpty("Enter Native or Serum formula (x, w, y, z, q, rint, sum, etc.)...", WTColors::textDim);
 
-        // ★ 追加: 数式エリア左上の再計算ボタン。数式テキストを手動編集した後に押すと
-        //   ミニスコープ（プレビュー波形）だけをその場で軽量に再計算する。
-        //   実際にシンセへ反映するのは引き続き「Update Wavetable」ボタンの役目。
         addAndMakeVisible(recalcBtn);
         recalcBtn.setButtonText(juce::String::fromUTF8("\xE2\x9F\xB3 Recalc"));
         recalcBtn.setColour(juce::TextButton::buttonColourId, WTColors::knobTrack);
         recalcBtn.setTooltip("Manually edited the formula text? Click to re-evaluate the preview.");
         recalcBtn.onClick = [this] { recalculateFromEditorText(); };
 
+        // ★ Serum Formula 互換モードトグルボタン (自動検出とも連動)
+        addAndMakeVisible(serumModeBtn);
+        serumModeBtn.setButtonText("SERUM [x:-1..1]");
+        serumModeBtn.setClickingTogglesState(true);
+        serumModeBtn.setColour(juce::TextButton::buttonColourId, WTColors::knobTrack);
+        serumModeBtn.setColour(juce::TextButton::buttonOnColourId, WTColors::babyBlue.withMultipliedBrightness(0.6f));
+        serumModeBtn.setTooltip("Xfer Serum Formula Mode: x in [-1..1], w in [0..1], z in [0..1], y in [-1..1], q = FFT harmonics 1..512.");
+        serumModeBtn.onClick = [this]
+        {
+            refreshMiniScopeFromPosition();
+            if (previewSoundBtn.getToggleState())
+            {
+                if (!isGenerating) generateWavetable(false);
+                else pendingPreviewRegenerate = true;
+            }
+        };
+
+        addAndMakeVisible(formulaModeBadge);
+        formulaModeBadge.setColour(juce::Label::textColourId, WTColors::textDim);
+        formulaModeBadge.setFont(11.0f);
+        formulaModeBadge.setJustificationType(juce::Justification::centredRight);
+
         addAndMakeVisible(generateBtn);
         generateBtn.setColour(juce::TextButton::buttonColourId, WTColors::mint.withMultipliedBrightness(0.45f));
-        generateBtn.onClick = [this] { generateWavetable(); };
+        generateBtn.onClick = [this] { generateWavetable(true); };
 
         addAndMakeVisible(saveBtn);
         saveBtn.setColour(juce::TextButton::buttonColourId, WTColors::knobTrack);
@@ -179,18 +199,17 @@ public:
 
         addAndMakeVisible(previewSoundBtn);
         previewSoundBtn.setButtonText(juce::String::fromUTF8("\xE2\x8C\xA8 Preview Mode (Off)"));
-        previewSoundBtn.setClickingTogglesState(true); // ★ 点灯（トグル）式ボタンにする！
+        previewSoundBtn.setClickingTogglesState(true);
         previewSoundBtn.setColour(juce::TextButton::buttonColourId, WTColors::knobTrack);
-        previewSoundBtn.setColour(juce::TextButton::buttonOnColourId, WTColors::mint.withMultipliedBrightness(0.65f)); // ★ ON時に明るいミント色で点灯！
+        previewSoundBtn.setColour(juce::TextButton::buttonOnColourId, WTColors::mint.withMultipliedBrightness(0.65f));
         previewSoundBtn.setTooltip("Toggle Preview Mode: When ON, play keyboard notes to test formula sound without modifying synth oscillator waveform.");
         previewSoundBtn.onClick = [this]
         {
             bool isOn = previewSoundBtn.getToggleState();
-            previewSoundBtn.setButtonText(isOn ? juce::String::fromUTF8("\xE2\x8C\xA8 Preview Mode (ON)") 
+            previewSoundBtn.setButtonText(isOn ? juce::String::fromUTF8("\xE2\x8C\xA8 Preview Mode (ON)")
                                               : juce::String::fromUTF8("\xE2\x8C\xA8 Preview Mode (Off)"));
             if (isOn)
             {
-                // 勝手に音は鳴らさず、試聴波形を生成して鍵盤受け取り状態にする
                 generateWavetable(false);
             }
             else
@@ -212,16 +231,15 @@ public:
         progressBar.setColour(juce::ProgressBar::backgroundColourId, WTColors::bg.darker(0.2f));
         progressBar.setVisible(false);
 
-        // ★ 追加: Positionスライダー（ミニスコープのY値を手動制御）
         addAndMakeVisible(positionSlider);
         positionSlider.setSliderStyle(juce::Slider::LinearHorizontal);
         positionSlider.setTextBoxStyle(juce::Slider::NoTextBox, true, 0, 0);
         positionSlider.setRange(0.0, 1.0, 0.01);
         positionSlider.setValue(0.0, juce::dontSendNotification);
         positionSlider.setColour(juce::Slider::trackColourId, WTColors::lavender);
-        positionSlider.setTooltip("WT Position (Y) for preview");
-        positionSlider.onValueChange = [this] { 
-            refreshMiniScopeFromPosition(); 
+        positionSlider.setTooltip("WT Position (Y / Z) for preview");
+        positionSlider.onValueChange = [this] {
+            refreshMiniScopeFromPosition();
             if (onPositionScrubbed) onPositionScrubbed(positionSlider.getValue());
         };
 
@@ -231,30 +249,27 @@ public:
         positionLabel.setText("POS", juce::dontSendNotification);
         positionLabel.setJustificationType(juce::Justification::centredRight);
 
-        // ★ 追加: LFOボタン（ONの間 Position を自動往復）
         addAndMakeVisible(lfoBtn);
         lfoBtn.setButtonText("LFO");
         lfoBtn.setColour(juce::TextButton::buttonColourId, WTColors::knobTrack);
         lfoBtn.setColour(juce::TextButton::buttonOnColourId, WTColors::lavender.withMultipliedBrightness(0.6f));
         lfoBtn.setClickingTogglesState(true);
-        lfoBtn.setTooltip("Auto-sweep Position (Y)");
+        lfoBtn.setTooltip("Auto-sweep Position (Y / Z)");
         lfoBtn.onClick = [this]
         {
             if (lfoBtn.getToggleState())
             {
                 lfoPhase = 0.0;
-                startTimerHz(30);
+                if (!isGenerating)
+                    startTimerHz(30);
             }
             else
             {
-                stopTimer();
+                if (!isGenerating)
+                    stopTimer();
             }
         };
 
-        // ★ 追加: Mod スロット下の余白に STOCK / MORPH セクションを配置。
-        //   STOCK 1/2/3 ボタンで「現在の数式 × 現在の Pos」の1サイクル波形を保存し、
-        //   Morph タイプを選んで Apply すると Stock1 -> 2 -> 3 と滑らかに変化する
-        //   256フレームの新しいウェーブテーブルを生成してメイン波形に反映する。
         addAndMakeVisible(stockSectionLabel);
         stockSectionLabel.setColour(juce::Label::textColourId, WTColors::textDim);
         stockSectionLabel.setFont(11.0f);
@@ -282,7 +297,7 @@ public:
         addAndMakeVisible(applyMorphBtn);
         applyMorphBtn.setButtonText("Apply Stock Morph");
         applyMorphBtn.setColour(juce::TextButton::buttonColourId, WTColors::lavender.withMultipliedBrightness(0.5f));
-        applyMorphBtn.setTooltip("Build a 256-frame wavetable that morphs Stock 1 -> 2 -> 3 and load it into the synth.");
+        applyMorphBtn.setTooltip("Build a 256-frame wavetable that morphs Stock 1 -> 2 -> 3 and preview it.");
         applyMorphBtn.onClick = [this] { generateStockMorphWavetable(); };
 
         rebuildWaveList();
@@ -291,6 +306,31 @@ public:
     ~FormulaPanel() override
     {
         stopTimer();
+    }
+
+    void deactivatePreviewMode()
+    {
+        if (previewSoundBtn.getToggleState())
+        {
+            previewSoundBtn.setToggleState(false, juce::dontSendNotification);
+            previewSoundBtn.setButtonText(juce::String::fromUTF8("\xE2\x8C\xA8 Preview Mode (Off)"));
+            if (onPreviewModeToggled)
+                onPreviewModeToggled(false, tempFile);
+        }
+    }
+
+    bool isCurrentWaveSerumPreset() const
+    {
+        int catIdx = juce::jmax(0, categoryBox.getSelectedItemIndex());
+        int waveIdx = juce::jmax(0, waveBox.getSelectedItemIndex());
+        auto& cats = FormulaGen::waveDb();
+        if (catIdx >= (int)cats.size() || waveIdx >= (int)cats[(size_t)catIdx].waves.size()) return false;
+        return cats[(size_t)catIdx].isSerumCategory || cats[(size_t)catIdx].waves[(size_t)waveIdx].isSerum;
+    }
+
+    void syncSerumModeFromSelectedWave()
+    {
+        serumModeBtn.setToggleState(isCurrentWaveSerumPreset(), juce::dontSendNotification);
     }
 
     void rebuildWaveList()
@@ -302,7 +342,8 @@ public:
         for (auto& w : cats[(size_t)catIdx].waves)
             waveBox.addItem(w.name, waveBox.getNumItems() + 1);
         waveBox.setSelectedItemIndex(0, juce::dontSendNotification);
-        stockMorphActive = false; // ★ カテゴリ/波形を選び直したら Stock Morph プレビューは解除
+        stockMorphActive = false;
+        syncSerumModeFromSelectedWave();
         updateWaveDesc();
         regenerateFormula();
     }
@@ -332,7 +373,6 @@ public:
         refreshModPreview();
     }
 
-    // ★ 追加: 現在の3つの Mod スロットの状態をまとめて取り出す
     void collectModSlotState(std::array<int, FormulaGen::SLOT_COUNT>& modType,
                               std::array<double, FormulaGen::SLOT_COUNT>& amt01,
                               std::array<FormulaGen::LinkMode, FormulaGen::SLOT_COUNT>& linkMode)
@@ -346,20 +386,23 @@ public:
         }
     }
 
-    // ★ 追加: Mod スロットが変更されたときの分岐口。
-    //   Stock Morph プレビュー中はミニスコープだけを Stock Morph 用の経路で更新し、
-    //   通常時は今まで通り数式ベースの regenerateFormula() を呼ぶ。
     void refreshModPreview()
     {
         if (stockMorphActive)
+        {
             refreshMiniScopeFromPosition();
+            if (previewSoundBtn.getToggleState())
+            {
+                if (!isGenerating) generateWavetable(false);
+                else pendingPreviewRegenerate = true;
+            }
+        }
         else
+        {
             regenerateFormula();
+        }
     }
 
-    // ★ 数式ジェネレーターの再計算 (index.html の generate() 相当)。
-    //   数式テキストとミニスコープはその場で軽量に更新するだけで、
-    //   実際にシンセ本体へロードするのは「Update Wavetable」ボタンを押したときのみ。
     void regenerateFormula()
     {
         int catIdx = juce::jmax(0, categoryBox.getSelectedItemIndex());
@@ -367,25 +410,27 @@ public:
         auto& cats = FormulaGen::waveDb();
         if (catIdx >= (int)cats.size() || waveIdx >= (int)cats[(size_t)catIdx].waves.size()) return;
         juce::String baseFormula = cats[(size_t)catIdx].waves[(size_t)waveIdx].formula;
+        const bool isSerum = isCurrentWaveSerumPreset();
 
         std::array<int, FormulaGen::SLOT_COUNT> modType{};
         std::array<double, FormulaGen::SLOT_COUNT> amt01{};
         std::array<FormulaGen::LinkMode, FormulaGen::SLOT_COUNT> linkMode{};
         collectModSlotState(modType, amt01, linkMode);
 
-        juce::String result = FormulaGen::generate(baseFormula, modType, amt01, linkMode);
+        juce::String result = FormulaGen::generate(baseFormula, modType, amt01, linkMode, isSerum);
         currentFormulaText = result;
         formulaEditor.setText(result, juce::dontSendNotification);
         refreshMiniScopeFromPosition();
 
-        if (previewSoundBtn.getToggleState() && !isGenerating)
+        if (previewSoundBtn.getToggleState())
         {
-            generateWavetable(false);
+            if (!isGenerating)
+                generateWavetable(false);
+            else
+                pendingPreviewRegenerate = true;
         }
     }
 
-    // ★ 追加: 数式エリアの再計算ボタン用。エディタ内のテキストをマニュアルで
-    //   数字などを書き換えた後に押すと、その内容をそのまま検証してミニスコープに反映する。
     void recalculateFromEditorText()
     {
         juce::String formulaText = formulaEditor.getText().trim();
@@ -396,11 +441,30 @@ public:
             return;
         }
 
+        // Stock Morph コメント行のまま Recalc が押された場合は Stock Morph プレビューを更新
+        if (stockMorphActive && formulaText.startsWith("// Stock Morph"))
+        {
+            refreshMiniScopeFromPosition();
+            statusLabel.setColour(juce::Label::textColourId, WTColors::mint);
+            statusLabel.setText("Recalculated Stock Morph preview.", juce::dontSendNotification);
+            if (previewSoundBtn.getToggleState())
+            {
+                if (!isGenerating) generateWavetable(false);
+                else pendingPreviewRegenerate = true;
+            }
+            return;
+        }
+
+        stockMorphActive = false;
+
         FormulaParser testParser;
+        testParser.setSerumMode(serumModeBtn.getToggleState());
         if (!testParser.setFormula(formulaText.toStdString()))
         {
+            std::string err;
+            testParser.validate(err);
             statusLabel.setColour(juce::Label::textColourId, juce::Colours::red);
-            statusLabel.setText("Invalid formula string!", juce::dontSendNotification);
+            statusLabel.setText("Parser Error: " + juce::String(err), juce::dontSendNotification);
             return;
         }
 
@@ -412,18 +476,86 @@ public:
             return;
         }
 
+        if (testParser.isAutoDetectedSerum() && !serumModeBtn.getToggleState())
+            serumModeBtn.setToggleState(true, juce::dontSendNotification);
+
         currentFormulaText = formulaText;
         refreshMiniScopeFromPosition();
 
         statusLabel.setColour(juce::Label::textColourId, WTColors::mint);
-        statusLabel.setText("Recalculated preview from edited formula.", juce::dontSendNotification);
+        statusLabel.setText(testParser.usesSpectralQ()
+                                ? "Recalculated preview (Serum Spectral FFT Mode: q = 1..512)."
+                                : (serumModeBtn.getToggleState()
+                                    ? "Recalculated preview (Serum Time-Domain Mode: x in -1..1)."
+                                    : "Recalculated preview from edited formula."),
+                            juce::dontSendNotification);
 
-        if (previewSoundBtn.getToggleState() && !isGenerating)
-            generateWavetable(false);
+        if (previewSoundBtn.getToggleState())
+        {
+            if (!isGenerating) generateWavetable(false);
+            else pendingPreviewRegenerate = true;
+        }
     }
 
-    // ★ 追加: STOCK ボタン用。現在の数式テキスト × 現在の Pos で1サイクル波形(2048点)を
-    //   評価して Stock スロットに保存する。
+    // ★ 高品質1フレーム波形評価 (Time-Domain 2xオーバーサンプリング帯域制限 & Spectral FFT q=1..512 対応)
+    void evaluateFormulaFrame2048(const FormulaParser& parser, int frameIdx, int numFrames, float* out2048)
+    {
+        const double yVal = (numFrames <= 1) ? 0.0 : (double)frameIdx / (double)(numFrames - 1);
+
+        if (parser.usesSpectralQ())
+        {
+            // ★ Serum Spectral FFT 加算合成モード (q = 1 .. 512)
+            std::array<float, kFrameSize * 2> spec{};
+            for (int q = 1; q <= 512; ++q)
+            {
+                double amp = parser.evaluateSpectral(q, yVal, frameIdx);
+                if (!std::isfinite(amp)) amp = 0.0;
+                amp = std::clamp(amp, -16.0, 16.0);
+                // JUCE Real-Only IFFT: Im[k] = -amp -> +amp * sin(2*pi*k*i/N)
+                spec[(size_t)(2 * q)]     = 0.0f;
+                spec[(size_t)(2 * q + 1)] = -(float)amp;
+            }
+            morphFFT.performRealOnlyInverseTransform(spec.data());
+            for (int i = 0; i < kFrameSize; ++i)
+                out2048[i] = std::isfinite(spec[(size_t)i]) ? spec[(size_t)i] : 0.0f;
+            return;
+        }
+
+        // ★ Time-Domain 2x オーバーサンプリング (4096点) + FFT アンチエイリアス・バンドリミット (2048点へ変換)
+        std::array<float, kOversampledSize * 2> osBuf{};
+        for (int i = 0; i < kOversampledSize; ++i)
+        {
+            const double xNorm = (double)i / (double)kOversampledSize;
+            double v = parser.evaluate(xNorm, yVal, 0.0, frameIdx);
+            if (!std::isfinite(v)) v = 0.0;
+            if (std::abs(v) > 16.0) v = (v > 0.0 ? 16.0 : -16.0);
+            osBuf[(size_t)i] = (float)v;
+        }
+
+        oversampleFFT.performRealOnlyForwardTransform(osBuf.data(), true);
+
+        std::array<float, kFrameSize * 2> ws2048{};
+        constexpr int kMaxHarm = kFrameSize / 2; // 1024 (k = 1..1023)
+        constexpr int kTaperStart = 960;
+        constexpr float kScale = (float)kFrameSize / (float)kOversampledSize; // 0.5f
+
+        for (int k = 1; k < kMaxHarm; ++k)
+        {
+            float weight = kScale;
+            if (k >= kTaperStart)
+            {
+                const float u = (float)(k - kTaperStart) / (float)(kMaxHarm - kTaperStart);
+                weight *= 0.5f * (1.0f + std::cos(u * juce::MathConstants<float>::pi));
+            }
+            ws2048[(size_t)(2 * k)]     = osBuf[(size_t)(2 * k)]     * weight;
+            ws2048[(size_t)(2 * k + 1)] = osBuf[(size_t)(2 * k + 1)] * weight;
+        }
+
+        morphFFT.performRealOnlyInverseTransform(ws2048.data());
+        for (int i = 0; i < kFrameSize; ++i)
+            out2048[i] = std::isfinite(ws2048[(size_t)i]) ? ws2048[(size_t)i] : 0.0f;
+    }
+
     void captureStock(int idx)
     {
         if (idx < 0 || idx >= kStockCount) return;
@@ -431,7 +563,7 @@ public:
         if (stockMorphActive)
         {
             statusLabel.setColour(juce::Label::textColourId, juce::Colours::red);
-            statusLabel.setText("Pick a wave from the category list first (the formula box currently shows a Stock Morph summary, not a real formula).", juce::dontSendNotification);
+            statusLabel.setText("Pick a wave from the category list first (the formula box currently shows a Stock Morph summary).", juce::dontSendNotification);
             return;
         }
 
@@ -445,10 +577,13 @@ public:
         }
 
         FormulaParser parser;
+        parser.setSerumMode(serumModeBtn.getToggleState());
         if (!parser.setFormula(formulaText.toStdString()))
         {
+            std::string err;
+            parser.validate(err);
             statusLabel.setColour(juce::Label::textColourId, juce::Colours::red);
-            statusLabel.setText("Invalid formula string!", juce::dontSendNotification);
+            statusLabel.setText("Parser Error: " + juce::String(err), juce::dontSendNotification);
             return;
         }
         std::string err;
@@ -460,16 +595,21 @@ public:
         }
 
         double yVal = positionSlider.getValue();
-        std::vector<float> wave((size_t)kFrameSize);
+        int frameIdx = juce::jlimit(0, 255, (int)std::round(yVal * 255.0));
+        std::vector<float> wave((size_t)kFrameSize, 0.0f);
+        evaluateFormulaFrame2048(parser, frameIdx, 256, wave.data());
+
+        // ★ DCオフセット除去 + ピーク正規化
+        double dcSum = 0.0;
+        for (int i = 0; i < kFrameSize; ++i) dcSum += (double)wave[(size_t)i];
+        const float dc = (float)(dcSum / (double)kFrameSize);
         float maxAbs = 0.0f;
         for (int i = 0; i < kFrameSize; ++i)
         {
-            double xVal = (double)i / (double)kFrameSize;
-            double v = parser.evaluate(xVal, yVal);
-            if (std::isnan(v) || !std::isfinite(v)) v = 0.0;
-            wave[(size_t)i] = (float)v;
-            maxAbs = juce::jmax(maxAbs, std::abs((float)v));
+            wave[(size_t)i] -= dc;
+            maxAbs = juce::jmax(maxAbs, std::abs(wave[(size_t)i]));
         }
+
         if (maxAbs > 0.00001f)
             for (auto& v : wave) v = juce::jlimit(-1.0f, 1.0f, (v / maxAbs) * 0.95f);
         else
@@ -489,7 +629,6 @@ public:
         statusLabel.setText("Stock " + juce::String(idx + 1) + " captured @ Pos=" + juce::String(yVal, 2), juce::dontSendNotification);
     }
 
-    // ★ 追加: STOCK ボタンの右クリック用。保存済みの波形を消して空スロットに戻す。
     void clearStock(int idx)
     {
         if (idx < 0 || idx >= kStockCount) return;
@@ -514,7 +653,6 @@ public:
         statusLabel.setText("Stock " + juce::String(idx + 1) + " cleared.", juce::dontSendNotification);
     }
 
-    // ★ 追加: 2つの1サイクル波形 A/B を選択した Morph タイプで t (0..1) 分だけ混ぜる
     void morphFrame(const float* A, const float* B, float t, int morphType, float* out, int N)
     {
         t = juce::jlimit(0.0f, 1.0f, t);
@@ -534,10 +672,8 @@ public:
         }
     }
 
-    // ★ 追加: FFT で倍音（振幅）を滑らかに補間する Spectral Morph。
-    //   位相は A/B を線形合成した複素ベクトルの向きを使い、その大きさだけを
-    //   補間後の振幅に合わせて正規化する（振幅カーブは正しく守りつつ位相破綻を避ける）。
-    //   FFT の実数専用パッキング規約は WavetableOscillator.h の帯域制限処理と同じもの。
+    // ★ FFT で倍音（振幅＋極座標最短アーク位相回転）を滑らかに補間する Spectral Morph
+    //   逆相倍音でも t=0.5 で180°不連続反転を起こさず、単位円上を滑らかに回転補間する。
     void spectralMorphFrame(const float* A, const float* B, float t, float* out, int N)
     {
         jassert(N == kFrameSize);
@@ -547,60 +683,56 @@ public:
         morphFFT.performRealOnlyForwardTransform(wsA.data(), true);
         morphFFT.performRealOnlyForwardTransform(wsB.data(), true);
 
-        // ★ Phase 1: DC (k=0: [0,1]) と Nyquist (k=1024: [2048,2049]) を正しく除去
         wsOut[0] = 0.0f;
         wsOut[1] = 0.0f;
         constexpr int nBins = kFrameSize / 2; // 1024
+        constexpr float kPiF = juce::MathConstants<float>::pi;
+        constexpr float kTwoPiF = juce::MathConstants<float>::twoPi;
 
         for (int k = 1; k < nBins; ++k)
         {
-            float reA = wsA[(size_t)(2 * k)], imA = wsA[(size_t)(2 * k + 1)];
-            float reB = wsB[(size_t)(2 * k)], imB = wsB[(size_t)(2 * k + 1)];
-            float magA = std::sqrt(reA * reA + imA * imA);
-            float magB = std::sqrt(reB * reB + imB * imB);
-            float newMag = magA * (1.0f - t) + magB * t;
-
-            float dirRe = reA * (1.0f - t) + reB * t;
-            float dirIm = imA * (1.0f - t) + imB * t;
-            float dirMag = std::sqrt(dirRe * dirRe + dirIm * dirIm);
+            const float reA = wsA[(size_t)(2 * k)], imA = wsA[(size_t)(2 * k + 1)];
+            const float reB = wsB[(size_t)(2 * k)], imB = wsB[(size_t)(2 * k + 1)];
+            const float magA = std::sqrt(reA * reA + imA * imA);
+            const float magB = std::sqrt(reB * reB + imB * imB);
+            const float newMag = magA * (1.0f - t) + magB * t;
 
             float outRe = 0.0f, outIm = 0.0f;
-            if (dirMag > 1.0e-9f)
+            if (newMag > 1.0e-9f)
             {
-                float scale = newMag / dirMag;
-                outRe = dirRe * scale;
-                outIm = dirIm * scale;
-            }
-            else if (newMag > 1.0e-9f)
-            {
-                // 厳密に逆相で打ち消し合った場合は A/B の優勢側位相を引き継いで倍音消失を防止
-                const bool useA = (magA >= magB);
-                const float refRe = useA ? reA : reB;
-                const float refIm = useA ? imA : imB;
-                const float refMag = useA ? magA : magB;
-                if (refMag > 1.0e-9f)
+                if (magA > 1.0e-7f && magB > 1.0e-7f)
                 {
-                    const float scale = newMag / refMag;
-                    outRe = refRe * scale;
-                    outIm = refIm * scale;
+                    const float phA = std::atan2(imA, reA);
+                    const float phB = std::atan2(imB, reB);
+                    float dPh = phB - phA;
+                    dPh -= kTwoPiF * std::floor((dPh + kPiF) / kTwoPiF);
+                    const float ph = phA + t * dPh;
+                    outRe = newMag * std::cos(ph);
+                    outIm = newMag * std::sin(ph);
+                }
+                else if (magA > 1.0e-7f)
+                {
+                    const float scale = newMag / magA;
+                    outRe = reA * scale;
+                    outIm = imA * scale;
+                }
+                else if (magB > 1.0e-7f)
+                {
+                    const float scale = newMag / magB;
+                    outRe = reB * scale;
+                    outIm = imB * scale;
                 }
             }
-            wsOut[(size_t)(2 * k)] = outRe;
+            wsOut[(size_t)(2 * k)]     = outRe;
             wsOut[(size_t)(2 * k + 1)] = outIm;
         }
-        wsOut[(size_t)(2 * nBins)]     = 0.0f; // Nyquist (JUCE Real-Only FFT 正位置 [2048, 2049])
+        wsOut[(size_t)(2 * nBins)]     = 0.0f;
         wsOut[(size_t)(2 * nBins + 1)] = 0.0f;
 
         morphFFT.performRealOnlyInverseTransform(wsOut.data());
         for (int i = 0; i < N; ++i) out[i] = wsOut[(size_t)i];
     }
 
-    // ★ 修正: Apply Stock Morph ボタン用。Stock1/2/3 のうち埋まっているものを使って
-    //   256フレームぶんの「Mod適用前」の純粋な Morph 結果を stockMorphBaseBuffer に作る。
-    //   3つとも埋まっていれば 前半:1->2 / 後半:2->3、2つだけならその2つで全体を morph する。
-    //   ★ シンセ本体へは反映しない。数式波形描画エリア（数式テキスト欄 + ミニスコープ）に
-    //   結果を表示するだけにして、その後 Mod スライダーで自由に変形できるようにする。
-    //   実際にシンセへ載せるのは、これまで通り「Update Wavetable」ボタンを押したとき。
     void generateStockMorphWavetable()
     {
         if (isGenerating)
@@ -662,10 +794,14 @@ public:
 
             morphFrame(A, B, t, morphType, tmpFrame.data(), frameSize);
 
+            double dcSum = 0.0;
+            for (int i = 0; i < frameSize; ++i) dcSum += (double)tmpFrame[(size_t)i];
+            const float dc = (float)(dcSum / (double)frameSize);
+
             float fMax = 0.0f;
             for (int i = 0; i < frameSize; ++i)
             {
-                float v = tmpFrame[(size_t)i];
+                float v = tmpFrame[(size_t)i] - dc;
                 writePtr[f * frameSize + i] = v;
                 fMax = std::max(fMax, std::abs(v));
             }
@@ -685,13 +821,12 @@ public:
                 float fMax = frameMaxesLocal[(size_t)f];
                 auto* fPtr = writePtr + f * frameSize;
                 if (fMax < 0.00001f) { std::fill(fPtr, fPtr + frameSize, 0.0f); continue; }
-                float localGain = 0.95f / fMax;
+                float localGain = std::min(0.95f / fMax, globalGain * 4.0f);
                 float blendedGain = std::min(localGain, globalGain * 0.5f + localGain * 0.5f);
                 for (int i = 0; i < frameSize; ++i) fPtr[i] *= blendedGain;
             }
         }
 
-        // ★ シンセへは載せず、プレビュー（数式テキスト欄 + ミニスコープ）だけを更新する
         stockMorphActive = true;
 
         juce::String desc = "// Stock Morph (" + morphTypeBox.getText() + ")\n";
@@ -709,10 +844,31 @@ public:
 
         statusLabel.setColour(juce::Label::textColourId, WTColors::mint);
         statusLabel.setText("Stock Morph ready in preview. Adjust MOD, then click \"Update Wavetable\" to apply it to the synth.", juce::dontSendNotification);
+
+        if (previewSoundBtn.getToggleState())
+        {
+            if (!isGenerating) generateWavetable(false);
+            else pendingPreviewRegenerate = true;
+        }
     }
 
-    // ★ 修正: Positionスライダーの現在値でミニスコープを更新する。
-    //   Stock Morph プレビュー中は数式パーサーではなく Stock Morph 用の経路を使う。
+    static inline float samplePeriodicHermite(const float* framePtr, int frameSize, double normPos01) noexcept
+    {
+        normPos01 -= std::floor(normPos01);
+        const double posF = normPos01 * (double)frameSize;
+        const int p1 = ((int)posF) & (frameSize - 1);
+        const float frac = (float)(posF - std::floor(posF));
+        const int p0 = (p1 - 1 + frameSize) & (frameSize - 1);
+        const int p2 = (p1 + 1) & (frameSize - 1);
+        const int p3 = (p1 + 2) & (frameSize - 1);
+        const float y0 = framePtr[p0], y1 = framePtr[p1], y2 = framePtr[p2], y3 = framePtr[p3];
+        const float c0 = y1;
+        const float c1 = 0.5f * (y2 - y0);
+        const float c2 = y0 - 2.5f * y1 + 2.0f * y2 - 0.5f * y3;
+        const float c3 = 0.5f * (y3 - y0) + 1.5f * (y1 - y2);
+        return ((c3 * frac + c2) * frac + c1) * frac + c0;
+    }
+
     void refreshMiniScopeFromPosition()
     {
         double yVal = positionSlider.getValue();
@@ -722,8 +878,6 @@ public:
             updateMiniScope(currentFormulaText, yVal);
     }
 
-    // ★ 追加: Stock Morph プレビュー用。stockMorphBaseBuffer から該当フレームを読み出し、
-    //   現在の Mod スロット設定（buildModPipeline）を通してミニスコープに表示する。
     void updateMiniScopeFromStockMorph(double yVal)
     {
         if (stockMorphBaseBuffer.getNumSamples() < kFrameSize)
@@ -731,6 +885,8 @@ public:
             miniScope.setSamples({});
             return;
         }
+
+        formulaModeBadge.setText("Mode: Stock Morph + MOD", juce::dontSendNotification);
 
         std::array<int, FormulaGen::SLOT_COUNT> modType{};
         std::array<double, FormulaGen::SLOT_COUNT> amt01{};
@@ -748,27 +904,29 @@ public:
         int frameIdx = juce::jlimit(0, numFrames - 1, (int)std::round(yVal * (numFrames - 1)));
         const float* framePtr = stockMorphBaseBuffer.getReadPointer(0) + (size_t)frameIdx * (size_t)kFrameSize;
 
-        constexpr int N = 128;
+        constexpr int N = 256;
         std::vector<float> preview((size_t)N);
-        float maxAbs = 0.0f;
+        double dcSum = 0.0;
         for (int i = 0; i < N; ++i)
         {
             double xVal = (double)i / (double)N;
-
             double xRead = xReadParser.evaluate(xVal, yVal);
-            xRead -= std::floor(xRead); // 0..1 にラップ
-            double posF = xRead * (double)kFrameSize;
-            int p0 = juce::jlimit(0, kFrameSize - 1, (int)posF);
-            double frac = posF - (double)p0;
-            int p1 = (p0 + 1) % kFrameSize;
-            double v = (double)framePtr[p0] * (1.0 - frac) + (double)framePtr[p1] * frac;
+            double v = (double)samplePeriodicHermite(framePtr, kFrameSize, xRead);
 
             for (auto& pp : postParsers)
-                v = pp.evaluate(xVal, yVal, v);
+                v = pp.evaluate(xVal, yVal, v, frameIdx);
 
             if (std::isnan(v) || !std::isfinite(v)) v = 0.0;
             preview[(size_t)i] = (float)v;
-            maxAbs = juce::jmax(maxAbs, std::abs((float)v));
+            dcSum += v;
+        }
+
+        const float dc = (float)(dcSum / (double)N);
+        float maxAbs = 0.0f;
+        for (int i = 0; i < N; ++i)
+        {
+            preview[(size_t)i] -= dc;
+            maxAbs = juce::jmax(maxAbs, std::abs(preview[(size_t)i]));
         }
 
         if (maxAbs < 0.00001f)
@@ -779,10 +937,10 @@ public:
         miniScope.setSamples(std::move(preview));
     }
 
-    // ★ 追加: フル生成 (64x2048) はせず、1フレーム分だけ軽量に評価してミニスコープへ表示する
     void updateMiniScope(const juce::String& formulaText, double yVal)
     {
         FormulaParser parser;
+        parser.setSerumMode(serumModeBtn.getToggleState());
         if (!parser.setFormula(formulaText.toStdString()))
         {
             miniScope.setSamples({});
@@ -791,30 +949,56 @@ public:
         std::string err;
         if (!parser.validate(err))
         {
-        miniScope.setSamples({});
+            miniScope.setSamples({});
             return;
         }
 
-        constexpr int N = 128;
-        std::vector<float> preview((size_t)N);
-        float maxAbs = 0.0f;
-        for (int i = 0; i < N; ++i)
-        {
-            double xVal = (double)i / (double)N;
-            double v = parser.evaluate(xVal, yVal);
-            if (std::isnan(v) || !std::isfinite(v)) v = 0.0;
-            preview[(size_t)i] = (float)v;
-            maxAbs = juce::jmax(maxAbs, std::abs((float)v));
-        }
+        if (parser.usesSpectralQ())
+            formulaModeBadge.setText("Engine: Serum Spectral FFT (512 bins) | 2x Anti-Aliased", juce::dontSendNotification);
+        else if (parser.isSerumMode() || parser.isAutoDetectedSerum())
+            formulaModeBadge.setText("Engine: Serum Time-Domain (x:-1..1, z:0..1) | 2x AA", juce::dontSendNotification);
+        else
+            formulaModeBadge.setText("Engine: Native Time-Domain (x:0..1, y:0..1) | 2x AA", juce::dontSendNotification);
 
-        if (maxAbs < 0.00001f)
+        constexpr int N = 256;
+        std::vector<float> preview((size_t)N);
+        const int frameIdx = juce::jlimit(0, 255, (int)std::round(yVal * 255.0));
+
+        if (parser.usesSpectralQ())
         {
-            std::fill(preview.begin(), preview.end(), 0.0f);
+            std::array<float, kFrameSize> fullFrame{};
+            evaluateFormulaFrame2048(parser, frameIdx, 256, fullFrame.data());
+            constexpr int stride = kFrameSize / N;
+            for (int i = 0; i < N; ++i)
+                preview[(size_t)i] = fullFrame[(size_t)(i * stride)];
         }
         else
         {
-            for (auto& v : preview) v /= maxAbs;
+            for (int i = 0; i < N; ++i)
+            {
+                double xVal = (double)i / (double)N;
+                double v = parser.evaluate(xVal, yVal, 0.0, frameIdx);
+                if (std::isnan(v) || !std::isfinite(v)) v = 0.0;
+                if (std::abs(v) > 16.0) v = (v > 0.0 ? 16.0 : -16.0);
+                preview[(size_t)i] = (float)v;
+            }
         }
+
+        double dcSum = 0.0;
+        for (int i = 0; i < N; ++i) dcSum += (double)preview[(size_t)i];
+        const float dc = (float)(dcSum / (double)N);
+        float maxAbs = 0.0f;
+        for (int i = 0; i < N; ++i)
+        {
+            preview[(size_t)i] -= dc;
+            maxAbs = juce::jmax(maxAbs, std::abs(preview[(size_t)i]));
+        }
+
+        if (maxAbs < 0.00001f)
+            std::fill(preview.begin(), preview.end(), 0.0f);
+        else
+            for (auto& v : preview) v /= maxAbs;
+
         miniScope.setSamples(std::move(preview));
     }
 
@@ -828,23 +1012,19 @@ public:
     {
         auto area = getLocalBounds().reduced(8);
 
-        // --- 下部アクション領域 (右寄せ 1/2 幅ボタン群 + 左側ステータス) ---
+        // --- 下部アクション領域 ---
         auto bottomArea = area.removeFromBottom(62);
         area.removeFromBottom(6);
 
         int halfWidth = (bottomArea.getWidth() - 8) / 2;
         auto statusArea = bottomArea.removeFromLeft(halfWidth);
         bottomArea.removeFromLeft(8);
-        auto btnArea = bottomArea; // 右半分（横幅1/2）
+        auto btnArea = bottomArea;
 
-        // 左側: ステータス＆プログレス
         statusLabel.setBounds(statusArea.removeFromTop(18));
         statusArea.removeFromTop(4);
         progressBar.setBounds(statusArea.removeFromTop(10));
 
-        // 右側: 2行構成のボタン群 (1/2幅の領域内に配置)
-        // 1行目: [Update Wavetable] [Save as WAV...] (50%:50%)
-        // 2行目: [Preview Mode (Off)] (全幅, i.e., 1/2 width of GUI)
         auto btnRow1 = btnArea.removeFromTop(26);
         btnArea.removeFromTop(4);
         auto btnRow2 = btnArea.removeFromTop(26);
@@ -857,15 +1037,17 @@ public:
         previewSoundBtn.setBounds(btnRow2);
 
         // --- 上部コントロール & 波形領域 と 数式エリア の分割 ---
-        // 上部コントロール群に必要な高さ（コンボボックス1行化、MODスロット3基1行化、STOCK/MORPH）
         int topHeight = 205;
         auto topArea = area.removeFromTop(topHeight);
         area.removeFromTop(6);
 
-        // 残りエリア全てを数式エリアに充てる（縦方向に大きく拡張！）
         auto formulaArea = area;
         auto formulaHeader = formulaArea.removeFromTop(20);
         recalcBtn.setBounds(formulaHeader.removeFromLeft(90).reduced(1));
+        formulaHeader.removeFromLeft(6);
+        serumModeBtn.setBounds(formulaHeader.removeFromLeft(118).reduced(1));
+        formulaHeader.removeFromLeft(6);
+        formulaModeBadge.setBounds(formulaHeader);
         formulaArea.removeFromTop(2);
         formulaEditor.setBounds(formulaArea);
 
@@ -875,8 +1057,7 @@ public:
         topArea.removeFromLeft(10);
         auto rightCol = topArea;
 
-        // --- LeftCol 内の配置 (各種コンボボックス横幅1/2化) ---
-        // 1. CategoryBox & WaveBox (横幅1/2で1行に横並び)
+        // 1. CategoryBox & WaveBox
         auto catWaveRow = leftCol.removeFromTop(22);
         int catW = (catWaveRow.getWidth() - 4) / 2;
         categoryBox.setBounds(catWaveRow.removeFromLeft(catW));
@@ -888,16 +1069,16 @@ public:
         waveDescLabel.setBounds(leftCol.removeFromTop(16));
         leftCol.removeFromTop(4);
 
-        // 3. MOD スロット 3基 (各スロット 1行構成: [modBox (1/2幅)] [Y (Link)] [amtSlider])
+        // 3. MOD スロット 3基
         for (auto& s : slots)
         {
             auto slotRow = leftCol.removeFromTop(22);
-            int mBoxW = (slotRow.getWidth() - 4) / 2; // 横幅1/2
+            int mBoxW = (slotRow.getWidth() - 4) / 2;
             s.modBox.setBounds(slotRow.removeFromLeft(mBoxW));
             slotRow.removeFromLeft(4);
-            s.linkBtn.setBounds(slotRow.removeFromLeft(36)); // 4状態リンクボタン (x, X, y, Y)
+            s.linkBtn.setBounds(slotRow.removeFromLeft(36));
             slotRow.removeFromLeft(4);
-            s.amtSlider.setBounds(slotRow); // 残りスライダー
+            s.amtSlider.setBounds(slotRow);
             leftCol.removeFromTop(3);
         }
 
@@ -918,7 +1099,6 @@ public:
         }
         leftCol.removeFromTop(3);
 
-        // Morph Type Box & Apply Button (横幅 1/2 横並び)
         auto morphRow = leftCol.removeFromTop(22);
         int mTypeW = (morphRow.getWidth() - 4) / 2;
         morphTypeBox.setBounds(morphRow.removeFromLeft(mTypeW));
@@ -948,12 +1128,12 @@ public:
             positionSlider.setValue(pos, juce::sendNotificationSync);
         }
 
-        // 2. タイマー駆動のステップ波形生成（プログレスバー表示用）
+        // 2. タイマー駆動のステップ波形生成（2xオーバーサンプリング帯域制限 / Spectral FFT）
         if (isGenerating)
         {
             const int numFrames = 256;
             const int frameSize = 2048;
-            const int framesPerStep = 8; // 8フレームずつ処理（計32ステップ）に変更してプログレスバーを視認しやすくする
+            const int framesPerStep = 16; // AST事前コンパイル化により高速化されたため16フレーム/tick (16ステップ) で快適生成
 
             int endFrame = std::min(numFrames, currentGenerationFrame + framesPerStep);
             auto* writePtr = generatedBuffer.getWritePointer(0);
@@ -961,44 +1141,39 @@ public:
             for (int f = currentGenerationFrame; f < endFrame; ++f)
             {
                 double yVal = (numFrames == 1) ? 0.0 : (double)f / (double)(numFrames - 1);
-                float fMax = 0.0f;
+                float* dstFrame = writePtr + f * frameSize;
 
-                // ★ Stock Morph モード中は数式パーサーではなく、stockMorphBaseBuffer から
-                //   Mod パイプライン (xReadExpr + postOpExprs) を通してサンプルする
                 const float* stockFramePtr = nullptr;
                 if (stockMorphActive && stockMorphBaseBuffer.getNumSamples() >= (f + 1) * frameSize)
                     stockFramePtr = stockMorphBaseBuffer.getReadPointer(0) + (size_t)f * (size_t)frameSize;
 
-                for (int i = 0; i < frameSize; ++i)
+                if (stockFramePtr != nullptr)
                 {
-                    double xVal = (double)i / (double)frameSize;
-                    double val;
-
-                    if (stockFramePtr != nullptr)
+                    float fMax = 0.0f;
+                    for (int i = 0; i < frameSize; ++i)
                     {
+                        double xVal = (double)i / (double)frameSize;
                         double xRead = morphXReadParser.evaluate(xVal, yVal);
-                        xRead -= std::floor(xRead);
-                        double posF = xRead * (double)frameSize;
-                        int p0 = juce::jlimit(0, frameSize - 1, (int)posF);
-                        double frac = posF - (double)p0;
-                        int p1 = (p0 + 1) % frameSize;
-                        double v = (double)stockFramePtr[p0] * (1.0 - frac) + (double)stockFramePtr[p1] * frac;
+                        double v = (double)samplePeriodicHermite(stockFramePtr, frameSize, xRead);
                         for (auto& pp : morphPostOpParsers)
-                            v = pp.evaluate(xVal, yVal, v);
-                        val = v;
+                            v = pp.evaluate(xVal, yVal, v, f);
+                        if (std::isnan(v) || !std::isfinite(v)) v = 0.0;
+                        float fVal = (float)v;
+                        dstFrame[i] = fVal;
+                        fMax = std::max(fMax, std::abs(fVal));
                     }
-                    else
-                    {
-                        val = stepParser.evaluate(xVal, yVal);
-                    }
-
-                    if (std::isnan(val) || !std::isfinite(val)) val = 0.0;
-                    float fVal = (float)val;
-                    writePtr[f * frameSize + i] = fVal;
-                    fMax = std::max(fMax, std::abs(fVal));
+                    frameMaxes[(size_t)f] = fMax;
+                    globalGenerationMax = std::max(globalGenerationMax, fMax);
                 }
-                frameMaxes[f] = fMax;
-                globalGenerationMax = std::max(globalGenerationMax, fMax);
+                else
+                {
+                    evaluateFormulaFrame2048(stepParser, f, numFrames, dstFrame);
+                    float fMax = 0.0f;
+                    for (int i = 0; i < frameSize; ++i)
+                        fMax = std::max(fMax, std::abs(dstFrame[i]));
+                    frameMaxes[(size_t)f] = fMax;
+                    globalGenerationMax = std::max(globalGenerationMax, fMax);
+                }
             }
 
             currentGenerationFrame = endFrame;
@@ -1007,9 +1182,11 @@ public:
 
             if (currentGenerationFrame >= numFrames)
             {
-                // 生成完了！
                 isGenerating = false;
-                if (!lfoBtn.getToggleState()) stopTimer();
+                if (lfoBtn.getToggleState())
+                    startTimerHz(30); // LFO の本来の 30Hz 周期へ戻す
+                else
+                    stopTimer();
 
                 finishGenerationTask();
             }
@@ -1018,8 +1195,6 @@ public:
 
     void generateWavetable(bool updateSynth = true)
     {
-        // ★ Stock Morph プレビュー中は、formulaEditor の中身は説明用コメントであって
-        //   数式ではないので、専用の経路（Mod パイプライン + stockMorphBaseBuffer）で生成する。
         if (stockMorphActive)
         {
             generateStockMorphFinal(updateSynth);
@@ -1034,10 +1209,13 @@ public:
             return;
         }
 
+        stepParser.setSerumMode(serumModeBtn.getToggleState());
         if (!stepParser.setFormula(formulaText.toStdString()))
         {
+            std::string errMsg;
+            stepParser.validate(errMsg);
             statusLabel.setColour(juce::Label::textColourId, juce::Colours::red);
-            statusLabel.setText("Invalid formula string!", juce::dontSendNotification);
+            statusLabel.setText("Parser Error: " + juce::String(errMsg), juce::dontSendNotification);
             return;
         }
 
@@ -1049,7 +1227,11 @@ public:
             return;
         }
 
+        if (stepParser.isAutoDetectedSerum() && !serumModeBtn.getToggleState())
+            serumModeBtn.setToggleState(true, juce::dontSendNotification);
+
         shouldUpdateSynthOnComplete = updateSynth;
+        pendingPreviewRegenerate = false;
         currentGenerationFrame = 0;
         globalGenerationMax = 0.0f;
         frameMaxes.assign(256, 0.0f);
@@ -1060,19 +1242,18 @@ public:
         progressBar.setVisible(true);
 
         statusLabel.setColour(juce::Label::textColourId, WTColors::babyBlue);
-        statusLabel.setText("Generating 2048x256 WT...", juce::dontSendNotification);
+        statusLabel.setText(stepParser.usesSpectralQ()
+                                ? "Generating 2048x256 Spectral FFT WT..."
+                                : "Generating 2048x256 Band-Limited WT...",
+                            juce::dontSendNotification);
         generateBtn.setEnabled(false);
         saveBtn.setEnabled(false);
         statusLabel.repaint();
 
         isGenerating = true;
-        startTimerHz(60); // 60Hz タイマーでステップ生成開始！
+        startTimerHz(60);
     }
 
-    // ★ 追加: Stock Morph + Mod の「本生成」。Update Wavetable / Play Preview から呼ばれる。
-    //   Mod パイプラインを一度だけ構築し、あとは既存の timerCallback の isGenerating 経路
-    //   （プログレスバー・finishGenerationTask による正規化 + WAV書き出し + onFileGenerated）
-    //   をそのまま再利用する。
     void generateStockMorphFinal(bool updateSynth)
     {
         if (stockMorphBaseBuffer.getNumSamples() < kFrameSize)
@@ -1099,6 +1280,7 @@ public:
         }
 
         shouldUpdateSynthOnComplete = updateSynth;
+        pendingPreviewRegenerate = false;
         currentGenerationFrame = 0;
         globalGenerationMax = 0.0f;
         frameMaxes.assign(256, 0.0f);
@@ -1128,7 +1310,7 @@ public:
         const int totalSamples = numFrames * frameSize;
         auto* writePtr = generatedBuffer.getWritePointer(0);
 
-        // ★ Phase 1: Formula生成WAVの各フレームからDCオフセットを除去してからピーク再計測
+        // ★ 各フレームからDCオフセットを完全除去してからピーク再計測
         globalGenerationMax = 0.0f;
         for (int f = 0; f < numFrames; ++f)
         {
@@ -1142,7 +1324,7 @@ public:
                 fPtr[i] -= dc;
                 fMax = std::max(fMax, std::abs(fPtr[i]));
             }
-            frameMaxes[f] = fMax;
+            frameMaxes[(size_t)f] = fMax;
             globalGenerationMax = std::max(globalGenerationMax, fMax);
         }
 
@@ -1155,7 +1337,7 @@ public:
             float globalGain = 0.95f / globalGenerationMax;
             for (int f = 0; f < numFrames; ++f)
             {
-                float fMax = frameMaxes[f];
+                float fMax = frameMaxes[(size_t)f];
                 auto* fPtr = writePtr + f * frameSize;
 
                 if (fMax < 0.00001f)
@@ -1164,7 +1346,8 @@ public:
                 }
                 else
                 {
-                    float localGain = 0.95f / fMax;
+                    // 微小振幅フレームの過剰増幅を 4x 以内に制限し、自然なZフェードと音量を両立
+                    float localGain = std::min(0.95f / fMax, globalGain * 4.0f);
                     float blendedGain = std::min(localGain, globalGain * 0.5f + localGain * 0.5f);
                     for (int i = 0; i < frameSize; ++i)
                     {
@@ -1174,10 +1357,26 @@ public:
             }
         }
 
-        juce::File tempDir = juce::File::getSpecialLocation(juce::File::tempDirectory);
-        tempFile = tempDir.getChildFile("bs_formula_temp_" + juce::String(juce::Random::getSystemRandom().nextInt()) + ".wav");
-        if (tempFile.existsAsFile())
-            tempFile.deleteFile();
+        // ★ 一時ファイルの肥大化・消失防止:
+        //   本体適用時は AppData\OtodeskWavetable\bs_formula_temp_active.wav に永続保存し、
+        //   プレビュー時は %TEMP%\bs_formula_temp_preview.wav を上書き再利用する。
+        juce::File targetWavFile;
+        if (shouldUpdateSynthOnComplete)
+        {
+            juce::File appDir = juce::File::getSpecialLocation(juce::File::userApplicationDataDirectory)
+                                    .getChildFile("OtodeskWavetable");
+            appDir.createDirectory();
+            targetWavFile = appDir.getChildFile("bs_formula_temp_active.wav");
+        }
+        else
+        {
+            juce::File tempDir = juce::File::getSpecialLocation(juce::File::tempDirectory);
+            targetWavFile = tempDir.getChildFile("bs_formula_temp_preview.wav");
+        }
+
+        if (targetWavFile.existsAsFile())
+            targetWavFile.deleteFile();
+        tempFile = targetWavFile;
 
         std::unique_ptr<juce::FileOutputStream> outStream(tempFile.createOutputStream());
         if (outStream != nullptr)
@@ -1194,6 +1393,8 @@ public:
 
                 if (shouldUpdateSynthOnComplete)
                 {
+                    // 本体へ適用した際は Preview Mode を自動解除してメイン SOURCE スコープの FROZEN を解除
+                    deactivatePreviewMode();
                     statusLabel.setColour(juce::Label::textColourId, WTColors::mint);
                     statusLabel.setText("Wavetable Applied to Synth!", juce::dontSendNotification);
                     if (onFileGenerated)
@@ -1207,13 +1408,18 @@ public:
                         statusLabel.setColour(juce::Label::textColourId, WTColors::mint);
                         statusLabel.setText("Preview Mode ON: Play keyboard to test sound!", juce::dontSendNotification);
                     }
+                    if (pendingPreviewRegenerate && previewSoundBtn.getToggleState())
+                    {
+                        pendingPreviewRegenerate = false;
+                        generateWavetable(false);
+                    }
                 }
                 return;
             }
         }
 
         statusLabel.setColour(juce::Label::textColourId, juce::Colours::red);
-        statusLabel.setText("Failed to write temporary WAV file.", juce::dontSendNotification);
+        statusLabel.setText("Failed to write formula WAV file.", juce::dontSendNotification);
         saveBtn.setEnabled(false);
     }
 
@@ -1222,11 +1428,11 @@ public:
         if (!tempFile.existsAsFile()) return;
 
         chooser = std::make_unique<juce::FileChooser>(
-            "Save Wavetable", 
-            juce::File::getSpecialLocation(juce::File::userMusicDirectory), 
+            "Save Wavetable",
+            juce::File::getSpecialLocation(juce::File::userMusicDirectory),
             "*.wav"
         );
-        
+
         auto flags = juce::FileBrowserComponent::saveMode | juce::FileBrowserComponent::warnAboutOverwriting;
         chooser->launchAsync(flags, [this](const juce::FileChooser& fc) {
             juce::File targetFile = fc.getResult();
@@ -1252,6 +1458,8 @@ public:
 private:
     juce::TextEditor formulaEditor;
     juce::TextButton recalcBtn;
+    juce::TextButton serumModeBtn;
+    juce::Label      formulaModeBadge;
     juce::TextButton generateBtn{ "Update Wavetable" };
     juce::TextButton saveBtn{ "Save as WAV..." };
     juce::TextButton previewSoundBtn{ juce::String::fromUTF8("\xE2\x96\xB6 Play Preview") };
@@ -1265,9 +1473,8 @@ private:
     juce::ComboBox categoryBox, waveBox;
     juce::Label waveDescLabel;
     MiniScope miniScope;
-    juce::String currentFormulaText; // ★ 現在の数式テキスト（ミニスコープ更新用キャッシュ）
+    juce::String currentFormulaText;
 
-    // ★ 追加: Position スライダー + LFO ボタン
     juce::Slider positionSlider;
     juce::Label positionLabel;
     juce::TextButton lfoBtn;
@@ -1289,7 +1496,7 @@ private:
             case FormulaGen::LinkMode::LinkX_Off:
                 s.linkBtn.setButtonText("x");
                 s.linkBtn.setColour(juce::TextButton::buttonColourId, WTColors::knobTrack);
-                s.linkBtn.setTooltip("LINK x (Off / Dark): Linear modulation across phase (x). Click to cycle (x -> X -> y -> Y)");
+                s.linkBtn.setTooltip("LINK x (Off / Dark): Linear modulation across cycle phase (x / w). Click to cycle (x -> X -> y -> Y)");
                 break;
             case FormulaGen::LinkMode::LinkX_On:
                 s.linkBtn.setButtonText("X");
@@ -1304,14 +1511,14 @@ private:
             case FormulaGen::LinkMode::LinkY_On:
                 s.linkBtn.setButtonText("Y");
                 s.linkBtn.setColour(juce::TextButton::buttonColourId, WTColors::mint.withMultipliedBrightness(0.65f));
-                s.linkBtn.setTooltip("LINK Y (ON / Lit): Modulation scales with wavetable frame position (y). Click to cycle (x -> X -> y -> Y)");
+                s.linkBtn.setTooltip("LINK Y (ON / Lit): Modulation scales with wavetable frame position (y / z). Click to cycle (x -> X -> y -> Y)");
                 break;
         }
     }
 
-    // ★ 追加: STOCK / MORPH セクション
     static constexpr int kStockCount = 3;
     static constexpr int kFrameSize = 2048;
+    static constexpr int kOversampledSize = 4096;
     std::array<std::vector<float>, kStockCount> stockWaves;
     std::array<bool, kStockCount> stockFilled{ false, false, false };
     std::array<juce::String, kStockCount> stockFormulaText;
@@ -1320,13 +1527,11 @@ private:
     juce::Label stockSectionLabel;
     juce::ComboBox morphTypeBox;
     juce::TextButton applyMorphBtn;
-    juce::dsp::FFT morphFFT{ 11 }; // 2048点 (= kFrameSize) の real-only FFT
+    juce::dsp::FFT morphFFT{ 11 };      // 2048点 (= kFrameSize) の real-only FFT
+    juce::dsp::FFT oversampleFFT{ 12 }; // 4096点 (= kOversampledSize) 2x オーバーサンプリング帯域制限用 FFT
 
-    // ★ 追加: Apply Stock Morph 後は、この「Mod (MOD) を適用できる状態」で
-    //   ミニスコープ側だけを軽量に更新する。本体シンセへ反映するのは
-    //   引き続き「Update Wavetable」ボタンを押したときだけ。
     bool stockMorphActive = false;
-    juce::AudioBuffer<float> stockMorphBaseBuffer; // 256 x kFrameSize、Mod適用前の純粋なMorph結果
+    juce::AudioBuffer<float> stockMorphBaseBuffer;
     FormulaParser morphXReadParser;
     std::vector<FormulaParser> morphPostOpParsers;
 
@@ -1354,7 +1559,7 @@ public:
         categories.add("Factory");
         categories.add("Favorite");
         categories.add("User");
-        categories.add("Formula"); // ★ 追加
+        categories.add("Formula");
 
         catList.setModel(&catModel);
         subCatList.setModel(&subCatModel);
@@ -1376,19 +1581,19 @@ public:
         addFolderBtn.setColour(juce::TextButton::buttonColourId, WTColors::knobTrack);
         addFolderBtn.onClick = [this] { openFolderChooser(); };
 
-        // ★ 追加: 検索ボックスの初期設定
         addAndMakeVisible(searchBox);
         searchBox.setColour(juce::TextEditor::backgroundColourId, WTColors::bg);
         searchBox.setColour(juce::TextEditor::textColourId, WTColors::text);
         searchBox.setColour(juce::TextEditor::outlineColourId, WTColors::panelLine);
         searchBox.setColour(juce::TextEditor::focusedOutlineColourId, WTColors::mint);
         searchBox.setTextToShowWhenEmpty("Search...", WTColors::textDim);
-        searchBox.onTextChange = [this] { updateFiles(); }; // 文字入力のたびにリストを更新
+        searchBox.onTextChange = [this] { updateFiles(); };
 
-        // ★ 追加: FormulaPanelの初期化
         addChildComponent(formulaPanel);
         formulaPanel.onFileGenerated = [this](const juce::File& f) {
-            setOscWaveToCustom();  // ★ 修正: Update Wavetableボタンが押された時のみ本体波形として反映
+            setOscWaveToCustom();
+            currentFactoryIndex = -1;
+            currentCustomFile = f;
             if (onCustomFileSelected)
                 onCustomFileSelected(f);
         };
@@ -1399,14 +1604,18 @@ public:
         formulaPanel.onPositionScrubbed = [this](double y) {
             if (auto* prm = apvts.getParameter("osc_pos"))
             {
-                // osc_pos param is normalized 0.0 to 1.0
                 prm->setValueNotifyingHost((float)y);
             }
         };
 
         currentFactoryIndex = (int)apvts.getRawParameterValue("osc_wave")->load();
         updateSubCategories();
-        updatePanelVisibility(); // ★ 追加: 初期表示状態の同期
+        updatePanelVisibility();
+    }
+
+    void deactivateFormulaPreview()
+    {
+        formulaPanel.deactivatePreviewMode();
     }
 
     void setFavorites(const juce::StringArray& favs) {
@@ -1465,12 +1674,24 @@ public:
         juce::String selSub = (selectedSubCategoryIdx >= 0 && selectedSubCategoryIdx < subCategories.size())
             ? subCategories[selectedSubCategoryIdx] : "";
 
-        // ★ 追加: 検索テキストの取得（大文字・小文字を区別しないように小文字化）
         juce::String searchText = searchBox.getText().trim().toLowerCase();
 
         auto matchSearch = [&](const juce::String& name) {
             return searchText.isEmpty() || name.toLowerCase().contains(searchText);
-            };
+        };
+
+        static const char* kEmbedNames[] = {
+            "Circle_VPS.wav", "Deep_Saw.wav", "Digital_Bell_03.wav", "Dist_Tube.wav",
+            "Electric_Guitar.wav", "Growl_11.wav", "Growl_We_Wow.wav", "Saw_Collection.wav",
+            "Shaper_Wave6.wav", "Square_Saw_I.wav", "Vocal_AhWoYeYo.wav", "Vocal_Ahhh_01.wav",
+            "Vocal_Ayee_Ahh_02.wav"
+        };
+        static const char* kEmbedDispNames[] = {
+            "Circle VPS", "Deep Saw", "Digital Bell 03", "Dist Tube",
+            "Electric Guitar", "Growl 11", "Growl We Wow", "Saw Collection",
+            "Shaper Wave6", "Square Saw I", "Vocal AhWoYeYo", "Vocal Ahhh 01",
+            "Vocal Ayee Ahh 02"
+        };
 
         auto addFactory = [&]() {
             if (selSub == "All" || selSub == "Basic") {
@@ -1479,32 +1700,20 @@ public:
                     if (matchSearch(names[i])) currentList.add({ true, i, juce::File(), names[i], false, "" });
                 }
 
-                const char* embedNames[] = {
-                    "Circle_VPS.wav", "Deep_Saw.wav", "Digital_Bell_03.wav", "Dist_Tube.wav",
-                    "Electric_Guitar.wav", "Growl_11.wav", "Growl_We_Wow.wav", "Saw_Collection.wav",
-                    "Shaper_Wave6.wav", "Square_Saw_I.wav", "Vocal_AhWoYeYo.wav", "Vocal_Ahhh_01.wav",
-                    "Vocal_Ayee_Ahh_02.wav"
-                };
-                const char* dispNames[] = {
-                    "Circle VPS", "Deep Saw", "Digital Bell 03", "Dist Tube",
-                    "Electric Guitar", "Growl 11", "Growl We Wow", "Saw Collection",
-                    "Shaper Wave6", "Square Saw I", "Vocal AhWoYeYo", "Vocal Ahhh 01",
-                    "Vocal Ayee Ahh 02"
-                };
                 for (int i = 0; i < 13; ++i) {
-                    if (matchSearch(dispNames[i])) {
+                    if (matchSearch(kEmbedDispNames[i])) {
                         ListItem item;
                         item.isFactory = false;
                         item.factoryIndex = -1;
                         item.file = juce::File();
-                        item.name = dispNames[i];
+                        item.name = kEmbedDispNames[i];
                         item.isEmbedded = true;
-                        item.embeddedName = embedNames[i];
+                        item.embeddedName = kEmbedNames[i];
                         currentList.add(item);
                     }
                 }
             }
-            };
+        };
 
         auto addUser = [&]() {
             for (auto& uf : userFolders) {
@@ -1515,7 +1724,7 @@ public:
                     }
                 }
             }
-            };
+        };
 
         auto addFavorites = [&]() {
             for (auto& fav : favoritePaths) {
@@ -1526,6 +1735,24 @@ public:
                         if (matchSearch(names[idx])) currentList.add({ true, idx, juce::File(), names[idx] });
                     }
                 }
+                else if (fav.startsWith("embedded://")) {
+                    juce::String embName = fav.substring(11);
+                    for (int i = 0; i < 13; ++i) {
+                        if (embName == kEmbedNames[i]) {
+                            if (matchSearch(kEmbedDispNames[i])) {
+                                ListItem item;
+                                item.isFactory = false;
+                                item.factoryIndex = -1;
+                                item.file = juce::File();
+                                item.name = kEmbedDispNames[i];
+                                item.isEmbedded = true;
+                                item.embeddedName = kEmbedNames[i];
+                                currentList.add(item);
+                            }
+                            break;
+                        }
+                    }
+                }
                 else {
                     juce::File f(fav);
                     if (f.existsAsFile()) {
@@ -1534,7 +1761,7 @@ public:
                     }
                 }
             }
-            };
+        };
 
         if (selCat == "Factory") addFactory();
         else if (selCat == "User") addUser();
@@ -1544,13 +1771,6 @@ public:
         fileList.updateContent();
     }
 
-    // ==========================================================================
-    // ★ Ver2.6: カスタム / 埋め込み波形を選んだら osc_wave を -1 にする。
-    //
-    //   -1 は「カスタム波形を使用中」を表す印。これを立てておかないと、
-    //   プリセット保存時に古いファクトリー番号が残り、次に読み込んだときに
-    //   その番号でファクトリー波形を読み直してカスタム波形が消えてしまう。
-    // ==========================================================================
     void setOscWaveToCustom()
     {
         if (auto* param = apvts.getParameter("osc_wave"))
@@ -1560,6 +1780,8 @@ public:
     void applySelection(int row) {
         if (row < 0 || row >= currentList.size()) return;
         auto& item = currentList.getReference(row);
+
+        formulaPanel.deactivatePreviewMode();
 
         if (item.isFactory) {
             currentFactoryIndex = item.factoryIndex;
@@ -1571,7 +1793,7 @@ public:
         }
         else if (item.isEmbedded) {
             currentFactoryIndex = -1;
-            setOscWaveToCustom();   // ★ Ver2.6
+            setOscWaveToCustom();
             currentCustomFile = juce::File::getCurrentWorkingDirectory()
                                     .getChildFile("embedded_wavetables")
                                     .getChildFile(item.embeddedName);
@@ -1579,7 +1801,7 @@ public:
         }
         else {
             currentFactoryIndex = -1;
-            setOscWaveToCustom();   // ★ Ver2.6
+            setOscWaveToCustom();
             currentCustomFile = item.file;
             if (onCustomFileSelected) onCustomFileSelected(item.file);
         }
@@ -1605,13 +1827,15 @@ public:
     void updatePanelVisibility()
     {
         bool isFormula = (categories[selectedCategoryIdx] == "Formula");
-        
+        if (!isFormula)
+            formulaPanel.deactivatePreviewMode();
+
         subCatList.setVisible(!isFormula);
         fileList.setVisible(!isFormula);
         searchBox.setVisible(!isFormula);
         addFolderBtn.setVisible(!isFormula && (categories[selectedCategoryIdx] == "User" || categories[selectedCategoryIdx] == "All"));
         formulaPanel.setVisible(isFormula);
-        
+
         resized();
     }
 
@@ -1641,8 +1865,8 @@ private:
     juce::AudioProcessorValueTreeState& apvts;
     juce::ListBox catList{ "Cat", nullptr }, subCatList{ "Sub", nullptr }, fileList{ "File", nullptr };
     juce::TextButton addFolderBtn{ "+ Add User Folder" };
-    juce::TextEditor searchBox; // ★ 追加: 検索入力コンポーネント
-    FormulaPanel formulaPanel;  // ★ 追加
+    juce::TextEditor searchBox;
+    FormulaPanel formulaPanel;
     std::unique_ptr<juce::FileChooser> chooser;
 
     juce::StringArray categories, subCategories;
@@ -1678,7 +1902,7 @@ private:
         auto flags = juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectDirectories;
         chooser->launchAsync(flags, [this](const juce::FileChooser& fc) {
             if (fc.getResult().isDirectory()) addUserFolderInternal(fc.getResult(), true);
-            });
+        });
     }
 
     void addUserFolderInternal(const juce::File& rootFolder, bool triggerCallback) {
@@ -1726,6 +1950,7 @@ private:
         WavetableBrowser* owner = nullptr;
         int getNumRows() override { return owner ? owner->categories.size() : 0; }
         void paintListBoxItem(int row, juce::Graphics& g, int w, int h, bool selected) override {
+            juce::ignoreUnused(selected);
             if (!owner) return;
             bool isActive = (row == owner->selectedCategoryIdx);
             if (isActive) g.fillAll(WTColors::knobTrack.brighter(0.10f));
@@ -1745,6 +1970,7 @@ private:
         WavetableBrowser* owner = nullptr;
         int getNumRows() override { return owner ? owner->subCategories.size() : 0; }
         void paintListBoxItem(int row, juce::Graphics& g, int w, int h, bool selected) override {
+            juce::ignoreUnused(selected);
             if (!owner) return;
             bool isActive = (row == owner->selectedSubCategoryIdx);
             if (isActive) g.fillAll(WTColors::knobTrack.brighter(0.20f));
@@ -1763,6 +1989,7 @@ private:
         WavetableBrowser* owner = nullptr;
         int getNumRows() override { return owner ? owner->currentList.size() : 0; }
         void paintListBoxItem(int row, juce::Graphics& g, int w, int h, bool selected) override {
+            juce::ignoreUnused(selected);
             if (!owner) return;
             auto& item = owner->currentList.getReference(row);
 
@@ -1773,7 +2000,7 @@ private:
 
             if (isActive) g.fillAll(WTColors::knobTrack.brighter(0.30f));
 
-            juce::String favId = item.isFactory ? "Factory::" + juce::String(item.factoryIndex) : 
+            juce::String favId = item.isFactory ? "Factory::" + juce::String(item.factoryIndex) :
                                 (item.isEmbedded ? "embedded://" + item.embeddedName : item.file.getFullPathName());
             bool isFav = owner->favoritePaths.contains(favId);
 
@@ -1789,7 +2016,7 @@ private:
             if (!owner) return;
             if (e.x < 35) {
                 auto& item = owner->currentList.getReference(row);
-                juce::String favId = item.isFactory ? "Factory::" + juce::String(item.factoryIndex) : 
+                juce::String favId = item.isFactory ? "Factory::" + juce::String(item.factoryIndex) :
                                     (item.isEmbedded ? "embedded://" + item.embeddedName : item.file.getFullPathName());
                 if (owner->favoritePaths.contains(favId)) owner->favoritePaths.removeString(favId);
                 else owner->favoritePaths.add(favId);

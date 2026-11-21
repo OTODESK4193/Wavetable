@@ -6,31 +6,31 @@
 // ==========================================================================
 // FormulaGenerator
 //
-// Ported from D:\VST_Project\Wavetable\Assets\index.html (the online formula
-// generator): WAVE_DB / MOD_DB / generate() assembly logic, in C++.
-// Called from the FormulaPanel GUI to build DUNE3-style formula strings.
-// (All text kept in English on purpose to avoid source-encoding issues.)
+// Wave DB (Native DUNE3-style + Authentic Xfer Serum Single / 3D / Spectral),
+// Mod DB, and formula assembly / Stock Morph pipeline builder.
 // ==========================================================================
 namespace FormulaGen
 {
     struct WaveDef
     {
         const char* name;
-        const char* formula; // template containing {x} / {t}
+        const char* formula; // template containing {x} / {t} (or Serum x/w/y/z/q)
         const char* desc;
+        bool isSerum = false;
     };
 
     struct WaveCategory
     {
         const char* name;
         std::vector<WaveDef> waves;
+        bool isSerumCategory = false;
     };
 
     struct ModDef
     {
         const char* name;
         const char* type; // none, phase_add, mix, time_scale, x_shift, x_warp, amp, shape, bitcrush
-        const char* code; // template containing {t} {x} {v} {amt} (bitcrush doesn't use this)
+        const char* code; // template containing {t} {x} {v} {amt}
         double maxVal;
         bool window = false;
         const char* desc;
@@ -51,13 +51,13 @@ namespace FormulaGen
         static const std::vector<WaveCategory> db = {
             { "Morph / Multi-Stage", {
                 { "Sine -> Square -> FM", "lerp(sin({t}),sgn(sin({t})),min(1,y*2))*(1-step(.5,y))+lerp(sgn(sin({t})),sin({t}+sin(2*{t})*4),max(0,(y-.5)*2))*step(.5,y)", "Morphs from Pure Sine (y=0) to Square (y=0.5) to Metallic FM Growl (y=1)." },
-                { "Sine -> Saw -> Fold", "lerp(sin({t}),1-2*{x},min(1,y*2))*(1-step(.5,y))+sin((1-2*{x})*(1+(y-.5)*8))*step(.5,y)", "Morphs from Sine to Moog Saw to Wavefolder distortion." },
-                { "Pulse -> PWM -> Sync", "sgn(sin({t}+y*3.14))*(1-step(.7,y))+(sin(10*{t}*(1+y*3))*(1-cos({t}))/2)*step(.7,y)", "Pulse width modulation morphing into windowed sync." },
+                { "Sine -> Saw -> Fold", "lerp(sin({t}),1-2*{x},min(1,y*2))*(1-step(.5,y))+lerp(1-2*{x},sin((1-2*{x})*(1+(y-.5)*8)),max(0,(y-.5)*2))*step(.5,y)", "Seamless morph from Sine (y=0) to Saw (y=0.5) to Wavefolder distortion (y=1)." },
+                { "Pulse -> PWM -> Sync", "lerp(sgn(sin({t})-y*.85),sin(8*{t}*(1+max(0,y-.5)*3))*(1-cos({t}))/2,smoothstep(.55,.75,y))", "True pulse-width modulation morphing smoothly into windowed formant sync." },
                 { "Additive Sub Sweep", "sin({t})+y*.5*sin(2*{t})+pow(y,2)*.3*sin(3*{t})+pow(y,3)*.2*sin(4*{t})", "Harmonics 1 to 4 build up smoothly across WT position." },
-                { "PWM Pulse Morph", "x<(0.05+0.9*y)?1:-1", "PWM pulse wave morphing duty cycle continuously across Pos." },
-                { "Sliced Wave", "x<y?sin({t}):0", "Waveform sliced off as Pos increases." },
-                { "Threshold Clip", "abs(sin({t}))>(1-y*.9)?sgn(sin({t})):sin({t})", "Dynamic peak clipping across Pos using conditional logic." },
-                { "Split Dual Tone", "x<.5?sin({t}):sin({t}*(1+4*y))", "Dual-tone split wave; second half harmonics grow with Pos." },
+                { "PWM Pulse Morph", "{x}<(0.05+0.9*y)?1:-1", "PWM pulse wave morphing duty cycle continuously across Pos." },
+                { "Sliced Wave", "{x}<(0.08+0.92*y)?sin({t}):0", "Waveform reveal/slice morph across Pos." },
+                { "Threshold Clip", "clamp(sin({t}),-(1-y*.85),1-y*.85)", "Dynamic symmetric peak clipping across Pos." },
+                { "Split Dual Tone", "{x}<.5?sin({t}):sin({t}*(1+4*y))", "Dual-tone split wave; second half harmonics grow with Pos." },
             }},
             { "Analog / Basic", {
                 { "Pure Sine",     "sin({t})",                              "Pure sine wave. Sub bass / FM base." },
@@ -157,6 +157,38 @@ namespace FormulaGen
                 { "Cyber Laser",    "sin(100*{t}*exp(-15*{x}))*exp(-4*{x})", "Sci-fi laser beam sweep." },
                 { "Stargate Warp",  "sin({t}+sin({t}*5.5)*cos({t}*.5*y)*10)", "Complex cosmic portal texture." },
             }},
+            // ==================================================================
+            // ★ Xfer Serum Compatible Formula Categories
+            // ==================================================================
+            { "Serum: Single & Classic", {
+                { "Serum Basic Sine",     "sin(x*pi)",                                                "Authentic Serum single-cycle sine (x in -1..1).", true },
+                { "Serum Additive Organ", "sin(x*pi)+(0.16*(sin(2*x*pi)+sin(3*x*pi)+sin(4*x*pi)))",   "Serum manual additive organ harmonic stack.", true },
+                { "Serum Folded Sine",    "sin(sin(x*pi)*pi)",                                        "Serum sine wavefolder.", true },
+                { "Serum rint Bitcrush",  "rint(sin(x*pi)*4)/4",                                      "Quantized stepped sine using Serum rint().", true },
+                { "Serum Phase Quantize", "sin(rint(x*8)*pi/8)",                                      "Phase-stepped digital sine using rint().", true },
+                { "Serum Half-Rectified", "(x>0)*sin(x*pi)",                                          "Serum boolean multiplication half-wave rectifier.", true },
+                { "Serum Chebyshev T5",   "cheb(5,sin(x*pi))",                                        "Pure 5th harmonic Chebyshev polynomial waveshaper.", true },
+            }, true },
+            { "Serum: 3D Morph (z/y)", {
+                { "Serum 2-Op FM Morph",  "sin(x*pi+z*4*sin(x*2*pi))",                                "Classic Serum 2-operator FM index sweep across z.", true },
+                { "Serum Hard Sync",      "sin(w*(1+z*7)*2*pi)",                                      "Hard sync sweep using Serum unipolar phase w (0..1).", true },
+                { "Serum Windowed Sync",  "sin(x*pi*(1+z*8))*cos(x*pi*0.5)",                          "Resonant formant sync windowed by cos(x*pi*0.5).", true },
+                { "Serum PWM Sweep",      "(x>(z*1.8-0.9))?1:-1",                                     "Ternary pulse-width modulation across z.", true },
+                { "Serum rint Crusher",   "rint(sin(x*pi)*(2+z*14))/(2+z*14)",                        "Continuous resolution bitcrusher morph using rint().", true },
+                { "Serum Wavefolder",     "sin((1+z*5)*sin(x*pi))",                                   "West-coast multi-fold waveshaper sweep.", true },
+                { "Serum Vowel Singer",   "sin(x*pi)+exp(-x*x*12)*sin(x*pi*rint(2+z*10))",            "Gaussian-envelope stepped formant harmonic singer.", true },
+                { "Serum Risset Tone",    "sum(((sin((rint(-y*32+32))*pi*x)*sin(z*pi))*0.5)+(sin((rint((y<0?-1-y:1-y)*32+32))*pi*x)*(1-(sin(z*pi)))*0.5))", "Authentic Serum factory Shepard/Risset illusion formula.", true },
+                { "Serum Superellipse",   "sign(sin(x*pi))*abs(sin(x*pi))^(0.2+z*2.8)",               "Continuous morph from fat square to pinched spike.", true },
+            }, true },
+            { "Serum: Spectral FFT (q)", {
+                { "Spectral Saw (1/q)",        "1/q",                                                                                   "Pure band-limited FFT sawtooth (512 harmonics).", true },
+                { "Spectral Square (Odd q)",   "(q%2==1)*(1/q)",                                                                        "Pure band-limited FFT square wave (odd harmonics only).", true },
+                { "Spectral Lowpass Sweep",    "(q<=(1+z*63))*(1/q)",                                                                   "Brickwall harmonic lowpass filter morphing across z.", true },
+                { "Spectral Comb Phaser",      "(1/q)*abs(sin(q*z*pi*0.25))",                                                           "Harmonic comb notch phaser sweeping across z.", true },
+                { "Spectral Formant Peak",     "(1/q)+0.8*exp(-((q-(3+z*20))^2)/(4+z*12))",                                             "Resonant spectral formant peak sweeping across harmonics.", true },
+                { "Spectral Harmonic Stretch", "(q<129)*(1/(q^0.5)*(q%2==1))+(q>128&&q<257)*((1-z)*(1/q*(q%2!=0))+z*((q%13==0)?0.5:0))","Authentic Serum forum dual-zone spectral morph.", true },
+                { "Spectral Metallic Bell",    "(q==1)+(q>1)*((q%3==1)/(q^1.2))*abs(rrnd)",                                             "Organic evolving spectral bell using per-frame rrnd.", true },
+            }, true },
         };
         return db;
     }
@@ -188,13 +220,12 @@ namespace FormulaGen
             { "Invert",      "shape",      "{v}*(1-2*{amt})",                        1,  false, "Phase invert" },
             { "Gate Cut",    "shape",      "abs({v})>{amt}*.8?{v}:0",                1,  false, "Noise gate / amplitude cut via conditional logic" },
             { "Hard Limiter","shape",      "{v}>(1-{amt}*.8)?(1-{amt}*.8):({v}<-(1-{amt}*.8)?-(1-{amt}*.8):{v})", 1, false, "Hard ceiling limiter" },
-            { "Zone Mod",    "shape",      "(x>.25&&x<.75)?{v}*(1+{amt}*2):{v}",     1,  false, "Mid-cycle 50% zone focus mod" },
+            { "Zone Mod",    "shape",      "({x}>.25&&{x}<.75)?{v}*(1+{amt}*2):{v}", 1,  false, "Mid-cycle 50% zone focus mod" },
             { "Wavefolder",  "shape",      "sin({v}*(1+{amt}*8))",                   3,  false, "Serge/West-coast wavefolder" },
         };
         return db;
     }
 
-    // Equivalent of JS "val.toFixed(2).replace(/\.?0+$/,'').replace(/^0\./,'.')"
     inline juce::String formatNum(double v)
     {
         juce::String s(v, 10);
@@ -208,21 +239,53 @@ namespace FormulaGen
         return s;
     }
 
+    inline juce::String buildAmtExpr(const juce::String& valStr, LinkMode mode, bool isSerumBase = false)
+    {
+        const juce::String phaseVar = isSerumBase ? "w" : "x";
+        const juce::String frameVar = isSerumBase ? "z" : "y";
+        switch (mode)
+        {
+            case LinkMode::LinkX_Off: return "(" + valStr + "*" + phaseVar + ")";
+            case LinkMode::LinkX_On:  return "(" + valStr + "*sin(" + phaseVar + "*3.14159265358979323846))";
+            case LinkMode::LinkY_Off: return valStr;
+            case LinkMode::LinkY_On:  return "(" + valStr + "*" + frameVar + ")";
+        }
+        return valStr;
+    }
+
+    inline juce::String buildBitcrushLevelsExpr(double val, LinkMode mode, bool isSerumBase = false)
+    {
+        const juce::String phaseVar = isSerumBase ? "w" : "x";
+        const juce::String frameVar = isSerumBase ? "z" : "y";
+        const double depth = val * 28.0;
+        switch (mode)
+        {
+            case LinkMode::LinkX_Off: return "(30-" + formatNum(depth) + "*" + phaseVar + ")";
+            case LinkMode::LinkX_On:  return "(30-" + formatNum(depth) + "*sin(" + phaseVar + "*3.14159265358979323846))";
+            case LinkMode::LinkY_Off: return formatNum(std::max(2.0, 30.0 - depth));
+            case LinkMode::LinkY_On:  return "(30-" + formatNum(depth) + "*" + frameVar + ")";
+        }
+        return formatNum(std::max(2.0, 30.0 - depth));
+    }
+
     // modType[i]  : index into modDb() (0 = None)
     // amt01[i]    : slider value 0.0-1.0 (rawVal)
     // linkMode[i] : LinkMode enum (LinkX_Off, LinkX_On, LinkY_Off, LinkY_On)
     inline juce::String generate(const juce::String& baseFormulaIn,
                                   const std::array<int, SLOT_COUNT>& modType,
                                   const std::array<double, SLOT_COUNT>& amt01,
-                                  const std::array<LinkMode, SLOT_COUNT>& linkMode)
+                                  const std::array<LinkMode, SLOT_COUNT>& linkMode,
+                                  bool isSerumBase = false)
     {
         const auto& mods = modDb();
         const juce::String PI2 = "6.28318530717958647692";
+        const juce::String phaseVar = isSerumBase ? "w" : "x";
 
         juce::String t_scale, t_add, x_shift;
         juce::String x_warp_code = "{x}";
+        bool applyWindow = false;
 
-        struct PostOp { bool isBitcrush; juce::String code; juce::String amt; juce::String step; };
+        struct PostOp { bool isBitcrush; juce::String code; juce::String amt; juce::String levelsExpr; };
         std::vector<PostOp> postOps;
 
         for (int i = 0; i < SLOT_COUNT; ++i)
@@ -239,34 +302,30 @@ namespace FormulaGen
             if (val == 0.0) continue;
 
             juce::String valStr = formatNum(val);
-            juce::String amtStr;
-            switch (linkMode[(size_t)i])
-            {
-                case LinkMode::LinkX_Off: amtStr = "(" + valStr + "*x*y)"; break;
-                case LinkMode::LinkX_On:  amtStr = "(" + valStr + "*sin(x*3.14159265358979323846)*y)"; break;
-                case LinkMode::LinkY_Off: amtStr = valStr; break;
-                case LinkMode::LinkY_On:  amtStr = "(" + valStr + "*y)"; break;
-            }
+            juce::String amtStr = buildAmtExpr(valStr, linkMode[(size_t)i], isSerumBase);
 
             if (type == "time_scale")
+            {
                 t_scale += "*(1+" + amtStr + ")";
+                if (mod.window) applyWindow = true;
+            }
             else if (type == "x_shift")
+            {
                 x_shift += "+" + amtStr;
+            }
             else if (type == "x_warp")
+            {
                 x_warp_code = juce::String(mod.code).replace("{x}", x_warp_code).replace("{amt}", amtStr);
+            }
             else if (type == "phase_add")
             {
-                juce::String internal_t = "(x*" + PI2 + ")";
-                juce::String code = juce::String(mod.code).replace("{t}", internal_t).replace("{x}", "x").replace("{amt}", amtStr);
+                juce::String internal_t = "(" + phaseVar + "*" + PI2 + ")";
+                juce::String code = juce::String(mod.code).replace("{t}", internal_t).replace("{x}", phaseVar).replace("{amt}", amtStr);
                 t_add += "+" + code;
             }
             else if (type == "bitcrush")
             {
-                bool isLinkY = (linkMode[(size_t)i] == LinkMode::LinkY_On);
-                double q_static = 30.0 - (val * 28.0);
-                juce::String q_link = "(30-" + formatNum(val * 28.0) + "*y)";
-                juce::String step = isLinkY ? ("1/" + q_link) : formatNum(1.0 / q_static);
-                postOps.push_back({ true, {}, {}, step });
+                postOps.push_back({ true, {}, {}, buildBitcrushLevelsExpr(val, linkMode[(size_t)i], isSerumBase) });
             }
             else if (type == "amp" || type == "shape" || type == "mix")
             {
@@ -274,24 +333,45 @@ namespace FormulaGen
             }
         }
 
-        juce::String x_fin_raw = (x_warp_code == "{x}") ? juce::String("x") : x_warp_code.replace("{x}", "x");
+        const bool hasPhaseOrTimeMods = (x_warp_code != "{x}" || x_shift.isNotEmpty() || t_scale.isNotEmpty() || t_add.isNotEmpty());
+        if (isSerumBase && !hasPhaseOrTimeMods && postOps.empty() && !applyWindow)
+        {
+            return baseFormulaIn.removeCharacters(" \t\r\n");
+        }
+
+        juce::String x_fin_raw = (x_warp_code == "{x}") ? phaseVar : x_warp_code.replace("{x}", phaseVar);
         if (x_shift.isNotEmpty()) x_fin_raw = "(" + x_fin_raw + x_shift + ")";
 
         juce::String t_fin = x_fin_raw + "*" + PI2 + t_scale;
         if (t_add.isNotEmpty()) t_fin = "(" + t_fin + t_add + ")";
 
+        // Wrap x into [0, 1) only when needed:
+        // - If base formula has NO {t} (e.g. Linear Saw 1-2*{x}), {x} is the carrier phase so it receives t_scale/t_add
+        // - If base formula has BOTH {t} and {x} (e.g. Formant exp(-2*{x})*sin(8*{t})), {x} is the cycle envelope so it only receives warp/shift
+        const bool baseHasT = baseFormulaIn.contains("{t}");
         juce::String x_fin_str = x_fin_raw;
-        if (baseFormulaIn.contains("{x}"))
+        if (!baseHasT && hasPhaseOrTimeMods)
+        {
             x_fin_str = "mod(" + t_fin + "/" + PI2 + ",1)";
+        }
+        else if (baseHasT && x_shift.isNotEmpty())
+        {
+            x_fin_str = "mod(" + x_fin_raw + ",1)";
+        }
 
         juce::String result = baseFormulaIn.replace("{t}", t_fin).replace("{x}", x_fin_str);
+
+        if (applyWindow)
+        {
+            result = "(" + result + ")*(1-cos(" + phaseVar + "*" + PI2 + "))/2";
+        }
 
         for (auto& op : postOps)
         {
             if (op.isBitcrush)
             {
                 juce::String v = "(" + result + ")";
-                result = v + "-mod(" + v + "," + op.step + ")";
+                result = "rint(" + v + "*" + op.levelsExpr + ")/" + op.levelsExpr;
             }
             else
             {
@@ -316,7 +396,7 @@ namespace FormulaGen
         std::array<LinkMode, SLOT_COUNT> modes;
         for (size_t i = 0; i < SLOT_COUNT; ++i)
             modes[i] = linkY[i] ? LinkMode::LinkY_On : LinkMode::LinkY_Off;
-        return generate(baseFormulaIn, modType, amt01, modes);
+        return generate(baseFormulaIn, modType, amt01, modes, false);
     }
 
     struct ModPipeline
@@ -334,8 +414,9 @@ namespace FormulaGen
 
         juce::String t_scale, t_add, x_shift;
         juce::String x_warp_code = "{x}";
+        bool applyWindow = false;
 
-        struct PostOp { bool isBitcrush; juce::String code; juce::String amt; juce::String step; };
+        struct PostOp { bool isBitcrush; juce::String code; juce::String amt; juce::String levelsExpr; };
         std::vector<PostOp> postOps;
 
         for (int i = 0; i < SLOT_COUNT; ++i)
@@ -352,21 +433,21 @@ namespace FormulaGen
             if (val == 0.0) continue;
 
             juce::String valStr = formatNum(val);
-            juce::String amtStr;
-            switch (linkMode[(size_t)i])
-            {
-                case LinkMode::LinkX_Off: amtStr = "(" + valStr + "*x*y)"; break;
-                case LinkMode::LinkX_On:  amtStr = "(" + valStr + "*sin(x*3.14159265358979323846)*y)"; break;
-                case LinkMode::LinkY_Off: amtStr = valStr; break;
-                case LinkMode::LinkY_On:  amtStr = "(" + valStr + "*y)"; break;
-            }
+            juce::String amtStr = buildAmtExpr(valStr, linkMode[(size_t)i], false);
 
             if (type == "time_scale")
+            {
                 t_scale += "*(1+" + amtStr + ")";
+                if (mod.window) applyWindow = true;
+            }
             else if (type == "x_shift")
+            {
                 x_shift += "+" + amtStr;
+            }
             else if (type == "x_warp")
+            {
                 x_warp_code = juce::String(mod.code).replace("{x}", x_warp_code).replace("{amt}", amtStr);
+            }
             else if (type == "phase_add")
             {
                 juce::String internal_t = "(x*" + PI2 + ")";
@@ -375,11 +456,7 @@ namespace FormulaGen
             }
             else if (type == "bitcrush")
             {
-                bool isLinkY = (linkMode[(size_t)i] == LinkMode::LinkY_On);
-                double q_static = 30.0 - (val * 28.0);
-                juce::String q_link = "(30-" + formatNum(val * 28.0) + "*y)";
-                juce::String step = isLinkY ? ("1/" + q_link) : formatNum(1.0 / q_static);
-                postOps.push_back({ true, {}, {}, step });
+                postOps.push_back({ true, {}, {}, buildBitcrushLevelsExpr(val, linkMode[(size_t)i], false) });
             }
             else if (type == "amp" || type == "shape" || type == "mix")
             {
@@ -399,11 +476,16 @@ namespace FormulaGen
         ModPipeline pipe;
         pipe.xReadExpr = x_fin_str.removeCharacters(" \t\r\n");
 
+        if (applyWindow)
+        {
+            pipe.postOpExprs.push_back("v*(1-cos(x*" + PI2 + "))/2");
+        }
+
         for (auto& op : postOps)
         {
             juce::String expr;
             if (op.isBitcrush)
-                expr = "v-mod(v," + op.step + ")";
+                expr = "rint(v*" + op.levelsExpr + ")/" + op.levelsExpr;
             else
                 expr = juce::String(op.code)
                            .replace("{v}", "v")
