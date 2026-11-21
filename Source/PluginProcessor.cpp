@@ -1037,6 +1037,9 @@ void WavetableAudioProcessor::performPanicReset() noexcept
     subBusBuffer.clear();
 
     masterLimiter.reset();
+    meterPeakL.store(0.0f, std::memory_order_relaxed);
+    meterPeakR.store(0.0f, std::memory_order_relaxed);
+    meterMinGain.store(1.0f, std::memory_order_relaxed);
 
     outputScopeData.fill(0.0f);
     tempScopeBuffer.fill(0.0f);
@@ -2052,18 +2055,34 @@ void WavetableAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, juc
         left[i] *= cg; right[i] *= cg;
     }
 
-    if (pLimitOn->load(std::memory_order_relaxed) > 0.5f) {
+    const bool limOn = pLimitOn->load(std::memory_order_relaxed) > 0.5f;
+    meterLimiterOn.store(limOn, std::memory_order_relaxed);
+    if (limOn) {
         masterLimiter.setCeiling(pLimitCeil->load(std::memory_order_relaxed));
         masterLimiter.process(buffer);
+        const float bMinGain = masterLimiter.getLastMinGain();
+        float prevMin = meterMinGain.load(std::memory_order_relaxed);
+        while (bMinGain < prevMin && !meterMinGain.compare_exchange_weak(prevMin, bMinGain, std::memory_order_relaxed)) {}
+    } else {
+        meterMinGain.store(1.0f, std::memory_order_relaxed);
     }
 
-    // ★ 最終出力 NaN / Inf / 異常値サニタイズ (万一の数値破綻からスピーカー・ホストを100%保護)
+    // ★ 最終出力 NaN / Inf / 異常値サニタイズ & 最終OUTメーターピーク計測
+    float blockPeakL = 0.0f, blockPeakR = 0.0f;
     for (int i = 0; i < numSamples; ++i) {
         if (!std::isfinite(left[i]))  left[i]  = 0.0f;
         if (!std::isfinite(right[i])) right[i] = 0.0f;
+        blockPeakL = std::max(blockPeakL, std::abs(left[i]));
+        blockPeakR = std::max(blockPeakR, std::abs(right[i]));
         tempScopeBuffer[(size_t)scopeWriteIndex] = (left[i] + right[i]) * 0.5f;
         scopeWriteIndex++;
         if (scopeWriteIndex >= 512) { outputScopeData = tempScopeBuffer; scopeWriteIndex = 0; }
+    }
+    {
+        float prevL = meterPeakL.load(std::memory_order_relaxed);
+        while (blockPeakL > prevL && !meterPeakL.compare_exchange_weak(prevL, blockPeakL, std::memory_order_relaxed)) {}
+        float prevR = meterPeakR.load(std::memory_order_relaxed);
+        while (blockPeakR > prevR && !meterPeakR.compare_exchange_weak(prevR, blockPeakR, std::memory_order_relaxed)) {}
     }
 }
 

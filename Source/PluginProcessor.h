@@ -183,6 +183,15 @@ public:
     int getArpCurrentStep() const noexcept       { return arpeggiator.getCurrentStep(); }
     int getArpCurrentEuclidStep() const noexcept { return arpeggiator.getCurrentEuclidStep(); }
 
+    // ★ ヘッダー最終 OUT メーター & Limiter GR 表示用 (ロックフリー Peak/MinGain 取り出し)
+    void consumeOutputMeter(float& outPeakL, float& outPeakR, float& outMinGain, bool& outLimiterOn) noexcept
+    {
+        outPeakL     = meterPeakL.exchange(0.0f, std::memory_order_relaxed);
+        outPeakR     = meterPeakR.exchange(0.0f, std::memory_order_relaxed);
+        outMinGain   = meterMinGain.exchange(1.0f, std::memory_order_relaxed);
+        outLimiterOn = meterLimiterOn.load(std::memory_order_relaxed);
+    }
+
     struct StepSeqRndPattern {
         int loopStart = 1;
         int loopEnd = 16;
@@ -211,6 +220,10 @@ private:
     std::atomic<float> previewVelocity{ 0.85f };
     std::atomic<int>   previewDurationMs{ 900 };
     ZeroLatencyLimiter masterLimiter;
+    std::atomic<float> meterPeakL{ 0.0f };
+    std::atomic<float> meterPeakR{ 0.0f };
+    std::atomic<float> meterMinGain{ 1.0f };
+    std::atomic<bool>  meterLimiterOn{ true };
     WavetableOscillator displayOscillator; // ★ Phase 4: GUI スレッド専用の波形表示オシレータ（共有ロックフリースロット使用）
     SpectralMorphProcessor displaySpectralMorph;
 

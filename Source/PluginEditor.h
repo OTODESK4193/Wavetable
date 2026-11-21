@@ -130,5 +130,20 @@ private:
     //   60Hz -> 20Hz に間引く。見た目の滑らかさは十分保たれる。
     int scopeUpdateCounter = 0;
 
+    // ★ V1.1.0B045: ヘッダー最終 OUT ステレオレベルメーター & Limiter GR メーター状態
+    float meterLevelL = 0.0f;
+    float meterLevelR = 0.0f;
+    float meterHoldL  = 0.0f;
+    float meterHoldR  = 0.0f;
+    int   meterHoldFramesL = 0;
+    int   meterHoldFramesR = 0;
+    float meterReadoutPeak = 0.0f;
+    int   meterReadoutHoldFrames = 0;
+    float meterGrDb = 0.0f;
+    int   meterGrHoldFrames = 0;
+    bool  meterLimiterOn = true;
+
+    void drawHeaderOutputMeter(juce::Graphics& g);
+
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(WavetableAudioProcessorEditor)
 };

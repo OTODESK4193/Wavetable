@@ -21,8 +21,11 @@ public:
     void reset() noexcept
     {
         currentGain = 1.0f;
+        lastBlockMinGain = 1.0f;
         smoothedCeiling = targetCeiling;
     }
+
+    float getLastMinGain() const noexcept { return lastBlockMinGain; }
 
     void setCeiling(float ceilDb) noexcept
     {
@@ -40,6 +43,7 @@ public:
         float* chPtr1 = (numCh > 1) ? buffer.getWritePointer(1) : nullptr;
         const float cAlpha = ceilSmoothAlpha;
         const float relC = releaseCoef;
+        float blockMinGain = 1.0f;
 
         for (int i = 0; i < numSamples; ++i)
         {
@@ -80,6 +84,7 @@ public:
                 currentGain = relC * currentGain + (1.0f - relC) * targetGain;
 
             if (!std::isfinite(currentGain)) currentGain = 1.0f;
+            blockMinGain = std::min(blockMinGain, currentGain);
 
             chPtr0[i] = juce::jlimit(-ceilVal, ceilVal, sL * currentGain);
             if (chPtr1 != nullptr)
@@ -90,6 +95,7 @@ public:
                 p[i] = juce::jlimit(-ceilVal, ceilVal, p[i] * currentGain);
             }
         }
+        lastBlockMinGain = blockMinGain;
     }
 
 private:
@@ -98,5 +104,6 @@ private:
     float smoothedCeiling = 1.0f;
     float ceilSmoothAlpha = 0.0045f;
     float currentGain = 1.0f;
+    float lastBlockMinGain = 1.0f;
     float releaseCoef = 0.999546f; // ★ prepare() 前でも 50ms @44.1kHz の安全な既定値
 };

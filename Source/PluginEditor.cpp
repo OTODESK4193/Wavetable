@@ -677,12 +677,232 @@ void WavetableAudioProcessorEditor::timerCallback()
         audioProcessor.getStaticWaveform(tempBuffer);
         scope.updateStaticWave(tempBuffer.data(), 512);
     }
+
+    // --- ヘッダー最終 OUT メーター & Limiter GR の更新 (60Hz バリスティクス) ---
+    {
+        float rawPeakL = 0.0f, rawPeakR = 0.0f, rawMinGain = 1.0f;
+        bool limOn = true;
+        audioProcessor.consumeOutputMeter(rawPeakL, rawPeakR, rawMinGain, limOn);
+
+        const bool wasActive = (meterLevelL > 1.0e-5f || meterLevelR > 1.0e-5f
+                             || meterHoldL > 1.0e-5f  || meterHoldR > 1.0e-5f
+                             || meterReadoutPeak > 1.0e-5f || meterGrDb < -0.02f
+                             || limOn != meterLimiterOn);
+        meterLimiterOn = limOn;
+
+        // Instant attack, smooth exponential decay
+        if (rawPeakL >= meterLevelL) meterLevelL = rawPeakL;
+        else                         meterLevelL *= 0.86f;
+        if (meterLevelL < 1.0e-5f)   meterLevelL = 0.0f;
+
+        if (rawPeakR >= meterLevelR) meterLevelR = rawPeakR;
+        else                         meterLevelR *= 0.86f;
+        if (meterLevelR < 1.0e-5f)   meterLevelR = 0.0f;
+
+        // Peak hold needles (~0.75s hold)
+        if (rawPeakL >= meterHoldL) { meterHoldL = rawPeakL; meterHoldFramesL = 45; }
+        else if (meterHoldFramesL > 0) { --meterHoldFramesL; }
+        else { meterHoldL *= 0.93f; if (meterHoldL < 1.0e-5f) meterHoldL = 0.0f; }
+
+        if (rawPeakR >= meterHoldR) { meterHoldR = rawPeakR; meterHoldFramesR = 45; }
+        else if (meterHoldFramesR > 0) { --meterHoldFramesR; }
+        else { meterHoldR *= 0.93f; if (meterHoldR < 1.0e-5f) meterHoldR = 0.0f; }
+
+        // Steady numeric dB peak readout (~0.5s hold)
+        const float rawMaxLR = std::max(rawPeakL, rawPeakR);
+        if (rawMaxLR >= meterReadoutPeak) { meterReadoutPeak = rawMaxLR; meterReadoutHoldFrames = 30; }
+        else if (meterReadoutHoldFrames > 0) { --meterReadoutHoldFrames; }
+        else { meterReadoutPeak *= 0.90f; if (meterReadoutPeak < 1.0e-4f) meterReadoutPeak = 0.0f; }
+
+        // Limiter Gain Reduction (dB, negative value e.g. -1.0f)
+        if (limOn)
+        {
+            const float rawGrDb = (rawMinGain < 0.9988f)
+                                    ? juce::Decibels::gainToDecibels(std::max(1.0e-4f, rawMinGain))
+                                    : 0.0f;
+            if (rawGrDb <= meterGrDb && rawGrDb < -0.02f)
+            {
+                meterGrDb = rawGrDb;
+                meterGrHoldFrames = 24;
+            }
+            else if (meterGrHoldFrames > 0)
+            {
+                --meterGrHoldFrames;
+            }
+            else
+            {
+                meterGrDb *= 0.86f;
+                if (meterGrDb > -0.03f) meterGrDb = 0.0f;
+            }
+        }
+        else
+        {
+            meterGrDb = 0.0f;
+            meterGrHoldFrames = 0;
+        }
+
+        const bool isActive = (meterLevelL > 1.0e-5f || meterLevelR > 1.0e-5f
+                            || meterHoldL > 1.0e-5f  || meterHoldR > 1.0e-5f
+                            || meterReadoutPeak > 1.0e-5f || meterGrDb < -0.02f);
+        if (wasActive || isActive)
+            content.repaint(410, 36, 496, 22);
+    }
 }
 
 // ==============================================================================
 void WavetableAudioProcessorEditor::paint(juce::Graphics& g)
 {
     g.fillAll(WTColors::bg);
+}
+
+void WavetableAudioProcessorEditor::drawHeaderOutputMeter(juce::Graphics& g)
+{
+    const juce::Rectangle<float> box(412.0f, 38.0f, 492.0f, 18.0f);
+
+    // 1. カプセル背景 & 枠線
+    g.setColour(WTColors::bg.darker(0.38f));
+    g.fillRoundedRectangle(box, 4.5f);
+    g.setColour(WTColors::panelLine.withAlpha(0.75f));
+    g.drawRoundedRectangle(box.reduced(0.5f), 4.5f, 1.0f);
+
+    auto dbToNorm = [](float linear) noexcept -> float
+    {
+        if (linear <= 1.0e-5f) return 0.0f;
+        const float db = juce::Decibels::gainToDecibels(linear, -48.0f);
+        return juce::jlimit(0.0f, 1.0f, (db + 48.0f) / 51.0f); // -48dB .. +3dB
+    };
+
+    const float normL = dbToNorm(meterLevelL);
+    const float normR = dbToNorm(meterLevelR);
+    const float holdNormL = dbToNorm(meterHoldL);
+    const float holdNormR = dbToNorm(meterHoldR);
+    const bool isClipping = (meterHoldL > 1.001f || meterHoldR > 1.001f);
+    const bool hasSignal  = (normL > 0.005f || normR > 0.005f);
+
+    // 2. 左端ステータスLED + "OUT" ラベル
+    const juce::Colour ledCol = isClipping ? WTColors::rose
+                              : (hasSignal ? WTColors::mint : WTColors::textDim.withAlpha(0.30f));
+    g.setColour(ledCol);
+    g.fillEllipse(418.0f, 45.0f, 4.0f, 4.0f);
+    if (hasSignal || isClipping)
+    {
+        g.setColour(ledCol.withAlpha(0.28f));
+        g.fillEllipse(416.5f, 43.5f, 7.0f, 7.0f);
+    }
+
+    g.setFont(juce::Font(juce::FontOptions(9.5f, juce::Font::bold)));
+    g.setColour(hasSignal ? WTColors::text : WTColors::textDim);
+    g.drawText("OUT", 424, 38, 24, 18, juce::Justification::centredLeft);
+
+    // 3. ステレオ横長バー (L / R 2段)
+    const float barX = 450.0f;
+    const float barW = 264.0f;
+    const float barH = 4.2f;
+    const float barYL = 41.8f;
+    const float barYR = 48.0f;
+
+    g.setColour(WTColors::knobTrack.darker(0.38f));
+    g.fillRoundedRectangle(barX, barYL, barW, barH, 1.5f);
+    g.fillRoundedRectangle(barX, barYR, barW, barH, 1.5f);
+
+    // dB目盛りガイド線 (-36, -24, -12, -6, 0dB)
+    for (float tickDb : { -36.0f, -24.0f, -12.0f, -6.0f, 0.0f })
+    {
+        const float tNorm = (tickDb + 48.0f) / 51.0f;
+        const float tx = barX + barW * tNorm;
+        g.setColour(tickDb == 0.0f ? WTColors::peach.withAlpha(0.55f)
+                                   : WTColors::panelLine.withAlpha(0.35f));
+        g.drawVerticalLine((int)std::round(tx), barYL - 0.5f, barYR + barH + 0.5f);
+    }
+
+    auto drawChannelFill = [&](float y, float norm, float holdNorm)
+    {
+        if (norm > 0.002f)
+        {
+            const float fillW = juce::jlimit(1.5f, barW, barW * norm);
+            juce::ColourGradient grad(WTColors::mint, barX, y,
+                                      WTColors::rose, barX + barW, y, false);
+            grad.addColour(0.55, WTColors::babyBlue);
+            grad.addColour(0.84, WTColors::lavender);
+            grad.addColour(0.94, WTColors::peach);
+            g.setGradientFill(grad);
+            g.fillRoundedRectangle(barX, y, fillW, barH, 1.5f);
+
+            // お洒落なマイクロLEDセグメントスリット
+            g.setColour(WTColors::bg.darker(0.45f).withAlpha(0.55f));
+            for (float sx = barX + 4.0f; sx < barX + fillW - 1.0f; sx += 4.0f)
+                g.fillRect(sx, y, 0.8f, barH);
+        }
+        if (holdNorm > 0.005f)
+        {
+            const float hx = juce::jlimit(barX, barX + barW - 1.5f, barX + barW * holdNorm);
+            const bool holdClip = (holdNorm >= (48.0f / 51.0f));
+            g.setColour(holdClip ? WTColors::rose.brighter(0.3f) : WTColors::text.withAlpha(0.92f));
+            g.fillRect(hx, y - 0.3f, 1.6f, barH + 0.6f);
+        }
+    };
+
+    drawChannelFill(barYL, normL, holdNormL);
+    drawChannelFill(barYR, normR, holdNormR);
+
+    // 4. 最終 OUT ピーク dB 数値表示
+    g.setFont(juce::Font(juce::FontOptions(10.0f, juce::Font::bold)));
+    if (meterReadoutPeak > 1.0e-4f)
+    {
+        const float peakDb = juce::Decibels::gainToDecibels(meterReadoutPeak, -99.0f);
+        const juce::String dbStr = (peakDb >= 0.0f ? "+" : "") + juce::String(peakDb, 1) + "dB";
+        g.setColour(peakDb > 0.05f ? WTColors::rose.brighter(0.25f) : WTColors::text.withAlpha(0.90f));
+        g.drawText(dbStr, 716, 38, 56, 18, juce::Justification::centredRight);
+    }
+    else
+    {
+        g.setColour(WTColors::textDim.withAlpha(0.55f));
+        g.drawText("-inf dB", 716, 38, 56, 18, juce::Justification::centredRight);
+    }
+
+    // 5. セパレータ
+    g.setColour(WTColors::panelLine.withAlpha(0.75f));
+    g.drawVerticalLine(778, 41.0f, 53.0f);
+
+    // 6. Limiter Gain Reduction (GR) セクション
+    if (meterLimiterOn)
+    {
+        const bool isReducing = (meterGrDb <= -0.05f);
+        g.setFont(juce::Font(juce::FontOptions(9.5f, juce::Font::bold)));
+        g.setColour(isReducing ? WTColors::peach : WTColors::textDim);
+        g.drawText("GR", 784, 38, 18, 18, juce::Justification::centredLeft);
+
+        // 右から左へ伸びる GR アッテネーションバー (0 .. -12dB フルスケール)
+        const float grBarX = 803.0f;
+        const float grBarW = 42.0f;
+        const float grBarY = 44.2f;
+        const float grBarH = 5.6f;
+        g.setColour(WTColors::knobTrack.darker(0.38f));
+        g.fillRoundedRectangle(grBarX, grBarY, grBarW, grBarH, 1.8f);
+
+        if (isReducing)
+        {
+            const float grNorm = juce::jlimit(0.0f, 1.0f, std::abs(meterGrDb) / 12.0f);
+            const float fillW = juce::jlimit(1.5f, grBarW, grBarW * grNorm);
+            juce::ColourGradient grGrad(WTColors::peach, grBarX + grBarW, grBarY,
+                                        WTColors::rose,  grBarX,          grBarY, false);
+            g.setGradientFill(grGrad);
+            g.fillRoundedRectangle(grBarX + grBarW - fillW, grBarY, fillW, grBarH, 1.8f);
+        }
+
+        // GR 数値表示 (例: "-1.0dB" / "0.0dB")
+        const float dispGr = isReducing ? meterGrDb : 0.0f;
+        const juce::String grStr = (isReducing ? juce::String(dispGr, 1) : "0.0") + "dB";
+        g.setFont(juce::Font(juce::FontOptions(10.0f, juce::Font::bold)));
+        g.setColour(isReducing ? WTColors::rose.brighter(0.3f) : WTColors::textDim.withAlpha(0.75f));
+        g.drawText(grStr, 847, 38, 52, 18, juce::Justification::centredRight);
+    }
+    else
+    {
+        g.setFont(juce::Font(juce::FontOptions(9.5f, juce::Font::bold)));
+        g.setColour(WTColors::textDim.withAlpha(0.45f));
+        g.drawText("LIMITER OFF", 784, 38, 114, 18, juce::Justification::centred);
+    }
 }
 
 void WavetableAudioProcessorEditor::paintContent(juce::Graphics& g)
@@ -697,13 +917,16 @@ void WavetableAudioProcessorEditor::paintContent(juce::Graphics& g)
 
     g.setColour(WTColors::textDim);
     g.setFont(juce::Font(juce::FontOptions(11.0f)));
-    g.drawText("OTODESK  |  Polyphonic Wavetable Synthesizer V1.1.0B044", 22, 40, 520, 14,
+    g.drawText("OTODESK  |  Polyphonic Wavetable Synthesizer V1.1.0B045", 22, 40, 385, 14,
                juce::Justification::centredLeft);
+
+    // ★ V1.1.0B045: 最終 OUT 横長ステレオメーター & Limiter GR 表示
+    drawHeaderOutputMeter(g);
 
     // 現在のウェーブテーブル名
     g.setFont(juce::Font(juce::FontOptions(11.0f, juce::Font::bold)));
     g.setColour(WTColors::text.withAlpha(0.85f));
-    g.drawText("WT:  " + currentWavetableName(), 560, 40, kBaseW - 580, 16,
+    g.drawText("WT:  " + currentWavetableName(), 914, 40, kBaseW - 934, 16,
                juce::Justification::centredRight);
 
     // --- アクティブタブのアンダーライン ---
