@@ -752,6 +752,8 @@ void WavetableAudioProcessor::setStateInformation(const void* data, int sizeInBy
                 else if (fn.containsIgnoreCase("Organ 01"))     { loadEmbeddedWavetable("ESW_Real_Organ_01.wav"); ok = true; }
                 else if (fn.containsIgnoreCase("Deep_Saw"))     { loadEmbeddedWavetable("Deep_Saw.wav"); ok = true; }
                 else if (fn.containsIgnoreCase("Digital_Bell")) { loadEmbeddedWavetable("Digital_Bell_03.wav"); ok = true; }
+                else if (fn.containsIgnoreCase("Advanced"))     { loadEmbeddedWavetable("ESW_FM_Advanced.wav"); ok = true; }
+                else if (fn.containsIgnoreCase("bs_formula") || fn.containsIgnoreCase("Mechanic")) { loadEmbeddedWavetable("Mechanic_Pluck.wav"); ok = true; }
                 else if (juce::File(customPath).existsAsFile()) {
                     loadCustomWavetable(juce::File(customPath));
                     ok = true;
@@ -953,6 +955,8 @@ void WavetableAudioProcessor::loadEmbeddedWavetable(const juce::String& name) {
     else if (name == "FM_13.wav") { resData = BinaryData::FM_13_wav; resSize = BinaryData::FM_13_wavSize; }
     else if (name == "ESW_D_Saw.wav") { resData = BinaryData::ESW_D_Saw_wav; resSize = BinaryData::ESW_D_Saw_wavSize; }
     else if (name == "ESW_Real_Organ_01.wav") { resData = BinaryData::ESW_Real_Organ_01_wav; resSize = BinaryData::ESW_Real_Organ_01_wavSize; }
+    else if (name == "ESW_FM_Advanced.wav") { resData = BinaryData::ESW_FM_Advanced_wav; resSize = BinaryData::ESW_FM_Advanced_wavSize; }
+    else if (name == "Mechanic_Pluck.wav") { resData = BinaryData::Mechanic_Pluck_wav; resSize = BinaryData::Mechanic_Pluck_wavSize; }
 
     if (resData != nullptr && resSize > 0) {
         voiceManager.loadEmbeddedWavetable(resData, resSize);

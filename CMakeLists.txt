@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.22)
 
-project(Wavetable VERSION 1.1.0 LANGUAGES C CXX)
+project(Wavetable VERSION 1.1.2 LANGUAGES C CXX)
 
 # VST3の互換エラー回避
 set(JUCE_VST3_AUTO_MANIFEST OFF)
@@ -26,9 +26,9 @@ juce_add_plugin(Wavetable
     COPY_PLUGIN_AFTER_BUILD FALSE
     VST3_AUTO_MANIFEST FALSE
     PLUGIN_MANUFACTURER_CODE "Otdk"
-    PLUGIN_CODE "Wvtb"
+    PLUGIN_CODE "Wvt2"
     FORMATS VST3 Standalone
-    PRODUCT_NAME "Wavetable1.1.0"
+    PRODUCT_NAME "Wavetable1.1.2"
     CHANNEL_CONFIGS 0,2
 )
 
@@ -145,6 +145,8 @@ juce_add_binary_data(WavetableFactoryTables
         Assets/Wavetables_Factory/FM_13.wav
         Assets/Wavetables_Factory/ESW_D_Saw.wav
         Assets/Wavetables_Factory/ESW_Real_Organ_01.wav
+        Assets/Wavetables_Factory/ESW_FM_Advanced.wav
+        Assets/Wavetables_Factory/Mechanic_Pluck.wav
 )
 
 juce_generate_juce_header(Wavetable)

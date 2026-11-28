@@ -19,14 +19,28 @@ public:
         Plucks
     };
 
-    static juce::String generate(WavetableAudioProcessor& processor)
+    static juce::String generate(WavetableAudioProcessor& processor, int categoryMask = 0x7F)
     {
+        std::vector<Category> allowed;
+        if ((categoryMask & (1 << 0)) != 0) allowed.push_back(Category::Bass);
+        if ((categoryMask & (1 << 1)) != 0) allowed.push_back(Category::Brass);
+        if ((categoryMask & (1 << 2)) != 0) allowed.push_back(Category::Leads);
+        if ((categoryMask & (1 << 3)) != 0) allowed.push_back(Category::Mallets);
+        if ((categoryMask & (1 << 4)) != 0) allowed.push_back(Category::Organ);
+        if ((categoryMask & (1 << 5)) != 0) allowed.push_back(Category::Pads);
+        if ((categoryMask & (1 << 6)) != 0) allowed.push_back(Category::Plucks);
+
+        if (allowed.empty())
+        {
+            allowed = { Category::Bass, Category::Brass, Category::Leads, Category::Mallets, Category::Organ, Category::Pads, Category::Plucks };
+        }
+
         std::random_device rd;
         std::mt19937 gen(rd());
 
-        // 7カテゴリからランダムに1つ選定
-        std::uniform_int_distribution<int> catDist(0, 6);
-        Category category = static_cast<Category>(catDist(gen));
+        // 許可されたカテゴリからランダムに1つ選定
+        std::uniform_int_distribution<size_t> catDist(0, allowed.size() - 1);
+        Category category = allowed[catDist(gen)];
 
         auto setParam = [&](const juce::String& paramId, float value) {
             if (auto* param = processor.getAPVTS().getParameter(paramId)) {
@@ -40,6 +54,11 @@ public:
         };
 
         auto rChoice = [&](const std::vector<int>& items) -> int {
+            std::uniform_int_distribution<size_t> d(0, items.size() - 1);
+            return items[d(gen)];
+        };
+
+        auto rChoiceStr = [&](const std::vector<juce::String>& items) -> juce::String {
             std::uniform_int_distribution<size_t> d(0, items.size() - 1);
             return items[d(gen)];
         };
@@ -68,6 +87,11 @@ public:
         setParam("m_pitch", 0.0f);
         setParam("m_vib", 0.0f);
 
+        // 基本シェイパー・ドライブ・FM のリセット（前プリセット残留防止）
+        setParam("osc_fm", 0.0f);
+        setParam("dist_drive", 1.0f);
+        setParam("shp_amt", 0.0f);
+
         // モッドマトリクスの初期化 (クリーンアップ)
         for (int s = 0; s < WavetableAudioProcessor::kNumMatrixSlots; ++s) {
             setParam("matrix_src_" + juce::String(s), 0.0f);
@@ -83,14 +107,36 @@ public:
 
         juce::String catName = "";
         int wtIndex = 0;
+        juce::String embeddedWtName = "";
+
+        // 75%の確率で組み込みWavetable(BinaryData)を使用し、25%で基本ファクトリー波形を使用
+        auto pickWavetable = [&](const std::vector<int>& factoryChoices, const std::vector<juce::String>& embeddedChoices)
+        {
+            if (!embeddedChoices.empty() && rFloat(0.0f, 1.0f) < 0.75f)
+            {
+                embeddedWtName = rChoiceStr(embeddedChoices);
+                wtIndex = -1;
+            }
+            else
+            {
+                embeddedWtName = "";
+                wtIndex = rChoice(factoryChoices);
+            }
+        };
 
         switch (category)
         {
         case Category::Bass:
         {
             catName = "Bass";
-            // 倍音豊かなファクトリーテーブル (0: Analog, 1: Basic Shapes, 4: FM, 8: Modern)
-            wtIndex = rChoice({ 0, 1, 4, 8 });
+            setParam("max_voices", 1.0f);
+            // 倍音豊かなファクトリーテーブル + 組み込みWavetable
+            pickWavetable(
+                { 0, 1, 4, 8 },
+                { "Deep_Saw.wav", "ESW_Growl_Roar.wav", "Growl_11.wav", "Growl_We_Wow.wav",
+                  "Dist_Tube.wav", "Square_Saw_I.wav", "Shaper_Wave6.wav",
+                  "ESW_Digital_Simple_Formant.wav", "FM_13.wav", "ESW_FM_Advanced.wav", "Saw_Collection.wav" }
+            );
             setParam("osc_pos", rFloat(0.0f, 1.0f));
 
             // オシレータ: モノラル〜引き締まったユニゾン
@@ -183,9 +229,16 @@ public:
 
         case Category::Brass:
         {
-            catName = "Brass";
-            // 金管系ファクトリーテーブル (1: Basic, 5: Saw, 6: Warm, 11: Brass Horns)
-            wtIndex = rChoice({ 1, 5, 6, 11 });
+            bool isPolyBrass = (rChoice({ 0, 1, 1 }) != 0); // 約67%でPoly Brass、約33%でMono Brass
+            catName = isPolyBrass ? "Poly Brass" : "Brass";
+            setParam("max_voices", isPolyBrass ? (float)rChoice({ 6, 8, 12 }) : 1.0f);
+
+            // 金管系ファクトリーテーブル + 組み込みWavetable
+            pickWavetable(
+                { 1, 5, 6, 11 },
+                { "Deep_Saw.wav", "Saw_Collection.wav", "ESW_D_Saw.wav",
+                  "Square_Saw_I.wav", "Dist_Tube.wav", "Shaper_Wave6.wav" }
+            );
             setParam("osc_pos", rFloat(0.1f, 0.9f));
 
             // オシレータ: 3〜5ボイスの広がり
@@ -227,11 +280,11 @@ public:
             setParam("f_a_sus", rFloat(0.2f, 0.5f));
             setParam("f_a_rel", 0.30f);
 
-            // ピッチ
+            // ピッチ (Poly時はレガート・グライドオフで和音を綺麗に鳴らす)
             setParam("osc_pdecay_amt", 0.0f);
             setParam("osc_pdecay_time", 10.0f);
-            setParam("m_glide", rFloat(0.0f, 20.0f));
-            setParam("m_legato", 1.0f);
+            setParam("m_glide", isPolyBrass ? 0.0f : rFloat(0.0f, 20.0f));
+            setParam("m_legato", isPolyBrass ? 0.0f : 1.0f);
 
             // FX: 軽いコーラスとウォームなアンプ
             setParam("fx_cho_on", 1.0f);
@@ -253,8 +306,14 @@ public:
         case Category::Leads:
         {
             catName = "Lead";
-            // リード系ファクトリーテーブル (1: Basic, 2: Sync, 3: Additive, 7: Harmonics)
-            wtIndex = rChoice({ 1, 2, 3, 7 });
+            setParam("max_voices", (float)rChoice({ 1, 1, 8 }));
+            // リード系ファクトリーテーブル + 組み込みWavetable
+            pickWavetable(
+                { 1, 2, 3, 7 },
+                { "Saw_Collection.wav", "ESW_D_Saw.wav", "Square_Saw_I.wav", "Deep_Saw.wav",
+                  "Electric_Guitar.wav", "Circle_VPS.wav", "Dist_Tube.wav",
+                  "FM_13.wav", "ESW_FM_Advanced.wav", "Vocal_Ayee_Ahh_02.wav", "ESW_Digital_Simple_Formant.wav" }
+            );
             setParam("osc_pos", rFloat(0.0f, 1.0f));
 
             // オシレータ: 3〜7ボイスの太いリード
@@ -318,8 +377,13 @@ public:
         case Category::Mallets:
         {
             catName = "Mallet";
-            // ベル・打楽器・FMテーブル (0: Sine, 4: FM, 12: Metallic Mallet)
-            wtIndex = rChoice({ 0, 4, 12 });
+            setParam("max_voices", 12.0f);
+            // ベル・打楽器・FMテーブル + 組み込みWavetable
+            pickWavetable(
+                { 0, 4, 12 },
+                { "Digital_Bell_03.wav", "FM_13.wav", "ESW_FM_Advanced.wav",
+                  "Mechanic_Pluck.wav", "Circle_VPS.wav", "Electric_Guitar.wav" }
+            );
             setParam("osc_pos", rFloat(0.0f, 0.8f));
 
             setParam("osc_uni", 1.0f);
@@ -374,8 +438,12 @@ public:
         case Category::Organ:
         {
             catName = "Organ";
-            // ドローバーオルガンテーブル (10: Drawbar Organ, 0: Sine)
-            wtIndex = rChoice({ 0, 10 });
+            setParam("max_voices", 12.0f);
+            // ドローバーオルガンテーブル + 組み込みWavetable
+            pickWavetable(
+                { 0, 10 },
+                { "ESW_Real_Organ_01.wav", "Square_Saw_I.wav", "Circle_VPS.wav", "Vocal_Ahhh_01.wav" }
+            );
             setParam("osc_pos", rFloat(0.2f, 1.0f));
 
             setParam("osc_uni", 1.0f);
@@ -424,8 +492,14 @@ public:
         case Category::Pads:
         {
             catName = "Pad";
-            // 豊かに広がるパッドテーブル (全テーブルから一様抽選)
-            wtIndex = rChoice({ 0, 1, 3, 5, 6, 7, 10, 11, 13 });
+            setParam("max_voices", 12.0f);
+            // 豊かに広がるパッドテーブル + 組み込みWavetable
+            pickWavetable(
+                { 0, 1, 3, 5, 6, 7, 10, 11, 13 },
+                { "Vocal_Ahhh_01.wav", "Vocal_Ayee_Ahh_02.wav", "Vocal_AhWoYeYo.wav",
+                  "ESW_D_Saw.wav", "Saw_Collection.wav", "Circle_VPS.wav",
+                  "Digital_Bell_03.wav", "ESW_Real_Organ_01.wav", "Deep_Saw.wav" }
+            );
             setParam("osc_pos", rFloat(0.0f, 1.0f));
 
             // ★ オシレータ: 5〜9ボイス、深いデチューン、最大幅
@@ -489,8 +563,14 @@ public:
         case Category::Plucks:
         {
             catName = "Pluck";
-            // プラック系ファクトリーテーブル (1: Basic, 2: Sync, 4: FM, 7: Harmonics)
-            wtIndex = rChoice({ 1, 2, 4, 7 });
+            setParam("max_voices", 12.0f);
+            // プラック系ファクトリーテーブル + 組み込みWavetable
+            pickWavetable(
+                { 1, 2, 4, 7 },
+                { "ESW_FM_Advanced.wav", "Mechanic_Pluck.wav", "Digital_Bell_03.wav",
+                  "FM_13.wav", "Electric_Guitar.wav", "Circle_VPS.wav",
+                  "Square_Saw_I.wav", "ESW_Digital_Simple_Formant.wav", "Saw_Collection.wav" }
+            );
             setParam("osc_pos", rFloat(0.0f, 0.9f));
 
             setParam("osc_uni", (float)rChoice({ 1, 2, 3 }));
@@ -540,7 +620,16 @@ public:
         }
 
         // ウェーブテーブルのロード
-        processor.loadFactoryWavetable(wtIndex);
+        if (embeddedWtName.isNotEmpty())
+        {
+            processor.loadEmbeddedWavetable(embeddedWtName);
+            setParam("osc_wave", -1.0f);
+        }
+        else
+        {
+            setParam("osc_wave", (float)wtIndex);
+            processor.loadFactoryWavetable(wtIndex);
+        }
 
         // 生成プリセット名の決定
         std::uniform_int_distribution<int> numDist(1, 99);

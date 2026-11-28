@@ -41,7 +41,7 @@ public:
     juce::AudioProcessorEditor* createEditor() override;
     bool hasEditor() const override { return true; }
 
-    const juce::String getName() const override { return "Wavetable1.1.0"; }
+    const juce::String getName() const override { return "Wavetable1.1.2"; }
     bool acceptsMidi() const override { return true; }
     bool producesMidi() const override { return false; }
     double getTailLengthSeconds() const override { return 0.0; }
@@ -203,6 +203,9 @@ public:
 
     // ★ 変更：ID（番号）ではなく、プリセットの「名前」を記憶する
     juce::String lastSelectedPresetName = "Init";
+
+    // ★ GENERATE機能の対象カテゴリマスク (Bit 0:Bass, 1:Brass, 2:Leads, 3:Mallets, 4:Organ, 5:Pads, 6:Plucks)
+    int generateCategoryMask = 0x7F;
 
 private:
     juce::AudioProcessorValueTreeState apvts;

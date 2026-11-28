@@ -61,6 +61,18 @@ public:
         refresh();
     }
 
+    void visibilityChanged() override
+    {
+        if (isVisible())
+        {
+            catList.selectRow(selCat, false, true);
+            subList.selectRow(selSub, false, true);
+            catList.repaint();
+            subList.repaint();
+            fileList.repaint();
+        }
+    }
+
     void refresh() { scan(); updateSubCategories(); }
 
     void paint(juce::Graphics& g) override
@@ -271,7 +283,10 @@ private:
             for (auto& p : allPresets) if (!subCategories.contains(p.subCat)) subCategories.add(p.subCat);
         }
         selSub = 0;
+        subList.selectRow(0, false, true);
         subList.updateContent();
+        subList.repaint();
+        catList.repaint();
         updateFiles();
     }
 
@@ -344,14 +359,30 @@ private:
         PresetBrowser* owner = nullptr;
         int getNumRows() override { return owner ? owner->categories.size() : 0; }
         void paintListBoxItem(int r, juce::Graphics& g, int w, int h, bool) override {
-            if (!owner) return; bool a = (r == owner->selCat);
+            if (!owner) return;
+            bool a = (r == owner->selCat);
             if (a) g.fillAll(WTColors::knobTrack.brighter(0.12f));
+            else   g.fillAll(WTColors::panel.darker(0.35f));
             g.setColour(a ? WTColors::text : WTColors::textDim);
             g.setFont(juce::Font(16.0f, juce::Font::bold));
             g.drawText(owner->categories[r], 12, 0, w - 20, h, juce::Justification::centredLeft);
         }
+        void selectedRowsChanged(int lastRowSelected) override {
+            if (owner && lastRowSelected >= 0 && lastRowSelected < owner->categories.size()) {
+                if (owner->selCat != lastRowSelected) {
+                    owner->selCat = lastRowSelected;
+                    owner->catList.repaint();
+                    owner->updateSubCategories();
+                }
+            }
+        }
         void listBoxItemClicked(int r, const juce::MouseEvent&) override {
-            if (owner) { owner->selCat = r; owner->updateSubCategories(); }
+            if (owner && r >= 0 && r < owner->categories.size()) {
+                owner->selCat = r;
+                owner->catList.selectRow(r, false, true);
+                owner->catList.repaint();
+                owner->updateSubCategories();
+            }
         }
     } catModel;
 
@@ -359,14 +390,30 @@ private:
         PresetBrowser* owner = nullptr;
         int getNumRows() override { return owner ? owner->subCategories.size() : 0; }
         void paintListBoxItem(int r, juce::Graphics& g, int w, int h, bool) override {
-            if (!owner) return; bool a = (r == owner->selSub);
+            if (!owner) return;
+            bool a = (r == owner->selSub);
             if (a) g.fillAll(WTColors::knobTrack.brighter(0.22f));
+            else   g.fillAll(WTColors::panel.darker(0.20f));
             g.setColour(a ? WTColors::text : WTColors::textDim);
             g.setFont(juce::Font(15.0f));
             g.drawText(owner->subCategories[r], 12, 0, w - 20, h, juce::Justification::centredLeft);
         }
+        void selectedRowsChanged(int lastRowSelected) override {
+            if (owner && lastRowSelected >= 0 && lastRowSelected < owner->subCategories.size()) {
+                if (owner->selSub != lastRowSelected) {
+                    owner->selSub = lastRowSelected;
+                    owner->subList.repaint();
+                    owner->updateFiles();
+                }
+            }
+        }
         void listBoxItemClicked(int r, const juce::MouseEvent&) override {
-            if (owner) { owner->selSub = r; owner->updateFiles(); }
+            if (owner && r >= 0 && r < owner->subCategories.size()) {
+                owner->selSub = r;
+                owner->subList.selectRow(r, false, true);
+                owner->subList.repaint();
+                owner->updateFiles();
+            }
         }
     } subModel;
 

@@ -86,7 +86,7 @@ WavetableAudioProcessorEditor::WavetableAudioProcessorEditor(WavetableAudioProce
     logoBtn.onClick = [this] { openGuide(); };
     content.addAndMakeVisible(logoBtn);
 
-    for (auto* b : { &generateBtn, &presetBrowseBtn, &prevPresetBtn, &nextPresetBtn, &panicBtn, &wtBrowseBtn, &prevWaveBtn, &nextWaveBtn, &rndWaveBtn })
+    for (juce::TextButton* b : { static_cast<juce::TextButton*>(&generateBtn), &presetBrowseBtn, &prevPresetBtn, &nextPresetBtn, &panicBtn, &wtBrowseBtn, &prevWaveBtn, &nextWaveBtn, &rndWaveBtn })
     {
         b->setColour(juce::TextButton::buttonColourId, WTColors::knobTrack);
         b->setColour(juce::TextButton::textColourOffId, WTColors::text);
@@ -95,11 +95,124 @@ WavetableAudioProcessorEditor::WavetableAudioProcessorEditor(WavetableAudioProce
 
     generateBtn.setColour(juce::TextButton::buttonColourId, WTColors::accentOsc.withAlpha(0.20f));
     generateBtn.setColour(juce::TextButton::textColourOffId, WTColors::accentOsc.brighter(0.3f));
+    generateBtn.setTooltip("Left-click: Generate random sound / Right-click: Filter categories (Bass, Plucks, etc.)");
     generateBtn.onClick = [this]
     {
-        juce::String name = SoundGenerator::generate(audioProcessor);
+        juce::String name = SoundGenerator::generate(audioProcessor, audioProcessor.generateCategoryMask);
         presetNameLabel.setText(name, juce::dontSendNotification);
         content.repaint();
+    };
+    generateBtn.onRightClick = [this](const juce::MouseEvent&)
+    {
+        struct GenerateTargetsPanel : public juce::Component
+        {
+            WavetableAudioProcessor& proc;
+            std::function<void()> onGenerateNow;
+            std::array<juce::ToggleButton, 7> toggles;
+            juce::TextButton allOnBtn  { "All On" };
+            juce::TextButton allOffBtn { "All Off" };
+            juce::TextButton genNowBtn { "GENERATE" };
+            juce::TextButton closeBtn  { "Close" };
+
+            GenerateTargetsPanel(WavetableAudioProcessor& p, std::function<void()> genCb)
+                : proc(p), onGenerateNow(std::move(genCb))
+            {
+                const char* catNames[] = { "Bass", "Brass", "Leads", "Mallets", "Organ", "Pads", "Plucks" };
+                for (int i = 0; i < 7; ++i)
+                {
+                    toggles[i].setButtonText(catNames[i]);
+                    toggles[i].setToggleState((proc.generateCategoryMask & (1 << i)) != 0, juce::dontSendNotification);
+                    toggles[i].setColour(juce::ToggleButton::textColourId, WTColors::text);
+                    toggles[i].setColour(juce::ToggleButton::tickColourId, WTColors::accentOsc.brighter(0.3f));
+                    toggles[i].setColour(juce::ToggleButton::tickDisabledColourId, WTColors::panelLine);
+                    toggles[i].onClick = [this, i]
+                    {
+                        if (toggles[i].getToggleState())
+                            proc.generateCategoryMask |= (1 << i);
+                        else
+                            proc.generateCategoryMask &= ~(1 << i);
+                    };
+                    addAndMakeVisible(toggles[i]);
+                }
+
+                auto styleBtn = [](juce::TextButton& b, juce::Colour bg, juce::Colour fg)
+                {
+                    b.setColour(juce::TextButton::buttonColourId, bg);
+                    b.setColour(juce::TextButton::textColourOffId, fg);
+                };
+                styleBtn(allOnBtn,  WTColors::knobTrack, WTColors::text);
+                styleBtn(allOffBtn, WTColors::knobTrack, WTColors::textDim);
+                styleBtn(genNowBtn, WTColors::accentOsc.withAlpha(0.28f), WTColors::accentOsc.brighter(0.35f));
+                styleBtn(closeBtn,  WTColors::knobTrack, WTColors::text);
+
+                allOnBtn.onClick = [this]
+                {
+                    proc.generateCategoryMask = 0x7F;
+                    for (int i = 0; i < 7; ++i)
+                        toggles[i].setToggleState(true, juce::dontSendNotification);
+                };
+                allOffBtn.onClick = [this]
+                {
+                    proc.generateCategoryMask = 0;
+                    for (int i = 0; i < 7; ++i)
+                        toggles[i].setToggleState(false, juce::dontSendNotification);
+                };
+                genNowBtn.onClick = [this]
+                {
+                    if (onGenerateNow) onGenerateNow();
+                };
+                closeBtn.onClick = [this]
+                {
+                    if (auto* box = findParentComponentOfClass<juce::CallOutBox>())
+                        box->dismiss();
+                };
+
+                addAndMakeVisible(allOnBtn);
+                addAndMakeVisible(allOffBtn);
+                addAndMakeVisible(genNowBtn);
+                addAndMakeVisible(closeBtn);
+
+                setSize(224, 300);
+            }
+
+            void paint(juce::Graphics& g) override
+            {
+                g.fillAll(WTColors::panel);
+                g.setColour(WTColors::accentOsc.brighter(0.3f));
+                g.setFont(juce::Font(juce::FontOptions(12.5f, juce::Font::bold)));
+                g.drawText("GENERATE TARGETS", 12, 8, getWidth() - 24, 20, juce::Justification::centredLeft);
+
+                g.setColour(WTColors::panelLine);
+                g.drawHorizontalLine(31, 10.0f, static_cast<float>(getWidth() - 10));
+                g.drawHorizontalLine(224, 10.0f, static_cast<float>(getWidth() - 10));
+            }
+
+            void resized() override
+            {
+                int y = 38;
+                for (int i = 0; i < 7; ++i)
+                {
+                    toggles[i].setBounds(14, y, getWidth() - 28, 24);
+                    y += 26;
+                }
+
+                int btnW = (getWidth() - 32) / 2;
+                allOnBtn .setBounds(12, 232, btnW, 24);
+                allOffBtn.setBounds(20 + btnW, 232, btnW, 24);
+
+                genNowBtn.setBounds(12, 264, btnW, 26);
+                closeBtn .setBounds(20 + btnW, 264, btnW, 26);
+            }
+        };
+
+        auto panel = std::make_unique<GenerateTargetsPanel>(audioProcessor, [this]
+        {
+            juce::String name = SoundGenerator::generate(audioProcessor, audioProcessor.generateCategoryMask);
+            presetNameLabel.setText(name, juce::dontSendNotification);
+            content.repaint();
+        });
+
+        juce::CallOutBox::launchAsynchronously(std::move(panel), generateBtn.getBounds(), &content);
     };
 
     panicBtn.setColour(juce::TextButton::buttonColourId, WTColors::rose.withAlpha(0.22f));
@@ -959,7 +1072,7 @@ void WavetableAudioProcessorEditor::paintContent(juce::Graphics& g)
 
     g.setColour(WTColors::textDim);
     g.setFont(juce::Font(juce::FontOptions(11.0f)));
-    g.drawText("OTODESK  |  Polyphonic Wavetable Synthesizer V1.1.0B045", 22, 40, 385, 14,
+    g.drawText("OTODESK  |  Polyphonic Wavetable Synthesizer V1.1.2", 22, 40, 385, 14,
                juce::Justification::centredLeft);
 
     // ★ V1.1.0B045: 最終 OUT 横長ステレオメーター & Limiter GR 表示

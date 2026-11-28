@@ -1609,8 +1609,22 @@ public:
         };
 
         currentFactoryIndex = (int)apvts.getRawParameterValue("osc_wave")->load();
+        catList.selectRow(selectedCategoryIdx, false, true);
+        subCatList.selectRow(selectedSubCategoryIdx, false, true);
         updateSubCategories();
         updatePanelVisibility();
+    }
+
+    void visibilityChanged() override
+    {
+        if (isVisible())
+        {
+            catList.selectRow(selectedCategoryIdx, false, true);
+            subCatList.selectRow(selectedSubCategoryIdx, false, true);
+            catList.repaint();
+            subCatList.repaint();
+            fileList.repaint();
+        }
     }
 
     void deactivateFormulaPreview()
@@ -1663,7 +1677,10 @@ public:
             }
         }
         selectedSubCategoryIdx = 0;
+        subCatList.selectRow(0, false, true);
         subCatList.updateContent();
+        subCatList.repaint();
+        catList.repaint();
         updateFiles();
     }
 
@@ -1954,13 +1971,26 @@ private:
             if (!owner) return;
             bool isActive = (row == owner->selectedCategoryIdx);
             if (isActive) g.fillAll(WTColors::knobTrack.brighter(0.10f));
+            else          g.fillAll(WTColors::bg.withAlpha(0.98f));
             g.setColour(isActive ? WTColors::text : WTColors::textDim);
             g.setFont(18.0f);
             g.drawText(owner->categories[row], 15, 0, w - 30, h, juce::Justification::centredLeft);
         }
+        void selectedRowsChanged(int lastRowSelected) override {
+            if (owner && lastRowSelected >= 0 && lastRowSelected < owner->categories.size()) {
+                if (owner->selectedCategoryIdx != lastRowSelected) {
+                    owner->selectedCategoryIdx = lastRowSelected;
+                    owner->catList.repaint();
+                    owner->updateSubCategories();
+                    owner->updatePanelVisibility();
+                }
+            }
+        }
         void listBoxItemClicked(int row, const juce::MouseEvent&) override {
-            if (!owner) return;
+            if (!owner || row < 0 || row >= owner->categories.size()) return;
             owner->selectedCategoryIdx = row;
+            owner->catList.selectRow(row, false, true);
+            owner->catList.repaint();
             owner->updateSubCategories();
             owner->updatePanelVisibility();
         }
@@ -1974,13 +2004,25 @@ private:
             if (!owner) return;
             bool isActive = (row == owner->selectedSubCategoryIdx);
             if (isActive) g.fillAll(WTColors::knobTrack.brighter(0.20f));
+            else          g.fillAll(WTColors::panel.darker(0.25f).withAlpha(0.98f));
             g.setColour(isActive ? WTColors::text : WTColors::textDim);
             g.setFont(18.0f);
             g.drawText(owner->subCategories[row], 15, 0, w - 30, h, juce::Justification::centredLeft);
         }
+        void selectedRowsChanged(int lastRowSelected) override {
+            if (owner && lastRowSelected >= 0 && lastRowSelected < owner->subCategories.size()) {
+                if (owner->selectedSubCategoryIdx != lastRowSelected) {
+                    owner->selectedSubCategoryIdx = lastRowSelected;
+                    owner->subCatList.repaint();
+                    owner->updateFiles();
+                }
+            }
+        }
         void listBoxItemClicked(int row, const juce::MouseEvent&) override {
-            if (!owner) return;
+            if (!owner || row < 0 || row >= owner->subCategories.size()) return;
             owner->selectedSubCategoryIdx = row;
+            owner->subCatList.selectRow(row, false, true);
+            owner->subCatList.repaint();
             owner->updateFiles();
         }
     } subCatModel;
