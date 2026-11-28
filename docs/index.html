@@ -1,0 +1,620 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>WAVETABLE 1.1.0 かんたん機能ガイド</title>
+<style>
+  :root{
+    --bg:#0c1017; --card:#151b26; --card-inner:#1b2332; --line:#253043; --txt:#e6edf8; --sub:#94a3b8;
+    --acc:#2fe8c3; --acc2:#7c77f8; --pink:#f472b6; --rose:#f43f5e; --peach:#fb923c; --ok:#4ade80; --warn:#facc15;
+  }
+  *{box-sizing:border-box}
+  html{scroll-behavior:smooth}
+  body{margin:0;background:var(--bg);color:var(--txt);
+    font-family:"Hiragino Sans","Noto Sans JP","Yu Gothic UI",sans-serif;
+    font-size:16px;line-height:1.75;-webkit-text-size-adjust:100%}
+  .wrap{max-width:760px;margin:0 auto;padding:0 20px 80px}
+  header{padding:42px 0 24px;text-align:center}
+  header h1{font-size:32px;margin:0;letter-spacing:.06em;font-weight:900;
+    background:linear-gradient(90deg,var(--acc),var(--acc2),var(--pink));-webkit-background-clip:text;background-clip:text;color:transparent}
+  header p{color:var(--sub);margin:8px 0 0;font-size:15px}
+  nav{position:sticky;top:0;z-index:20;background:rgba(12,16,23,.95);backdrop-filter:blur(8px);
+    border-bottom:1px solid var(--line);margin:0 -20px;padding:10px 16px;
+    display:flex;gap:8px;overflow-x:auto;white-space:nowrap;-webkit-overflow-scrolling:touch}
+  nav a{color:var(--txt);text-decoration:none;font-size:13px;font-weight:bold;padding:6px 14px;border:1px solid var(--line);
+    border-radius:999px;background:var(--card);flex:0 0 auto;transition:all .15s ease}
+  nav a:hover{border-color:var(--acc);color:var(--acc);background:var(--card-inner)}
+  h2{font-size:24px;margin:50px 0 16px;padding-left:14px;border-left:5px solid var(--acc);color:#fff;letter-spacing:.02em}
+  h3{font-size:18px;margin:0 0 8px;color:#fff;display:flex;align-items:center;flex-wrap:wrap;gap:8px}
+  .card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:18px 20px;margin:14px 0;box-shadow:0 4px 12px rgba(0,0,0,0.2)}
+  .tag{display:inline-block;font-size:11px;color:#0c1017;background:var(--acc);border-radius:6px;padding:2px 8px;font-weight:800;vertical-align:middle}
+  .tag-sub{background:var(--acc2);color:#fff}
+  .tag-warn{background:var(--peach);color:#0c1017}
+  .one{font-weight:bold;color:var(--acc);margin:4px 0 8px;font-size:15.5px}
+  .turn{display:grid;grid-template-columns:auto 1fr;gap:6px 12px;margin:10px 0;font-size:15px;background:var(--card-inner);padding:10px 14px;border-radius:10px;border:1px solid rgba(255,255,255,0.04)}
+  .turn b{white-space:nowrap}
+  .l{color:#67e8f9}.r{color:#f472b6}
+  .tip{font-size:14.5px;color:var(--ok);margin:8px 0 0;line-height:1.6}
+  .note{font-size:14.5px;color:var(--warn);margin:8px 0 0;line-height:1.6}
+  ul.simple{margin:6px 0;padding-left:1.3em}
+  ul.simple li{margin:4px 0}
+  .flow{counter-reset:s;list-style:none;padding:0;margin:0}
+  .flow li{counter-increment:s;position:relative;background:var(--card);border:1px solid var(--line);
+    border-radius:12px;padding:14px 16px 14px 54px;margin:0 0 24px}
+  .flow li::before{content:counter(s);position:absolute;left:14px;top:14px;width:28px;height:28px;border-radius:50%;
+    background:var(--acc);color:var(--bg);font-weight:900;text-align:center;line-height:28px;font-size:14px}
+  .flow li:not(:last-child)::after{content:"▼";position:absolute;left:50%;bottom:-22px;transform:translateX(-50%);color:var(--sub);font-size:13px}
+  .flow small{display:block;color:var(--sub);font-size:13.5px;margin-top:4px}
+  .grid-list{display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:10px;margin-top:10px}
+  .grid-list div{background:var(--card-inner);border:1px solid var(--line);border-radius:10px;padding:10px 14px;font-size:14px}
+  .grid-list b{color:var(--acc)}
+  .badge{display:inline-block;padding:2px 8px;border-radius:4px;font-size:12px;font-weight:bold;background:rgba(255,255,255,0.08);margin-right:6px}
+  footer{color:var(--sub);text-align:center;font-size:13.5px;margin-top:60px;padding-top:20px;border-top:1px solid var(--line)}
+</style>
+</head>
+<body>
+<div class="wrap">
+
+<header>
+  <h1>W A V E T A B L E</h1>
+  <p>ポリフォニック・ウェーブテーブル・シンセサイザー V1.1.0<br>かんたん機能ガイド ／ 全ノブ・ボタン完全解説</p>
+</header>
+
+<nav>
+  <a href="#words">用語のキホン</a>
+  <a href="#flow">音の流れ</a>
+  <a href="#header">ヘッダー・画面</a>
+  <a href="#main">MAIN</a>
+  <a href="#filter">FILTER</a>
+  <a href="#lfo">LFO</a>
+  <a href="#mseg">MSEG</a>
+  <a href="#env">ENV</a>
+  <a href="#matrix">MATRIX</a>
+  <a href="#color">COLOR</a>
+  <a href="#dyn">DYN</a>
+  <a href="#fx">FX</a>
+  <a href="#arp">ARP</a>
+  <a href="#config">CONFIG</a>
+  <a href="#browser">波形・数式・プリセット</a>
+</nav>
+
+<!-- ============ 用語 ============ -->
+<h2 id="words">まず知っておきたい言葉（シンセのキホン）</h2>
+
+<div class="card">
+  <h3>ウェーブテーブル（Wavetable）とは？</h3>
+  <p class="one">「パラパラ漫画のように、音の波形がなめらかに変化する仕組み」。</p>
+  <p>昔ながらのシンセは「ノコギリ波」「矩形波」など固定された1つの波形しか出せませんでした。ウェーブテーブルは、数十〜数百個の異なる波形が1枚のシートに並んでおり、針（POSノブ）を動かすことで、丸い音からギラギラした金属音へ、人間の声のように、生き物のように時間とともに音色を移り変わらせることができます。</p>
+  <p class="tip">💡 鍵盤を弾いたときにこの位置をゆっくり動かすだけで、近未来的なEDMベースや感動的なパッドが生まれます。</p>
+</div>
+
+<div class="card">
+  <h3>モーフ（Morph）とは？</h3>
+  <p class="one">波形を「曲げる・折りたたむ・周波数を切る」超強力な波形改造装置。</p>
+  <p>WAVETABLEには独立した <b>3基のモーフスロット（A / B / C）</b> が搭載されており、それぞれに <b>19種類もの変形モード</b> が用意されています。もとのウェーブテーブルが同じでも、モーフを通すことで丸いサイン波が極悪な唸り声（Growl）になったり、サイバーなFMサウンドへと劇的に変貌します。</p>
+</div>
+
+<div class="card">
+  <h3>ユニゾン（Unison）とデチューン（Detune）とは？</h3>
+  <p class="one">「合唱団」のように、たくさんの音を重ねて分厚く広げること。</p>
+  <p>1つの音程に対して最大12個のオシレーターを同時に鳴らし、それぞれの音程をわざとほんの少しだけズラします（デチューン）。これにより、トランスの「スーパーソウ」や分厚いベースのような、圧倒的な立体感と太さが生まれます。WAVETABLEは音量が不自然に膨らまない自動ゲイン補正付きです。</p>
+</div>
+
+<div class="card">
+  <h3>FM変調（周波数変調）とは？</h3>
+  <p class="one">音程を超超高速で揺らして、金属的な「ギラッ」とした倍音を生む技術。</p>
+  <p>耳では「揺れ」として聴き取れないほど超高速（音そのものの速さ）でピッチを揺らすと、不思議なことに元の音にはなかった鋭い倍音（金属音、ベル、アタックの効いたベース）が加わります。</p>
+</div>
+
+<div class="card">
+  <h3>LFO / MSEG / ENV（変調器：モジュレーター）の違い</h3>
+  <p class="one">音のツマミを「自動で回してくれるロボットの手」。</p>
+  <ul class="simple">
+    <li><b>LFO</b>：一定のリズムで「波」のように行ったり来たり揺らす（ビブラートやワウワウ音に）。</li>
+    <li><b>MSEG</b>：点と線で「自由な形の曲線」を描いて動かす（複雑なリズムやステップ変化に）。</li>
+    <li><b>ENV（エンベロープ）</b>：鍵盤を「押した瞬間」「押している間」「離した後」の時間変化を作る（ピチッと弾く音や、ふわーっと立ち上がる音に）。</li>
+  </ul>
+</div>
+
+<div class="card">
+  <h3>変調マトリクス（Modulation Matrix）とは？</h3>
+  <p class="one">「誰が（LFOなど）」「どこを（フィルターなど）」「どれくらい動かすか」を決める配線盤。</p>
+  <p>例えば「LFO 1 で フィルターのカットオフを 50% 揺らす」といった命令を、18個のスロットで自由に組むことができます。</p>
+</div>
+
+<!-- ============ 音の流れ ============ -->
+<h2 id="flow">WAVETABLE の音の流れ（シグナルフロー）</h2>
+<p>キーボードを弾いた音が、どんな順番で加工されてスピーカーから出ていくかです。</p>
+
+<ol class="flow">
+  <li><b>メイン・ウェーブテーブル発音</b><small>選択したテーブルから波形を読み出し、POS・ピッチ・ユニゾン・FM変調を適用</small></li>
+  <li><b>3段モーフスロット（Morph A → B → C）</b><small>19種類のモードで波形を自在に変形・スペクトル加工</small></li>
+  <li><b>サブオシレーター（SUB OSC）</b><small>重低音を支える別オシレーターが合流。メインとサブは別バスとして管理される</small></li>
+  <li><b>ディストーション ＆ サインシェイパー</b><small>フィルターの前に配置。音を歪ませて太く荒々しい倍音を追加</small></li>
+  <li><b>デュアル・マルチモードフィルター（Filter A / B）</b><small>12種類のフィルターで不要な帯域を削ったり強調。直列（Serial）または並列（Parallel）で通過</small></li>
+  <li><b>アンプエンベロープ（AMP ENV）</b><small>鍵盤を押して離すまでの音量変化（A・D・S・R）を形成</small></li>
+  <li><b>物理音響 COLOR エンジン</b><small>和音を学習（Learn）し、21種の物理インパルス応答（IR）でクリスタル・金属・水・ガラスの残響やキラキラしたアルペジオを追加</small></li>
+  <li><b>ダイナミクス（DYN: OTT ＆ Soothe）</b><small>3バンドOTTコンプで音圧と密度を爆上げし、16バンドSootheで耳障りな周波数のトゲを自動除去</small></li>
+  <li><b>4基のエフェクトラック（FX: Chorus / Delay / Reverb / Amp）</b><small>▲▼で接続順序を自由に入れ替え可能。サブ低音だけエフェクトをスルーする設定もワンタッチ</small></li>
+  <li><b>マスターゲイン ＆ グライド ＆ ピッチベンド</b><small>最終音量の決定と、鍵盤間の滑らかな音程移動</small></li>
+  <li><b>ゼロレイテンシー・リミッター</b><small>どんなに過激な音作りをしても音が割れないよう、天井（Ceiling）でピタッと安全に抑え込む</small></li>
+  <li><b>ステレオ最終出力</b><small>ヘッダーのステレオメーターとGRメーターに表示されてDAWへ出力</small></li>
+</ol>
+
+<!-- ============ ヘッダー ============ -->
+<h2 id="header">ヘッダーパネル ＆ 画面表示</h2>
+<p>プラグインの一番上に並んでいる便利な機能と、リアルタイム画面です。</p>
+
+<div class="card">
+  <h3>GUI左上：W A V E T A B L E ロゴ</h3>
+  <p class="one">クリックすると、いつでもこの「かんたん機能ガイド」がブラウザで開きます！</p>
+  <p>音作りに迷ったときやノブの意味を確かめたいときは、いつでも左上のロゴをクリックしてください。</p>
+</div>
+
+<div class="card">
+  <h3>GENERATE ボタン</h3>
+  <p class="one">1クリックで実戦投入できる高品質サウンドを全自動生成するAIサウンドメイク！</p>
+  <p>Bass、Brass、Leads、Mallets、Organ、Pads、Plucks の7つの音楽ジャンルから、音響工学のルールに沿って破綻のない美しいプリセットを瞬時に組み立ててくれます。</p>
+  <p class="tip">💡 アイデアに困ったときは、とりあえず GENERATE を何回か押すだけで即戦力の音が手に入ります。</p>
+</div>
+
+<div class="card">
+  <h3>プリセットバー（PRESET / ◀ ▶ / 名前）</h3>
+  <p class="one">音色の呼び出し・切り替え・保存を行います。</p>
+  <ul class="simple">
+    <li><b>PRESET</b>：プリセットブラウザが画面下部に展開します。</li>
+    <li><b>◀ ▶</b>：前後のプリセットへ素早くスキップ。</li>
+    <li><b>プリセット名枠</b>：現在読み込まれている音色名が表示されます。</li>
+  </ul>
+</div>
+
+<div class="card">
+  <h3>PANIC（パニック）ボタン</h3>
+  <p class="one">「音が止まらない！」「ハウリングした！」というときの緊急停止ボタン。</p>
+  <p>押した瞬間にすべての発音中のボイス、アルペジエイター、ディレイやリバーブの長い余韻を安全にゼロにフェードアウト・リセットします。ノブの設定はそのまま維持されます。</p>
+</div>
+
+<div class="card">
+  <h3>WT BROWSE / ◀ ▶ / RND（ウェーブテーブル選択）</h3>
+  <p class="one">オシレーターの元となる波形ファイルを素早く選びます。</p>
+  <ul class="simple">
+    <li><b>WT BROWSE</b>：波形ブラウザとお絵かき/数式生成（Formula）画面を開きます。</li>
+    <li><b>◀ ▶</b>：次の波形ファイルへ切り替え。</li>
+    <li><b>RND</b>：ランダムに波形を選び出します。</li>
+  </ul>
+</div>
+
+<div class="card">
+  <h3>ステレオ OUT メーター ＆ Limiter GR メーター</h3>
+  <p class="one">音の大きさと、リミッターがどれくらい効いているかをリアルタイム監視。</p>
+  <p>緑・青・ピンク・赤の美しいLEDメーターで左右の音量ピークを表示。右側の「GR」はリミッターが音量を抑え込んだ量（dB）を示し、音が割れていないか一目で確認できます。</p>
+</div>
+
+<div class="card">
+  <h3>2画面リアルタイムスコープ</h3>
+  <p class="one">音の「形」と「動き」を目で見ながら音作りできます。</p>
+  <ul class="simple">
+    <li><b>左画面（SOURCE）</b>：現在鳴っているウェーブテーブルの1周期分の波形をリアルタイム描画。モーフやFMで波形が歪む様子がそのまま見えます。</li>
+    <li><b>右画面（OUTPUT）</b>：Granular風のおしゃれなドットマトリクスで出力音を描画。※FILTERタブを開いているときは「フィルターカーブ特性図」、DYNタブを開いているときは「マルチバンド圧縮メーター」に自動的に切り替わります！</li>
+  </ul>
+</div>
+
+<!-- ============ MAIN ============ -->
+<h2 id="main">MAIN タブ</h2>
+<p>音作りの心臓部です。オシレーター、歪み、アンプエンベロープ、サブ低音、演奏設定がまとまっています。</p>
+
+<div class="card">
+  <h3>1. WAVETABLE セクション</h3>
+  <p class="one">メインの音色を作り出すオシレーター。</p>
+  <div class="turn">
+    <b>OSC ボタン</b><span>メインオシレーターの ON / OFF 切替</span>
+    <b>LEVEL</b><span>オシレーターの音量（0.0〜1.0）</span>
+    <b>POS</b><span>ウェーブテーブルの読み出し位置。パラパラ漫画のページをめくるように波形が変化</span>
+    <b>PITCH</b><span>音程（±24半音＝2オクターブ）</span>
+    <b>P.DECAY</b><span>鍵盤を押した瞬間に音程をピュンと落とす深さ（±24半音）。アタック感の強調に</span>
+    <b>P.TIME</b><span>音程が元に戻るまでの速さ（1〜2000ms）</span>
+    <b>DRIFT</b><span>ビンテージ・アナログシンセ特有の、自然で心地よいピッチのゆらぎ</span>
+    <b>UNISON</b><span>同時に重ねて鳴らす音の数（1〜12ボイス）</span>
+    <b>DETUNE</b><span>重ねた音のピッチのズレ量。右に回すほど極太でワイドな音に</span>
+    <b>DET MODE</b><span>デチューンの広がり方（Classic, Linear, Exp, Drift, Chorus）を選択</span>
+    <b>WIDTH</b><span>ユニゾン音のステレオ左右の広がり（0でモノラル、1.0で最大）</span>
+    <b>FM AMT</b><span>FM変調の深さ。右に回すほどギラギラした金属倍音が増加</span>
+    <b>FM RATIO</b><span>FM変調の周波数比率（0.5x〜8.0x）。整数倍だと音楽的、半端な数だとベルやノイズに</span>
+    <b>FM MOD</b><span>FMをかけるモジュレーターの波形（Sine, Saw, Pulse, Triangle）</span>
+  </div>
+</div>
+
+<div class="card">
+  <h3>2. MORPH セクション（MORPH A / B / C）</h3>
+  <p class="one">3つのスロットで波形を魔改造する強力プロセッサー。</p>
+  <p>それぞれのスロットで <b>MODE</b> を選び、<b>AMT</b>（かかり具合）と <b>SHIFT</b>（基準位置）で調整します。</p>
+  <div class="grid-list">
+    <div><b>Bend (+/-)</b>：波形を左右にギュッと圧縮・伸張</div>
+    <div><b>PWM</b>：パルス幅変調。分厚くコーラスのような揺らぎ</div>
+    <div><b>Sync</b>：ハードシンク効果。攻撃的なリード音に</div>
+    <div><b>Mirror</b>：波形を中心で鏡のように折り返す</div>
+    <div><b>Fold</b>：波形が天井に当たると折り返す本物のウェーブフォルダ</div>
+    <div><b>Quantize</b>：波形の階段状デジタル量子化（ファミコン風）</div>
+    <div><b>Saturate</b>：波形を上下につぶして太く温かい歪みを追加</div>
+    <div><b>Random Amp</b>：倍音ごとの音量をランダムにかき乱す（Vital系）</div>
+    <div><b>Vocode</b>：人間の声帯のような母音フォルマント特性を付加</div>
+    <div><b>Harm Stretch</b>：倍音の間隔を0.5〜2.0倍に引き伸ばす</div>
+    <div><b>Spec Cut</b>：特定の周波数成分をスライスしてカット</div>
+    <div><b>Form Scale</b>：スペクトルのピーク位置を平行移動</div>
+    <div><b>Spec Blur</b>：音の粒立ちを時間方向にぼかして滑らかに</div>
+    <div><b>Odd/Even</b>：奇数倍音と偶数倍音のバランスをコントロール</div>
+    <div><b>Ring Lock</b>：音程に完全ロックしたピュアなリングモジュレーション</div>
+    <div><b>Harm Shift</b>：倍音を非整数にずらし、金属パイプのような響きに</div>
+    <div><b>Spec Gate</b>：大きい倍音だけを残し、繊細な音を間引いてスッキリ</div>
+    <div><b>Spec Mirror</b>：周波数スペクトルを途中で折り返す</div>
+  </div>
+</div>
+
+<div class="card">
+  <h3>3. DISTORTION ＆ SHAPER</h3>
+  <p class="one">フィルターに入る前に音を荒々しく太くする歪み回路。</p>
+  <div class="turn">
+    <b>DRIVE</b><span>アナログ風オーバードライブ。音をサチュレートして太く粘り強く</span>
+    <b>SHAPER</b><span>サイン波シェイパー。波形をうねらせて強烈な倍音を追加</span>
+    <b>RATE</b><span>サンプルレートリダクション。粗いザラザラした質感に</span>
+    <b>BITS</b><span>ビットクラッシャー（8bit〜4bitなど）。レトロゲーム風のローファイ感</span>
+  </div>
+</div>
+
+<div class="card">
+  <h3>4. AMP ENVELOPE（音量エンベロープ）</h3>
+  <p class="one">鍵盤を弾いてから音が消えるまでの音量の時間変化。</p>
+  <div class="turn">
+    <b>A (Attack)</b><span>鍵盤を押してから最大音量になるまでの時間。0で即座、右でふわっと立ち上がる</span>
+    <b>D (Decay)</b><span>最大音量からSustain音量へ落ち着くまでの時間</span>
+    <b>S (Sustain)</b><span>鍵盤を押したままキープしている間の音量レベル（0〜100%）</span>
+    <b>R (Release)</b><span>鍵盤を離したあと、音が完全に消えるまでの余韻の時間</span>
+  </div>
+</div>
+
+<div class="card">
+  <h3>5. ROUTING（8段ルーティング表）</h3>
+  <p class="one">メイン音（OSC）とサブ低音（SUB）のそれぞれについて、どのエフェクトを通すかを個別に選択。</p>
+  <p>DIST, FILT, OTT, SOOTHE, CHORUS, DELAY, REVERB, AMP の8列があり、点灯しているバスだけを通ります。</p>
+  <p class="tip">💡 「重低音のSUBだけはリバーブやディレイをかけずに芯を残したい！」という時は、SUB行のREVERB/DELAYを消すだけで解決します。</p>
+</div>
+
+<div class="card">
+  <h3>6. SUB OSC（サブオシレーター）</h3>
+  <p class="one">トラックの低音を支える土台となる独立オシレーター。</p>
+  <div class="turn">
+    <b>SUB ボタン</b><span>サブオシレーターの ON / OFF 切替</span>
+    <b>WAVE</b><span>基本波形（Sine: 濁らない低音、Triangle, Pulse, Saw: 太い低音）</span>
+    <b>LEVEL</b><span>サブオシレーターの音量</span>
+    <b>PITCH</b><span>ピッチ設定（通常は -12 や -24 半音で1〜2オクターブ下に設定）</span>
+  </div>
+</div>
+
+<div class="card">
+  <h3>7. PERFORMANCE（演奏・マスター設定）</h3>
+  <p class="one">全体の音量、同時発音数、演奏表現の設定。</p>
+  <div class="turn">
+    <b>GAIN</b><span>全体の最終出力ゲイン（音量）</span>
+    <b>M.PITCH</b><span>全体のマスターピッチ（±24半音）</span>
+    <b>VIB</b><span>ビブラートの深さ</span>
+    <b>POLY</b><span>最大同時発音数（1〜16ボイス）</span>
+    <b>VEL.SENS</b><span>ベロシティ（鍵盤を叩く強さ）への音量感度</span>
+    <b>GLIDE</b><span>ポルタメント時間。音程が次の鍵盤へ滑らかにつながる速さ</span>
+    <b>CEILING</b><span>最終リミッターの天井リミット音量</span>
+    <b>LEGATO</b><span>音をつなげて弾いたときにエンベロープをリトリガーしないレガート奏法ON/OFF</span>
+    <b>LIMITER</b><span>安全リミッター回路の ON / OFF</span>
+  </div>
+</div>
+
+<!-- ============ FILTER ============ -->
+<h2 id="filter">FILTER タブ</h2>
+<p>音のトーンを削ったり際立たせたりする、2基（A / B）の強力マルチモードフィルターです。</p>
+
+<div class="card">
+  <h3>ROUTING（直列 / 並列接続）</h3>
+  <p class="one">2基のフィルターをどういう順番で通すかを切り替えます。</p>
+  <div class="turn">
+    <b>Serial（直列）</b><span>IN → フィルターA → フィルターB → OUT の順に通る。MIXノブは「フィルターBの通過量」になります</span>
+    <b>Parallel（並列）</b><span>音が二手に分かれてAとBを別々に通り、最後に出口で混ざる。MIXノブは「AとBの音量バランス比」になります</span>
+  </div>
+  <p class="tip">💡 画面中央のグラフィカル配線図が、実際の接続順とMIX比率に合わせてリアルタイムに太さを変えて表示されます。</p>
+</div>
+
+<div class="card">
+  <h3>FILTER A / B の全コントロール</h3>
+  <p class="one">AとBで全く同じ高品位コントロールを個別に搭載。</p>
+  <div class="turn">
+    <b>ON</b><span>そのフィルターの ON / OFF（バイパス）</span>
+    <b>24dB</b><span>スロープ切替。OFFでなだらかな12dB/oct、ONでキレの鋭い24dB/oct</span>
+    <b>TYPE</b><span>12種類のフィルターアルゴリズムから選択（下記参照）</span>
+    <b>CUTOFF</b><span>フィルターの境目となる周波数（20Hz〜20,000Hz）</span>
+    <b>RESO</b><span>レゾナンス。カットオフ付近を鋭く持ち上げて「ミョンミョン」した独特の響きに</span>
+    <b>ENV AMT</b><span>下段の専用ADSRエンベロープでカットオフを動かす深さ</span>
+    <b>A / D / S / R</b><span>フィルター専用のエンベロープ時間設定</span>
+    <b>VOWEL</b><span>TYPEが「Vowel」の時のみ有効。母音（A - E - I - O - U）をモーフィング</span>
+    <b>COMB MIX</b><span>TYPEが「Comb+」の時のみ有効。原音とフィードバックの混ざり具合</span>
+  </div>
+
+  <div class="grid-list" style="margin-top:14px">
+    <div><b>LPF</b>：ローパス。高い音を削って丸く落ち着いた音に（王道）</div>
+    <div><b>HPF</b>：ハイパス。低い音を削ってシャープで軽い音に</div>
+    <div><b>BPF</b>：バンドパス。カットオフ付近の音だけを残しラジオ風に</div>
+    <div><b>Notch</b>：ノッチ。特定周波数だけをピンポイントでくり抜く</div>
+    <div><b>Comb</b>：コムフィルター。微小な遅延で金属的なフランジャー響き</div>
+    <div><b>Analog LPF</b>：名機モーグ・トランジスタラダー回路を精密シミュレート</div>
+    <div><b>Vowel</b>：人間の声帯を模したフォルマントフィルター</div>
+    <div><b>Comb+</b>：ドライ/ウェット比を調整できる拡張コムフィルター</div>
+    <div><b>Phaser</b>：位相をずらしてシュワシュワとうねるフェイザー</div>
+    <div><b>Diode Acid</b>：TB-303風の粘り気と強烈な歪みを持つアシッドフィルター</div>
+    <div><b>Sample & Hold</b>：カットオフを階段状にステップ変化させるフィルター</div>
+    <div><b>Drive SVF</b>：内部飽和ドライブを搭載した太いステートバリアブルフィルター</div>
+  </div>
+  <p class="tip">💡 このタブを開いている間、上部右側のスコープ画面に実際の合成フィルターカーブがリアルタイム表示されます。</p>
+</div>
+
+<!-- ============ LFO ============ -->
+<h2 id="lfo">LFO タブ</h2>
+<p>周期的な「揺れ」を作り出す3基（LFO 1 / 2 / 3）の低周波オシレーターです。</p>
+
+<div class="card">
+  <h3>LFO 1 / 2 / 3 のコントロール</h3>
+  <p class="one">音量、音程、フィルター、パンなどを自動で規則的に揺らします。</p>
+  <div class="turn">
+    <b>ON</b><span>そのLFOの有効化 / 無効化</span>
+    <b>SYNC</b><span>ホストDAWのテンポ（BPM）と同期するか、自由な周波数（Hz）で回すかの切替</span>
+    <b>WAVE</b><span>波形の種類（Sine: なめらか, Saw: 直線的急降下, Pulse: カチッカチッ, Random: ランダム階段, Triangle: 三角波）</span>
+    <b>TRIG</b><span>リセット方式（Free: 鍵盤に関係なく常に回る, Retrig: 鍵盤を弾くたび波形の先頭からリセット, OneShot: 1周期だけ再生して停止）</span>
+    <b>BEAT</b><span>SYNCがONの時の速さ（16小節〜1/32音符、3連符など13段階）</span>
+    <b>RATE</b><span>SYNCがOFFの時の速さ（0.01Hz〜50.0Hz）</span>
+    <b>AMOUNT</b><span>LFOの全体の出力の強さ（0〜100%）</span>
+    <b>SMOOTH</b><span>波形の角を丸める量。Random波形でも滑らかな手描きのような揺らぎになります</span>
+    <b>DELAY</b><span>鍵盤を押してからLFOが効き始めるまでの遅延時間（最大5秒）。「ロングトーンの後半だけビブラートをかけたい」時に必須！</span>
+  </div>
+  <p class="tip">💡 各LFOカードの右側には小さな波形画面があり、いまどの位置を走っているかが光るラインでリアルタイム表示されます。</p>
+</div>
+
+<!-- ============ MSEG ============ -->
+<h2 id="mseg">MSEG タブ</h2>
+<p>マウスで自由自在に折れ線・曲線を描ける「マルチセグメント・エンベロープ（MSEG 1 / 2）」です。</p>
+
+<div class="card">
+  <h3>MSEG エディターの使い方 ＆ コントロール</h3>
+  <p class="one">LFOとエンベロープのいいとこ取り。複雑なサイドチェインやリズムパターンを1本作れます。</p>
+  <div class="turn">
+    <b>ダブルクリック</b><span>その位置に新しいポイント（頂点）を追加／または既存ポイントを削除</span>
+    <b>ドラッグ</b><span>ポイントの位置（時間と高さ）を移動</span>
+    <b>Alt ＋ ドラッグ</b><span>2つのポイントを結ぶ直線を、山なりや谷なりの「曲線」に曲げる</span>
+    <b>LOOP ボタン</b><span>ONで最後まで行ったら先頭に戻って永遠にループ再生。OFFで1周したら最後の値でストップ</span>
+    <b>PRESET ボタン</b><span>Ramp Up/Down、Triangle、Square、Bounce、Zigzag、S-Curveなど12種類の定番カーブを一発呼び出し</span>
+    <b>SYNC / BEAT / RATE</b><span>曲のテンポに合わせて1小節、1拍などの長さでループさせる設定</span>
+    <b>DELAY</b><span>発音からMSEGが動き始めるまでの待ち時間</span>
+  </div>
+</div>
+
+<!-- ============ ENV ============ -->
+<h2 id="env">ENV タブ</h2>
+<p>変調専用の3基のエンベロープ（MOD ENV 1 / 2 / 3）です。※メイン音量用はMAINタブにあります。</p>
+
+<div class="card">
+  <h3>MOD ENV 1 / 2 / 3</h3>
+  <p class="one">「ピッチを最初に急上昇させたい」「フィルターを徐々に開きたい」などを担当。</p>
+  <div class="turn">
+    <b>A (Attack)</b><span>立ち上がり時間</span>
+    <b>D (Decay)</b><span>アタック後の減衰時間</span>
+    <b>S (Sustain)</b><span>キープ音量</span>
+    <b>R (Release)</b><span>離鍵後の余韻時間</span>
+    <b>SPEED</b><span>Sustainの形を保ったまま、A・D・R全体の時間を0.25倍〜8.0倍へ一括で伸び縮みさせる超便利ノブ！</span>
+    <b>AMOUNT</b><span>エンベロープの出力強度</span>
+    <b>PRESET ボタン</b><span>Fast Pluck, Perc Snap, Piano, Pad Swell, Bowed など9種類の定番シェイプを瞬時に適用</span>
+  </div>
+  <p class="tip">💡 右側のディスプレイにリアルタイムでエンベロープ形状が描かれ、現在の進行ステージが光るドットで追従します。</p>
+</div>
+
+<!-- ============ MATRIX ============ -->
+<h2 id="matrix">MATRIX タブ</h2>
+<p>モジュレーションの配線盤です。18個のスロットが2列で並んでいます。</p>
+
+<div class="card">
+  <h3>MATRIX レーンの設定項目</h3>
+  <p class="one">「誰が」「どういう極性で」「どれくらい」「どこを動かすか」を1行で指定。</p>
+  <div class="turn">
+    <b>SOURCE</b><span>動かす主（LFO 1〜3, MSEG 1〜2, Mod Env 1〜3, Velocity, ゲートベロシティ, ノート毎ランダムなど12種類）</span>
+    <b>POL (BIP)</b><span>極性切替。OFF（単極性: 0〜+Amount）または ON（双方向バイポーラ: -Amount〜+Amount）</span>
+    <b>AMOUNT</b><span>変調の深さスライダー（-1.0〜+1.0）</span>
+    <b>DESTINATION</b><span>動かされる対象（クリックするとオシレーター、フィルター、ピッチ、エフェクトなどのツリーメニューが開きます）</span>
+  </div>
+  <p class="tip">💡 マトリクスで接続されたツマミには、<b>白い円弧（変調が届く範囲）</b>と<b>リアルタイムで動く白いドット</b>が表示されるので、目で見てどれくらい動いているかが直感的に分かります！</p>
+</div>
+
+<!-- ============ COLOR ============ -->
+<h2 id="color">COLOR タブ</h2>
+<p>アコースティック・物理音響の響きをシンセ音に合成する魔法の空間・倍音付加装置です。</p>
+
+<div class="card">
+  <h3>1. COLOR IR GENERATOR</h3>
+  <p class="one">仮想の物体や部屋の「インパルス応答（IR）」をリアルタイム生成して音に重ねます。</p>
+  <div class="turn">
+    <b>COLOR ON</b><span>Color機能の有効化</span>
+    <b>LEARN CHORD ボタン</b><span>押すと「WAITING...」と点滅。MIDIキーボードで和音を押さえると、そのコードの周波数成分を自動学習して専用のIRを生成！</span>
+    <b>IR TYPE</b><span>21種類の物理音響モデル（水晶、鐘、金属棒、水滴、スライム、声帯、宇宙リバーブなど）</span>
+    <b>MIX / IR VOL</b><span>原音とColor音のバランス比、およびIR自体の音量</span>
+    <b>PRE HPF / POST HPF</b><span>IRに入る前、および出た後の低音をカットしてスッキリ整えるフィルター</span>
+    <b>ATTACK / DECAY</b><span>Colorの響き自体の立ち上がりと減衰の長さ</span>
+    <b>TILT</b><span>音色の明るさ調整（右でブライト、左でダーク）</span>
+    <b>SPREAD</b><span>Color残響のステレオの広がり感</span>
+    <b>WATER / SIZZLE / METAL</b><span>液体感、高域の炭酸のようなシュワシュワ感、金属的な鳴りを微調整</span>
+    <b>CLEAN UP</b><span>コードが濁らないよう、音の重なり（マスキング）を自動でお掃除</span>
+  </div>
+</div>
+
+<div class="card">
+  <h3>2. SPARKLE ARP ＆ MASTER</h3>
+  <p class="one">高域にキラキラした装飾音を散りばめる、Color専用の軽量コンパニオン・アルペジエイター。</p>
+  <div class="turn">
+    <b>ARP WAVE / MODE</b><span>装飾アルペジオの波形と進行方向（Up, Down, Spiral, Strum, Flourishなど10種）</span>
+    <b>OCTAVE / BEAT / BPM SYNC</b><span>オクターブ範囲と同期速度</span>
+    <b>SPEED / LEVEL / STRUM</b><span>フリー速度、音量、ギターをかき鳴らすようなストラム効果</span>
+    <b>FLOURISH / CRESC / RANGE</b><span>華やかな装飾パッセージ、クレッシェンド音量上昇、音域範囲</span>
+  </div>
+</div>
+
+<!-- ============ DYN ============ -->
+<h2 id="dyn">DYN（ダイナミクス）タブ</h2>
+<p>市販のダンスミュージックのような圧倒的な音圧と、耳触りの良さを両立するプロ仕様ダイナミクス。</p>
+
+<div class="card">
+  <h3>3-BAND OTT（マルチバンド・アップワード/ダウンワード・コンプ）</h3>
+  <p class="one">小さな音を持ち上げ、大きすぎる音を抑え込む、現代EDMサウンドに欠かせないOTTプロセッサー。</p>
+  <div class="turn">
+    <b>OTT ON / PRESET</b><span>有効化、およびGentle Glue, Aggressive, Bass Focus, Air Liftなどのプリセット選択</span>
+    <b>DEPTH</b><span>OTTのかかり具合（ドライ/ウェット量）</span>
+    <b>TIME</b><span>アタック・リリースの全体的な応答スピード倍率</span>
+    <b>UPWARD / DOWNWARD</b><span>上方向コンプレッション（小さな音の持ち上げ）と下方向コンプレッションの強さ</span>
+    <b>GATE</b><span>無音時のノイズを持ち上げないためのノイズゲート閾値</span>
+    <b>OUT GAIN</b><span>OTT通過後の最終音量補正</span>
+    <b>LO / MID ＆ MID / HI</b><span>低域・中域・高域を分割するクロスオーバー周波数ノブ</span>
+    <b>LOW / MID / HIGH バンド個別ノブ</b><span>各帯域ごとの UP（持ち上げ量）、DOWN（圧縮量）、GAIN（帯域音量）を個別に微調整</span>
+  </div>
+</div>
+
+<div class="card">
+  <h3>16-BAND SOOTHE（リアルタイム・レゾナンス・サプレッサー）</h3>
+  <p class="one">耳に痛い「キーン」「キンキン」とした共鳴周波数を自動で見つけ出し、その瞬間だけ優しく抑え込む救世主。</p>
+  <div class="turn">
+    <b>SOOTHE ON / PRESET</b><span>有効化、およびLight Polish, De-Harsh, Surgicalなどのプリセット選択</span>
+    <b>DEPTH</b><span>レゾナンスを抑え込む全体の深さ</span>
+    <b>SELECT</b><span>抑え込む周波数の選択性（広域に効かせるか、ピンポイントで削るか）</span>
+    <b>SHARP</b><span>検知フィルターの鋭さ（Q値）</span>
+    <b>FOCUS</b><span>中高域の耳障りなポイントへ効き目を集中的にフォーカス</span>
+  </div>
+</div>
+
+<!-- ============ FX ============ -->
+<h2 id="fx">FX（エフェクトラック）タブ</h2>
+<p>コーラス、ディレイ、リバーブ、アンプの4基のエフェクトを自由に組み替えて使えるラックです。</p>
+
+<div class="card">
+  <h3>エフェクトの入れ替え ＆ ルーティング機能</h3>
+  <p class="one">各カードの右上にある ▲ / ▼ ボタンで、エフェクトの通過順序を自由に入れ替え可能！</p>
+  <ul class="simple">
+    <li>例えば「ディレイの後にリバーブ」だけでなく、「リバーブの後にアンプシミュレーターで歪ませてシューゲイザー風にする」といった変幻自在のルーティングが可能です。</li>
+    <li>各カードの左上にある <b>OSC / SUB ボタン</b> で、サブ低音だけエフェクトをスルーさせることもできます。</li>
+    <li>各カードには <b>PRESET ボタン</b> が付いており、定番の設定を即座に読み込めます。</li>
+  </ul>
+</div>
+
+<div class="card">
+  <h3>各エフェクトのコントロール解説</h3>
+  <div class="turn">
+    <b>CHORUS</b><span>MIX（混ざり具合）、DEPTH（揺れの深さ）、SPEED（速さ）、WIDTH（ステレオ広がり）、TONE（明るさ）</span>
+    <b>DELAY</b><span>SYNC（拍同期切替）、TIME（ミリ秒ディレイ時間）、FBACK（やまびこの回数）、DAMP（高域減衰）、DUCK（原音が鳴っている間ディレイ音を自動で下げるダッキング）、MIX、PING（左右に跳ねるピンポンディレイON/OFF）</span>
+    <b>REVERB</b><span>MIX、SIZE（空間の広さ）、DECAY（残響の長さ）、DAMP（壁の吸音）、PRE-DLY（響き始めるまでの待ち時間）、WIDTH（広がり）</span>
+    <b>AMP</b><span>CABINET（Stack: 大型キャビネット, Modern: 現代的ドンシャリ, Vintage: 温かいコンボアンプ）、DRIVE（歪み量）、TONE（音色トーン）、PRESENCE（超高域の抜け）、MIX</span>
+  </div>
+</div>
+
+<!-- ============ ARP ============ -->
+<h2 id="arp">ARP（アルペジエイター ＆ 16ステップシーケンサー）タブ</h2>
+<p>キーボードを1音押さえるだけで、プロのグルーヴやリフを自動演奏する最強パフォーマンスハブです。</p>
+
+<div class="card">
+  <h3>1. BASIC CONTROLS ＆ PATTERN（基本アルペジエイター）</h3>
+  <p class="one">押さえたコードを分散してリズミカルに演奏します。</p>
+  <div class="turn">
+    <b>ARP ON</b><span>アルペジエイターの起動</span>
+    <b>LATCH</b><span>鍵盤から指を離しても、次に新しいコードを弾くまで演奏をキープし続けるホールド機能</span>
+    <b>SYNC</b><span>DAWのテンポに完全同期（ON）するか、自由なHz速度（OFF）で回すか</span>
+    <b>MODE（25種類）</b><span>Up, Down, Up-Down, Converge（外から内）, Diverge（内から外）, Pedal, Random, Brownian Walk（酔歩）, Strum（かき鳴らし）など多彩な進行パターン</span>
+    <b>BEAT / RATE</b><span>音符の長さ（1/1〜1/32、付点・3連符）またはHz速度</span>
+    <b>GATE</b><span>1音1音の長さ（1%〜200%）。短くするとスタッカート、長くすると滑らかに</span>
+    <b>SWING</b><span>跳ねるようなハネ感グルーヴ（-50%〜+50%）</span>
+    <b>OCTAVE</b><span>演奏をオクターブ上で繰り返す広がり（1〜4オクターブ）</span>
+    <b>OFFSET / REPEAT</b><span>開始音のシフト（±12半音）と、同じ音を何回連打するか（1〜4回）</span>
+    <b>ACCENT</b><span>拍頭の音の強弱アクセントの強さ</span>
+  </div>
+</div>
+
+<div class="card">
+  <h3>2. EUCLIDEAN RHYTHM ＆ HUMANIZE（幾何学リズム）</h3>
+  <p class="one">古代ギリシャ数学のアルゴリズムを応用し、幾何学的に最も美しく分散されたビートを自動生成。</p>
+  <div class="turn">
+    <b>EUCLID ON</b><span>ユークリッドリズムの有効化</span>
+    <b>STEPS</b><span>小節内の総ステップ数（1〜32）</span>
+    <b>HITS</b><span>その中で音を鳴らす回数（1〜32）。例えば STEPS:8, HITS:3 にすると、伝統的なラテンビート（ト・ッ・ト・ッ・ト…）が自動で均等配置されます</span>
+    <b>OFFSET</b><span>リズムパターンの開始位置を右回りに回転</span>
+    <b>SYNC RND</b><span>ホストのテンポ間隔（1小節ごとなど）に合わせて自動でOFFSETをランダム回転！永遠に飽きないポリリズムが生まれます</span>
+    <b>RND VEL / RND TIME</b><span>人間が演奏しているかのような強弱のブレ（Human Vel）とタイミングの揺らぎ（Human Time）を追加</span>
+  </div>
+  <p class="tip">💡 中央の円形レーダーディスプレイに、現在の発音タイミングと光る再生ヘッドがリアルタイム回転表示されます。</p>
+</div>
+
+<div class="card">
+  <h3>3. SCALE QUANTIZE（スケール量子化）</h3>
+  <p class="one">どんな音を弾いても「絶対に不協和音にならない」魔法の音階補正！</p>
+  <p>KEY（ルート音 C〜B）と SCALE（82種類）を選ぶと、アルペジオやピッチベンドの音がすべて指定したスケール上の正しい音程に自動補正（スナップ）されます。メジャー、マイナー、ペンタトニックはもちろん、日本の都節（In-Sen）や雅楽音階、ジプシー音階まで完全網羅。画面下部に現在のスケール構成音がリアルタイム表示されます。</p>
+</div>
+
+<div class="card">
+  <h3>4. 16-STEP SEQUENCER（5段シーケンサー）</h3>
+  <p class="one">ステップごとに音量、タイ、オクターブを精密に打ち込めるバーグラフエディター。</p>
+  <ul class="simple">
+    <li><b>LOOP</b>：上部の黄色いマーカーをドラッグして、ループの開始ステップと終了ステップを自由に変更可能（例: 1〜7ステップの変拍子ループなど）。</li>
+    <li><b>VELOCITY</b>：ステップごとの音の強さ（バーの高さで調整）。</li>
+    <li><b>DURATION (TIE)</b>：ステップごとの音の長さ。最大まで上げると「Tie（タイ）」になり、次の音と途切れずになめらかにスライド（レガート）します。</li>
+    <li><b>OCTAVE</b>：ステップごとに -2, -1, 0, +1, +2 オクターブの跳躍を設定。</li>
+    <li><b>STEP TOGGLE</b>：下段のボタンで、そのステップを発音するか休符（ミュート）にするかを切り替え。</li>
+    <li><b>SYNC RND</b>：一定小節ごとにループ範囲内のステップパターンを自動ランダム生成！</li>
+  </ul>
+</div>
+
+<!-- ============ CONFIG ============ -->
+<h2 id="config">CONFIG タブ</h2>
+<p>シンセの細かなレスポンス、ピッチベンド、カラーテーマ、画面サイズなどを設定します。</p>
+
+<div class="card">
+  <h3>設定項目一覧</h3>
+  <div class="turn">
+    <b>VELOCITY SMOOTH</b><span>鍵盤のベロシティ変化を滑らかにするフィルター</span>
+    <b>VEL > N (THRESH / SMOOTH)</b><span>一定以上の強さで鍵盤を叩いた時だけ作動するゲート信号の閾値とスムース量</span>
+    <b>TRIG.RAN SMOOTH</b><span>鍵盤を弾くたびに出るランダム値の立ち上がりスムース量</span>
+    <b>PITCH BEND (UP / DOWN)</b><span>ピッチベンドホイールを上げた時と下げた時の変化量を半音単位で独立設定（例: 上は+2半音、下は-12半音など）</span>
+    <b>OVERSAMPLING</b><span>処理精度（1x Off, 2x, 4x）。サチュレーションや高域の折り返しノイズ（エイリアシング）を極限まで低減します</span>
+    <b>COLOR THEME</b><span>画面のカラーテーマ（Midnight, Sakura, Ocean, Forest, Sunset, Neon, Vaporwave, Amber, Arctic など10種類）を切替</span>
+    <b>GUI SCALE</b><span>画面サイズを 75%, 100%, 125%, 150%, 200% の5段階からワンクリックでリサイズ</span>
+    <b>SIGNAL FLOW</b><span>画面下部に現在のOSC/SUBルーティングとエフェクトの稼働状況がリアルタイム反映されるシグナルフロー図を表示</span>
+  </div>
+</div>
+
+<!-- ============ 波形・数式・プリセット ============ -->
+<h2 id="browser">波形ブラウザ ＆ 数式シンセ ＆ プリセット</h2>
+
+<div class="card">
+  <h3>WT BROWSE（ウェーブテーブル・ブラウザ）</h3>
+  <p class="one">ファクトリー波形の選択や、手持ちのWAVファイルの読み込みを行います。</p>
+  <ul class="simple">
+    <li>左側にお気に入りやファクトリーカテゴリが並び、ワンクリックで波形が切り替わります。</li>
+    <li>パソコン内の任意のWAVファイル（Serum互換テーブルなど）を画面に直接ドラッグ＆ドロップして即座に読み込めます。</li>
+  </ul>
+</div>
+
+<div class="card">
+  <h3>Formula Generator（数式による波形生成）</h3>
+  <p class="one">数学の計算式からオリジナルの美しいウェーブテーブルをゼロから合成！</p>
+  <p>WT BROWSE パネル内に内蔵されており、三項演算子（<code>? :</code>）や比較演算子（<code>&lt;</code>, <code>&gt;</code>, <code>==</code>）を含む高度な数式を打ち込むことで、実時間の波形をリアルタイムプレビュー＆ワンクリックでシンセ本体にロード、またはWAVファイルとして保存できます。</p>
+</div>
+
+<div class="card">
+  <h3>PRESET BROWSER（プリセットブラウザ）</h3>
+  <p class="one">ジャンルや楽器別に整理された高品位プリセットの管理。</p>
+  <ul class="simple">
+    <li>Bass, Brass, Arp, Color, Leads, Mallets, Organ, Pads, Plucks などのカテゴリから瞬時にロード。</li>
+    <li>自分で作ったオリジナル音色は「SAVE」ボタンで名前をつけてユーザープリセットとして保存可能（Windowsのドキュメント内 <code>WavetablePresets</code> フォルダに安全に保存されます）。</li>
+    <li>「INIT」ボタンで初期状態のクリアなサイン波に戻すこともできます。</li>
+  </ul>
+</div>
+
+<footer>WAVETABLE 1.1.0 ／ OTODESK (@kijyoumusic)</footer>
+</div>
+</body>
+</html>

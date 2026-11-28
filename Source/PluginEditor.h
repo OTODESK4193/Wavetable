@@ -40,6 +40,7 @@ private:
     void refreshAllChildren(juce::Component* c);
     void toggleWavetableBrowser();
     void togglePresetBrowser();
+    void openGuide();
     juce::String currentWavetableName() const;
     juce::File   presetDirectory() const;
 
@@ -66,6 +67,36 @@ private:
     ArcDialLookAndFeel lnf;
 
     // --- ヘッダー ---
+    struct HeaderLogoButton : public juce::Button
+    {
+        HeaderLogoButton() : juce::Button("LogoGuideButton")
+        {
+            setMouseCursor(juce::MouseCursor::PointingHandCursor);
+            setTooltip("Click to open WAVETABLE Guide");
+        }
+
+        void clicked() override
+        {
+            if (onClick) onClick();
+        }
+
+        void paintButton(juce::Graphics& g, bool shouldDrawButtonAsHighlighted, bool shouldDrawButtonAsDown) override
+        {
+            if (shouldDrawButtonAsHighlighted || shouldDrawButtonAsDown)
+            {
+                auto r = getLocalBounds().toFloat().reduced(1.0f);
+                g.setColour(WTColors::mint.withAlpha(shouldDrawButtonAsDown ? 0.12f : 0.06f));
+                g.fillRoundedRectangle(r, 6.0f);
+                g.setColour(WTColors::mint.withAlpha(shouldDrawButtonAsDown ? 0.35f : 0.22f));
+                g.drawRoundedRectangle(r.reduced(0.5f), 6.0f, 1.0f);
+
+                g.setFont(juce::Font(juce::FontOptions(9.5f, juce::Font::bold)));
+                g.setColour(WTColors::mint);
+                g.drawText("GUIDE " + juce::String::fromUTF8("\xe2\x86\x97"), getWidth() - 56, 4, 50, 14, juce::Justification::centredRight);
+            }
+        }
+    };
+    HeaderLogoButton logoBtn;
     juce::TextButton generateBtn     { "GENERATE" };
     juce::TextButton presetBrowseBtn { "PRESET" };
     juce::TextButton prevPresetBtn   { juce::String::fromUTF8("\xe2\x97\x80") };

@@ -46,6 +46,9 @@ if(CMAKE_INSTALL_COMPONENT STREQUAL "Unspecified" OR NOT CMAKE_INSTALL_COMPONENT
   file(INSTALL DESTINATION "${CMAKE_INSTALL_PREFIX}/lib/cmake/JUCE-8.0.12" TYPE FILE FILES
     "D:/VST_Project/Wavetable/build/build_juce/tools/JUCEConfigVersion.cmake"
     "D:/VST_Project/Wavetable/build/build_juce/tools/JUCEConfig.cmake"
+    "C:/JUCE/extras/Build/CMake/FindCppwinrt.cmake"
+    "C:/JUCE/extras/Build/CMake/FindWebView2.cmake"
+    "C:/JUCE/extras/Build/CMake/FindWindowsMIDIServices.cmake"
     "C:/JUCE/extras/Build/CMake/JUCECheckAtomic.cmake"
     "C:/JUCE/extras/Build/CMake/JUCEHelperTargets.cmake"
     "C:/JUCE/extras/Build/CMake/JUCEModuleSupport.cmake"
@@ -58,11 +61,16 @@ if(CMAKE_INSTALL_COMPONENT STREQUAL "Unspecified" OR NOT CMAKE_INSTALL_COMPONENT
     "C:/JUCE/extras/Build/CMake/PIPConsole.cpp.in"
     "C:/JUCE/extras/Build/CMake/RecentFilesMenuTemplate.nib"
     "C:/JUCE/extras/Build/CMake/UnityPluginGUIScript.cs.in"
+    "C:/JUCE/extras/Build/CMake/bundleplaceholder.mm"
     "C:/JUCE/extras/Build/CMake/checkBundleSigning.cmake"
     "C:/JUCE/extras/Build/CMake/copyDir.cmake"
-    "C:/JUCE/extras/Build/CMake/juce_runtime_arch_detection.cpp"
     "C:/JUCE/extras/Build/CMake/juce_LinuxSubprocessHelper.cpp"
+    "C:/JUCE/extras/Build/CMake/juce_runtime_arch_detection.cpp"
     )
+endif()
+
+if(CMAKE_INSTALL_COMPONENT STREQUAL "Unspecified" OR NOT CMAKE_INSTALL_COMPONENT)
+  file(INSTALL DESTINATION "${CMAKE_INSTALL_PREFIX}/lib/cmake/JUCE-8.0.12" TYPE DIRECTORY FILES "C:/JUCE/extras/Build/CMake/juce_vst3_helper")
 endif()
 
 string(REPLACE ";" "\n" CMAKE_INSTALL_MANIFEST_CONTENT

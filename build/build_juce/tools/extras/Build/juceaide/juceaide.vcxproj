@@ -61,14 +61,14 @@
       <TreatWChar_tAsBuiltInType></TreatWChar_tAsBuiltInType>
       <UseFullPaths>false</UseFullPaths>
       <WarningLevel>Level4</WarningLevel>
-      <PreprocessorDefinitions>%(PreprocessorDefinitions);WIN32;_WINDOWS;JUCE_STANDALONE_APPLICATION=1;_CONSOLE=1;JUCE_DISABLE_JUCE_VERSION_PRINTING=1;JUCE_USE_CURL=0;JUCE_SILENCE_XCODE_15_LINKER_WARNING=1;JUCE_MODULE_AVAILABLE_juce_build_tools=1;JUCE_MODULE_AVAILABLE_juce_gui_basics=1;JUCE_MODULE_AVAILABLE_juce_graphics=1;JUCE_MODULE_AVAILABLE_juce_events=1;JUCE_GLOBAL_MODULE_SETTINGS_INCLUDED=1;NDEBUG=1;_NDEBUG=1;JUCE_MODULE_AVAILABLE_juce_core=1;JUCE_MODULE_AVAILABLE_juce_data_structures=1;CMAKE_INTDIR="Custom"</PreprocessorDefinitions>
+      <PreprocessorDefinitions>%(PreprocessorDefinitions);WIN32;_WINDOWS;JUCE_STANDALONE_APPLICATION=1;_CONSOLE=1;JUCE_DISABLE_JUCE_VERSION_PRINTING=1;JUCE_USE_CURL=0;JUCE_SILENCE_XCODE_15_LINKER_WARNING=1;JUCE_MODULE_AVAILABLE_juce_build_tools=1;JUCE_MODULE_AVAILABLE_juce_graphics=1;JUCE_MODULE_AVAILABLE_juce_events=1;JUCE_GLOBAL_MODULE_SETTINGS_INCLUDED=1;NDEBUG=1;_NDEBUG=1;JUCE_MODULE_AVAILABLE_juce_core=1;CMAKE_INTDIR="Custom"</PreprocessorDefinitions>
       <ObjectFileName>$(IntDir)</ObjectFileName>
       <DebugInformationFormat>
       </DebugInformationFormat>
       <ScanSourceForModuleDependencies>false</ScanSourceForModuleDependencies>
     </ClCompile>
     <ResourceCompile>
-      <PreprocessorDefinitions>%(PreprocessorDefinitions);WIN32;_WINDOWS;JUCE_STANDALONE_APPLICATION=1;_CONSOLE=1;JUCE_DISABLE_JUCE_VERSION_PRINTING=1;JUCE_USE_CURL=0;JUCE_SILENCE_XCODE_15_LINKER_WARNING=1;JUCE_MODULE_AVAILABLE_juce_build_tools=1;JUCE_MODULE_AVAILABLE_juce_gui_basics=1;JUCE_MODULE_AVAILABLE_juce_graphics=1;JUCE_MODULE_AVAILABLE_juce_events=1;JUCE_GLOBAL_MODULE_SETTINGS_INCLUDED=1;NDEBUG=1;_NDEBUG=1;JUCE_MODULE_AVAILABLE_juce_core=1;JUCE_MODULE_AVAILABLE_juce_data_structures=1;CMAKE_INTDIR=\"Custom\"</PreprocessorDefinitions>
+      <PreprocessorDefinitions>%(PreprocessorDefinitions);WIN32;_WINDOWS;JUCE_STANDALONE_APPLICATION=1;_CONSOLE=1;JUCE_DISABLE_JUCE_VERSION_PRINTING=1;JUCE_USE_CURL=0;JUCE_SILENCE_XCODE_15_LINKER_WARNING=1;JUCE_MODULE_AVAILABLE_juce_build_tools=1;JUCE_MODULE_AVAILABLE_juce_graphics=1;JUCE_MODULE_AVAILABLE_juce_events=1;JUCE_GLOBAL_MODULE_SETTINGS_INCLUDED=1;NDEBUG=1;_NDEBUG=1;JUCE_MODULE_AVAILABLE_juce_core=1;CMAKE_INTDIR=\"Custom\"</PreprocessorDefinitions>
       <AdditionalIncludeDirectories>D:\VST_Project\Wavetable\build\build_juce\tools\extras\Build\juceaide\juceaide_artefacts\JuceLibraryCode;C:\JUCE\extras\Build;C:\JUCE\modules;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
     </ResourceCompile>
     <Midl>
@@ -81,7 +81,7 @@
     </Midl>
     <Link>
       <AdditionalDependencies>kernel32.lib;user32.lib;gdi32.lib;winspool.lib;shell32.lib;ole32.lib;oleaut32.lib;uuid.lib;comdlg32.lib;advapi32.lib</AdditionalDependencies>
-      <AdditionalLibraryDirectories>C:/JUCE/extras/Build/juce_build_tools/libs/VisualStudio2026/x64/MT;C:/JUCE/extras/Build/juce_build_tools/libs/VisualStudio2026/x64/MT/$(Configuration);C:/JUCE/modules/juce_gui_basics/libs/VisualStudio2026/x64/MT;C:/JUCE/modules/juce_gui_basics/libs/VisualStudio2026/x64/MT/$(Configuration);C:/JUCE/modules/juce_graphics/libs/VisualStudio2026/x64/MT;C:/JUCE/modules/juce_graphics/libs/VisualStudio2026/x64/MT/$(Configuration);C:/JUCE/modules/juce_events/libs/VisualStudio2026/x64/MT;C:/JUCE/modules/juce_events/libs/VisualStudio2026/x64/MT/$(Configuration);C:/JUCE/modules/juce_core/libs/VisualStudio2026/x64/MT;C:/JUCE/modules/juce_core/libs/VisualStudio2026/x64/MT/$(Configuration);C:/JUCE/modules/juce_data_structures/libs/VisualStudio2026/x64/MT;C:/JUCE/modules/juce_data_structures/libs/VisualStudio2026/x64/MT/$(Configuration);%(AdditionalLibraryDirectories)</AdditionalLibraryDirectories>
+      <AdditionalLibraryDirectories>C:/JUCE/extras/Build/juce_build_tools/libs/VisualStudio2026/x64/MT;C:/JUCE/extras/Build/juce_build_tools/libs/VisualStudio2026/x64/MT/$(Configuration);C:/JUCE/modules/juce_graphics/libs/VisualStudio2026/x64/MT;C:/JUCE/modules/juce_graphics/libs/VisualStudio2026/x64/MT/$(Configuration);C:/JUCE/modules/juce_events/libs/VisualStudio2026/x64/MT;C:/JUCE/modules/juce_events/libs/VisualStudio2026/x64/MT/$(Configuration);C:/JUCE/modules/juce_core/libs/VisualStudio2026/x64/MT;C:/JUCE/modules/juce_core/libs/VisualStudio2026/x64/MT/$(Configuration);%(AdditionalLibraryDirectories)</AdditionalLibraryDirectories>
       <AdditionalOptions>%(AdditionalOptions) /machine:x64</AdditionalOptions>
       <DataExecutionPrevention></DataExecutionPrevention>
       <GenerateDebugInformation>false</GenerateDebugInformation>
@@ -118,14 +118,28 @@ if %errorlevel% neq 0 goto :VCEnd</Command>
   <ItemGroup>
     <ClCompile Include="C:\JUCE\extras\Build\juceaide\Main.cpp" />
     <ClCompile Include="C:\JUCE\extras\Build\juce_build_tools\juce_build_tools.cpp" />
-    <ClCompile Include="C:\JUCE\modules\juce_gui_basics\juce_gui_basics.cpp" />
     <ClCompile Include="C:\JUCE\modules\juce_graphics\juce_graphics.cpp" />
     <ClCompile Include="C:\JUCE\modules\juce_graphics\juce_graphics_Harfbuzz.cpp" />
     <ClCompile Include="C:\JUCE\modules\juce_graphics\juce_graphics_Sheenbidi.c" />
+    <ClCompile Include="C:\JUCE\modules\juce_graphics\juce_graphics_libjpg_1.c" />
+    <ClCompile Include="C:\JUCE\modules\juce_graphics\juce_graphics_libjpg_2.c" />
+    <ClCompile Include="C:\JUCE\modules\juce_graphics\juce_graphics_libjpg_3.c" />
+    <ClCompile Include="C:\JUCE\modules\juce_graphics\juce_graphics_libpng.c" />
+    <ClCompile Include="C:\JUCE\modules\juce_graphics\juce_graphics_libwebp_dec.c" />
+    <ClCompile Include="C:\JUCE\modules\juce_graphics\juce_graphics_libwebp_dsp_dec.c" />
+    <ClCompile Include="C:\JUCE\modules\juce_graphics\juce_graphics_libwebp_dsp_dec_avx2.c" />
+    <ClCompile Include="C:\JUCE\modules\juce_graphics\juce_graphics_libwebp_dsp_dec_sse41.c" />
+    <ClCompile Include="C:\JUCE\modules\juce_graphics\juce_graphics_libwebp_dsp_enc.c" />
+    <ClCompile Include="C:\JUCE\modules\juce_graphics\juce_graphics_libwebp_dsp_enc_avx2.c" />
+    <ClCompile Include="C:\JUCE\modules\juce_graphics\juce_graphics_libwebp_dsp_enc_sse41.c" />
+    <ClCompile Include="C:\JUCE\modules\juce_graphics\juce_graphics_libwebp_enc.c" />
+    <ClCompile Include="C:\JUCE\modules\juce_graphics\juce_graphics_libwebp_sharpyuv.c" />
+    <ClCompile Include="C:\JUCE\modules\juce_graphics\juce_graphics_libwebp_utils.c" />
+    <ClCompile Include="C:\JUCE\modules\juce_graphics\juce_graphics_lunasvg.c" />
     <ClCompile Include="C:\JUCE\modules\juce_events\juce_events.cpp" />
     <ClCompile Include="C:\JUCE\modules\juce_core\juce_core.cpp" />
     <ClCompile Include="C:\JUCE\modules\juce_core\juce_core_CompilationTime.cpp" />
-    <ClCompile Include="C:\JUCE\modules\juce_data_structures\juce_data_structures.cpp" />
+    <ClCompile Include="C:\JUCE\modules\juce_core\juce_core_zlib.c" />
   </ItemGroup>
   <ItemGroup />
   <ItemGroup>

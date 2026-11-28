@@ -83,6 +83,9 @@ WavetableAudioProcessorEditor::WavetableAudioProcessorEditor(WavetableAudioProce
     setLookAndFeel(&lnf);
 
     // --- ヘッダーボタン ---
+    logoBtn.onClick = [this] { openGuide(); };
+    content.addAndMakeVisible(logoBtn);
+
     for (auto* b : { &generateBtn, &presetBrowseBtn, &prevPresetBtn, &nextPresetBtn, &panicBtn, &wtBrowseBtn, &prevWaveBtn, &nextWaveBtn, &rndWaveBtn })
     {
         b->setColour(juce::TextButton::buttonColourId, WTColors::knobTrack);
@@ -417,6 +420,45 @@ void WavetableAudioProcessorEditor::togglePresetBrowser()
         }
     }
     presetBrowser.setVisible(show);
+}
+
+void WavetableAudioProcessorEditor::openGuide()
+{
+    // 1. 公式オンラインガイドURL（インターネット経由で誰でも・どのPCからでも閲覧可能）
+    const juce::URL onlineUrl("https://otodesk4193.github.io/Wavetable/guide.html");
+
+    // 2. ローカルファイルの探索（オフライン環境や開発環境用）
+    juce::File guideFile("D:\\VST_Project\\Wavetable\\guide.html");
+    if (!guideFile.existsAsFile())
+    {
+        auto exeFile = juce::File::getSpecialLocation(juce::File::currentExecutableFile);
+        if (exeFile.getSiblingFile("guide.html").existsAsFile())
+            guideFile = exeFile.getSiblingFile("guide.html");
+        else if (exeFile.getParentDirectory().getSiblingFile("guide.html").existsAsFile())
+            guideFile = exeFile.getParentDirectory().getSiblingFile("guide.html");
+        else if (exeFile.getParentDirectory().getParentDirectory().getChildFile("guide.html").existsAsFile())
+            guideFile = exeFile.getParentDirectory().getParentDirectory().getChildFile("guide.html");
+        else
+        {
+            auto docFile = juce::File::getSpecialLocation(juce::File::userDocumentsDirectory)
+                               .getChildFile("WavetablePresets")
+                               .getChildFile("guide.html");
+            if (docFile.existsAsFile())
+                guideFile = docFile;
+        }
+    }
+
+    // ローカルファイルが存在すれば、Windows既定のブラウザで直接起動（最速・オフライン動作）
+    // 存在しない場合（他のユーザーのPC等）は、オンライン公式ガイドサイトへジャンプ
+    if (guideFile.existsAsFile())
+    {
+        if (!guideFile.startAsProcess())
+            onlineUrl.launchInDefaultBrowser();
+    }
+    else
+    {
+        onlineUrl.launchInDefaultBrowser();
+    }
 }
 
 // ==============================================================================
@@ -948,6 +990,9 @@ void WavetableAudioProcessorEditor::resized()
 void WavetableAudioProcessorEditor::layoutContent()
 {
     const int w = kBaseW;
+
+    // 左上ロゴ（クリックでガイド表示）
+    logoBtn.setBounds(18, 10, 386, 48);
 
     // ヘッダー: [GENERATE] [Preset] [◀] [ プリセット名 ] [▶] [PANIC]    [WT BROWSE] [◀] [▶] [RND]
     generateBtn    .setBounds(412, 8, 82, 24);
