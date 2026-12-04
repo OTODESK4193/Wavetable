@@ -31,7 +31,8 @@ void ArcDialLookAndFeel::refreshColours()
 
     setColour(juce::PopupMenu::backgroundColourId, WTColors::panel);
     setColour(juce::PopupMenu::textColourId, WTColors::text);
-    setColour(juce::PopupMenu::highlightedBackgroundColourId, WTColors::lavender.withAlpha(0.30f));
+    setColour(juce::PopupMenu::highlightedBackgroundColourId,
+              WTColors::isLight ? WTColors::mint.withAlpha(0.24f) : WTColors::lavender.withAlpha(0.30f));
     setColour(juce::PopupMenu::highlightedTextColourId, WTColors::text);
 
     setColour(juce::ToggleButton::textColourId, WTColors::text);
@@ -260,7 +261,9 @@ void ArcDialLookAndFeel::drawToggleButton(juce::Graphics& g, juce::ToggleButton&
     const auto accent = button.findColour(juce::ToggleButton::tickColourId);
 
     g.setColour(on ? accent.withAlpha(0.16f)
-                   : (shouldDrawButtonAsHighlighted ? WTColors::knobTrack.brighter(0.15f) : WTColors::knobTrack));
+                   : (shouldDrawButtonAsHighlighted
+                          ? (WTColors::isLight ? WTColors::knobTrack.darker(0.08f) : WTColors::knobTrack.brighter(0.15f))
+                          : WTColors::knobTrack));
     g.fillRoundedRectangle(r, 6.0f);
 
     g.setColour(on ? accent.withAlpha(0.9f) : WTColors::panelLine);
@@ -293,8 +296,16 @@ void ArcDialLookAndFeel::drawButtonBackground(juce::Graphics& g, juce::Button& b
 {
     const auto r = button.getLocalBounds().toFloat().reduced(0.5f);
     auto c = backgroundColour;
-    if (shouldDrawButtonAsDown)             c = c.brighter(0.25f);
-    else if (shouldDrawButtonAsHighlighted) c = c.brighter(0.12f);
+    if (WTColors::isLight)
+    {
+        if (shouldDrawButtonAsDown)             c = c.darker(0.16f);
+        else if (shouldDrawButtonAsHighlighted) c = c.darker(0.07f);
+    }
+    else
+    {
+        if (shouldDrawButtonAsDown)             c = c.brighter(0.25f);
+        else if (shouldDrawButtonAsHighlighted) c = c.brighter(0.12f);
+    }
 
     g.setColour(c);
     g.fillRoundedRectangle(r, 6.0f);

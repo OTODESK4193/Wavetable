@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.22)
 
-project(Wavetable VERSION 1.1.3 LANGUAGES C CXX)
+project(Wavetable VERSION 1.1.4 LANGUAGES C CXX)
 
 # VST3の互換エラー回避
 set(JUCE_VST3_AUTO_MANIFEST OFF)
@@ -26,9 +26,9 @@ juce_add_plugin(Wavetable
     COPY_PLUGIN_AFTER_BUILD FALSE
     VST3_AUTO_MANIFEST FALSE
     PLUGIN_MANUFACTURER_CODE "Otdk"
-    PLUGIN_CODE "Wvt3"
+    PLUGIN_CODE "Wvt4"
     FORMATS VST3 Standalone
-    PRODUCT_NAME "Wavetable1.1.3"
+    PRODUCT_NAME "Wavetable1.1.4"
     CHANNEL_CONFIGS 0,2
 )
 

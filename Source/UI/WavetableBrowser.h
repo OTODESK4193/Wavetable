@@ -308,6 +308,69 @@ public:
         stopTimer();
     }
 
+    // ★ V1.1.4: テーマ切替時に FormulaPanel 内の全コントロール色を再適用
+    void refreshTheme()
+    {
+        waveDescLabel.setColour(juce::Label::textColourId, WTColors::textDim);
+        formulaModeBadge.setColour(juce::Label::textColourId, WTColors::textDim);
+        statusLabel.setColour(juce::Label::textColourId, WTColors::textDim);
+        positionLabel.setColour(juce::Label::textColourId, WTColors::textDim);
+        stockSectionLabel.setColour(juce::Label::textColourId, WTColors::textDim);
+
+        for (auto& s : slots)
+        {
+            s.amtSlider.setColour(juce::Slider::trackColourId, WTColors::mint);
+            updateLinkButtonUI(s);
+        }
+
+        formulaEditor.setColour(juce::TextEditor::backgroundColourId, WTColors::isLight ? WTColors::panel.brighter(0.08f) : WTColors::panel);
+        formulaEditor.setColour(juce::TextEditor::textColourId, WTColors::text);
+        formulaEditor.setColour(juce::TextEditor::outlineColourId, WTColors::panelLine);
+        formulaEditor.setColour(juce::TextEditor::focusedOutlineColourId, WTColors::mint);
+        formulaEditor.applyColourToAllText(WTColors::text, true);
+        formulaEditor.setTextToShowWhenEmpty("Enter Native or Serum formula (x, w, y, z, q, rint, sum, etc.)...", WTColors::textDim);
+
+        auto styleStdBtn = [](juce::TextButton& b) {
+            b.setColour(juce::TextButton::buttonColourId, WTColors::knobTrack);
+            b.setColour(juce::TextButton::textColourOffId, WTColors::text);
+            b.setColour(juce::TextButton::textColourOnId, WTColors::text);
+        };
+        styleStdBtn(recalcBtn);
+        styleStdBtn(saveBtn);
+        styleStdBtn(serumModeBtn);
+        serumModeBtn.setColour(juce::TextButton::buttonOnColourId,
+                               WTColors::isLight ? WTColors::babyBlue.withAlpha(0.32f) : WTColors::babyBlue.withMultipliedBrightness(0.6f));
+        styleStdBtn(previewSoundBtn);
+        previewSoundBtn.setColour(juce::TextButton::buttonOnColourId,
+                                  WTColors::isLight ? WTColors::mint.withAlpha(0.32f) : WTColors::mint.withMultipliedBrightness(0.65f));
+        styleStdBtn(lfoBtn);
+        lfoBtn.setColour(juce::TextButton::buttonOnColourId,
+                         WTColors::isLight ? WTColors::lavender.withAlpha(0.32f) : WTColors::lavender.withMultipliedBrightness(0.6f));
+
+        generateBtn.setColour(juce::TextButton::buttonColourId,
+                              WTColors::isLight ? WTColors::mint.withAlpha(0.28f) : WTColors::mint.withMultipliedBrightness(0.45f));
+        generateBtn.setColour(juce::TextButton::textColourOffId, WTColors::text);
+
+        applyMorphBtn.setColour(juce::TextButton::buttonColourId,
+                                WTColors::isLight ? WTColors::lavender.withAlpha(0.28f) : WTColors::lavender.withMultipliedBrightness(0.5f));
+        applyMorphBtn.setColour(juce::TextButton::textColourOffId, WTColors::text);
+
+        for (int i = 0; i < kStockCount; ++i)
+        {
+            auto& b = stockBtns[(size_t)i];
+            b.setColour(juce::TextButton::textColourOffId, WTColors::text);
+            b.setColour(juce::TextButton::buttonColourId,
+                        stockFilled[(size_t)i]
+                            ? (WTColors::isLight ? WTColors::mint.withAlpha(0.30f) : WTColors::mint.withMultipliedBrightness(0.55f))
+                            : WTColors::knobTrack);
+        }
+
+        progressBar.setColour(juce::ProgressBar::foregroundColourId, WTColors::mint);
+        progressBar.setColour(juce::ProgressBar::backgroundColourId, WTColors::bg.darker(0.15f));
+        positionSlider.setColour(juce::Slider::trackColourId, WTColors::lavender);
+        repaint();
+    }
+
     void deactivatePreviewMode()
     {
         if (previewSoundBtn.getToggleState())
@@ -1496,21 +1559,27 @@ private:
             case FormulaGen::LinkMode::LinkX_Off:
                 s.linkBtn.setButtonText("x");
                 s.linkBtn.setColour(juce::TextButton::buttonColourId, WTColors::knobTrack);
+                s.linkBtn.setColour(juce::TextButton::textColourOffId, WTColors::text);
                 s.linkBtn.setTooltip("LINK x (Off / Dark): Linear modulation across cycle phase (x / w). Click to cycle (x -> X -> y -> Y)");
                 break;
             case FormulaGen::LinkMode::LinkX_On:
                 s.linkBtn.setButtonText("X");
-                s.linkBtn.setColour(juce::TextButton::buttonColourId, WTColors::mint.withMultipliedBrightness(0.65f));
+                s.linkBtn.setColour(juce::TextButton::buttonColourId,
+                                    WTColors::isLight ? WTColors::mint.withAlpha(0.32f) : WTColors::mint.withMultipliedBrightness(0.65f));
+                s.linkBtn.setColour(juce::TextButton::textColourOffId, WTColors::text);
                 s.linkBtn.setTooltip("LINK X (ON / Lit): Windowed modulation in phase center (sin(x*pi)). Click to cycle (x -> X -> y -> Y)");
                 break;
             case FormulaGen::LinkMode::LinkY_Off:
                 s.linkBtn.setButtonText("y");
                 s.linkBtn.setColour(juce::TextButton::buttonColourId, WTColors::knobTrack);
+                s.linkBtn.setColour(juce::TextButton::textColourOffId, WTColors::text);
                 s.linkBtn.setTooltip("LINK y (Off / Dark): Static modulation value. Click to cycle (x -> X -> y -> Y)");
                 break;
             case FormulaGen::LinkMode::LinkY_On:
                 s.linkBtn.setButtonText("Y");
-                s.linkBtn.setColour(juce::TextButton::buttonColourId, WTColors::mint.withMultipliedBrightness(0.65f));
+                s.linkBtn.setColour(juce::TextButton::buttonColourId,
+                                    WTColors::isLight ? WTColors::mint.withAlpha(0.32f) : WTColors::mint.withMultipliedBrightness(0.65f));
+                s.linkBtn.setColour(juce::TextButton::textColourOffId, WTColors::text);
                 s.linkBtn.setTooltip("LINK Y (ON / Lit): Modulation scales with wavetable frame position (y / z). Click to cycle (x -> X -> y -> Y)");
                 break;
         }
@@ -1611,8 +1680,34 @@ public:
         currentFactoryIndex = (int)apvts.getRawParameterValue("osc_wave")->load();
         catList.selectRow(selectedCategoryIdx, false, true);
         subCatList.selectRow(selectedSubCategoryIdx, false, true);
+        refreshTheme();
         updateSubCategories();
         updatePanelVisibility();
+    }
+
+    // ★ V1.1.4: テーマ切替時に WavetableBrowser ＆ FormulaPanel の全コントロール色を再適用
+    void refreshTheme()
+    {
+        const auto subBg = WTColors::isLight ? WTColors::panel.darker(0.06f) : WTColors::panel.darker(0.25f);
+        catList.setColour(juce::ListBox::backgroundColourId, WTColors::bg.withAlpha(0.98f));
+        subCatList.setColour(juce::ListBox::backgroundColourId, subBg.withAlpha(0.98f));
+        fileList.setColour(juce::ListBox::backgroundColourId, WTColors::panel.withAlpha(0.98f));
+
+        addFolderBtn.setColour(juce::TextButton::buttonColourId, WTColors::knobTrack);
+        addFolderBtn.setColour(juce::TextButton::textColourOffId, WTColors::text);
+
+        searchBox.setColour(juce::TextEditor::backgroundColourId, WTColors::isLight ? WTColors::panel.brighter(0.08f) : WTColors::bg);
+        searchBox.setColour(juce::TextEditor::textColourId, WTColors::text);
+        searchBox.setColour(juce::TextEditor::outlineColourId, WTColors::panelLine);
+        searchBox.setColour(juce::TextEditor::focusedOutlineColourId, WTColors::mint);
+        searchBox.applyColourToAllText(WTColors::text, true);
+        searchBox.setTextToShowWhenEmpty("Search...", WTColors::textDim);
+
+        formulaPanel.refreshTheme();
+        catList.repaint();
+        subCatList.repaint();
+        fileList.repaint();
+        repaint();
     }
 
     void visibilityChanged() override
@@ -1970,7 +2065,8 @@ private:
             juce::ignoreUnused(selected);
             if (!owner) return;
             bool isActive = (row == owner->selectedCategoryIdx);
-            if (isActive) g.fillAll(WTColors::knobTrack.brighter(0.10f));
+            const auto activeBg = WTColors::isLight ? WTColors::mint.withAlpha(0.24f) : WTColors::knobTrack.brighter(0.10f);
+            if (isActive) g.fillAll(activeBg);
             else          g.fillAll(WTColors::bg.withAlpha(0.98f));
             g.setColour(isActive ? WTColors::text : WTColors::textDim);
             g.setFont(18.0f);
@@ -2003,8 +2099,10 @@ private:
             juce::ignoreUnused(selected);
             if (!owner) return;
             bool isActive = (row == owner->selectedSubCategoryIdx);
-            if (isActive) g.fillAll(WTColors::knobTrack.brighter(0.20f));
-            else          g.fillAll(WTColors::panel.darker(0.25f).withAlpha(0.98f));
+            const auto activeBg   = WTColors::isLight ? WTColors::mint.withAlpha(0.22f) : WTColors::knobTrack.brighter(0.20f);
+            const auto inactiveBg = WTColors::isLight ? WTColors::panel.darker(0.06f).withAlpha(0.98f) : WTColors::panel.darker(0.25f).withAlpha(0.98f);
+            if (isActive) g.fillAll(activeBg);
+            else          g.fillAll(inactiveBg);
             g.setColour(isActive ? WTColors::text : WTColors::textDim);
             g.setFont(18.0f);
             g.drawText(owner->subCategories[row], 15, 0, w - 30, h, juce::Justification::centredLeft);
@@ -2040,7 +2138,7 @@ private:
             if (!item.isFactory && !item.isEmbedded && item.file == owner->currentCustomFile) isActive = true;
             if (item.isEmbedded && owner->currentCustomFile.getParentDirectory().getFileName() == "embedded_wavetables" && owner->currentCustomFile.getFileName() == item.embeddedName) isActive = true;
 
-            if (isActive) g.fillAll(WTColors::knobTrack.brighter(0.30f));
+            if (isActive) g.fillAll(WTColors::isLight ? WTColors::mint.withAlpha(0.24f) : WTColors::knobTrack.brighter(0.30f));
 
             juce::String favId = item.isFactory ? "Factory::" + juce::String(item.factoryIndex) :
                                 (item.isEmbedded ? "embedded://" + item.embeddedName : item.file.getFullPathName());

@@ -626,6 +626,8 @@ void WavetableAudioProcessorEditor::setActiveTab(Tab t)
 void WavetableAudioProcessorEditor::refreshAllChildren(juce::Component* c)
 {
     if (c == nullptr) return;
+    if (auto* cb = dynamic_cast<juce::ComboBox*>(c))
+        cb->lookAndFeelChanged();
     c->repaint();
     for (auto* child : c->getChildren()) refreshAllChildren(child);
 }
@@ -635,6 +637,9 @@ void WavetableAudioProcessorEditor::applyTheme(int themeIndex, bool showBanner)
     lastThemeIndex = themeIndex;
     WTColors::setTheme(themeIndex);
     lnf.refreshColours();
+
+    // ★ V1.1.4: LookAndFeel の色変更を全階層へ通知し、ComboBox 内部 Label 等の文字色焼き付きを完全根絶
+    sendLookAndFeelChange();
 
     mainPanel.refreshTheme();
     filterPanel.refreshTheme();
@@ -647,6 +652,8 @@ void WavetableAudioProcessorEditor::applyTheme(int themeIndex, bool showBanner)
     dynPanel.refreshTheme();
     arpPanel.refreshTheme();
     configPanel.refreshTheme();
+    browser.refreshTheme();
+    presetBrowser.refreshTheme();
 
     for (auto* b : { &presetBrowseBtn, &prevPresetBtn, &nextPresetBtn, &wtBrowseBtn, &prevWaveBtn, &nextWaveBtn, &rndWaveBtn })
     {
@@ -660,6 +667,7 @@ void WavetableAudioProcessorEditor::applyTheme(int themeIndex, bool showBanner)
     presetNameLabel.setColour(juce::Label::backgroundColourId, WTColors::isLight ? WTColors::panel.brighter(0.12f) : WTColors::knobTrack.darker(0.2f));
     presetNameLabel.setColour(juce::Label::textColourId, WTColors::isLight ? WTColors::text : WTColors::peach);
     presetNameLabel.setColour(juce::Label::outlineColourId, WTColors::panelLine);
+    themeBanner.setColour(juce::Label::outlineColourId, WTColors::mint.withAlpha(0.9f));
 
     for (int i = 0; i < kNumTabs; ++i)
         styleTabButton(tabButtons[(size_t)i], (int)activeTab == i);
@@ -1073,7 +1081,7 @@ void WavetableAudioProcessorEditor::paintContent(juce::Graphics& g)
 
     g.setColour(WTColors::textDim);
     g.setFont(juce::Font(juce::FontOptions(11.0f)));
-    g.drawText("OTODESK  |  Polyphonic Wavetable Synthesizer V1.1.3", 22, 40, 385, 14,
+    g.drawText("OTODESK  |  Polyphonic Wavetable Synthesizer V1.1.4", 22, 40, 385, 14,
                juce::Justification::centredLeft);
 
     // ★ V1.1.0B045: 最終 OUT 横長ステレオメーター & Limiter GR 表示

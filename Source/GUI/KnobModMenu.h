@@ -389,7 +389,8 @@ namespace WTUI
             srcBtn.setButtonText("#" + juce::String(slot + 1) + " " + matrixSourceName(srcIdx));
             srcBtn.setTooltip("Open " + matrixSourceName(srcIdx) + " tab");
             srcBtn.setColour(juce::TextButton::buttonColourId, WTColors::knobTrack.withAlpha(0.75f));
-            srcBtn.setColour(juce::TextButton::textColourOffId, WTColors::accentMod.brighter(0.25f));
+            srcBtn.setColour(juce::TextButton::textColourOffId,
+                             WTColors::isLight ? WTColors::accentMod.darker(0.15f) : WTColors::accentMod.brighter(0.25f));
             srcBtn.onClick = [this]
             {
                 if (cleared) return;

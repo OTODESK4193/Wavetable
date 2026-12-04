@@ -31,34 +31,61 @@ public:
 
         catList.setModel(&catModel); subList.setModel(&subModel); fileList.setModel(&fileModel);
         catList.setRowHeight(38); subList.setRowHeight(34); fileList.setRowHeight(30);
-        catList.setColour(juce::ListBox::backgroundColourId, WTColors::panel.darker(0.35f));
-        subList.setColour(juce::ListBox::backgroundColourId, WTColors::panel.darker(0.20f));
-        fileList.setColour(juce::ListBox::backgroundColourId, WTColors::panel);
         for (auto* l : { &catList, &subList, &fileList }) addAndMakeVisible(*l);
 
-        auto styleEdit = [](juce::TextEditor& e, const juce::String& hint) {
-            e.setColour(juce::TextEditor::backgroundColourId, WTColors::bg);
-            e.setColour(juce::TextEditor::textColourId, WTColors::text);
-            e.setColour(juce::TextEditor::outlineColourId, WTColors::panelLine);
-            e.setTextToShowWhenEmpty(hint, WTColors::textDim);
-        };
-        addAndMakeVisible(searchBox); styleEdit(searchBox, "Search...");
+        addAndMakeVisible(searchBox);
         searchBox.onTextChange = [this] { updateFiles(); };
-        addAndMakeVisible(nameBox);   styleEdit(nameBox, "Preset name");
-        addAndMakeVisible(subBox);    styleEdit(subBox, "Subcategory (optional)");
+        addAndMakeVisible(nameBox);
+        addAndMakeVisible(subBox);
 
-        auto styleBtn = [](juce::TextButton& b, juce::Colour on) {
-            b.setColour(juce::TextButton::buttonColourId, WTColors::knobTrack);
-            b.setColour(juce::TextButton::buttonOnColourId, on);
-        };
-        addAndMakeVisible(saveBtn);  saveBtn.setButtonText("Save");  styleBtn(saveBtn, WTColors::mint.withMultipliedBrightness(0.55f));
-        addAndMakeVisible(initBtn);  initBtn.setButtonText("Init");  styleBtn(initBtn, WTColors::textDim);
-        addAndMakeVisible(closeBtn); closeBtn.setButtonText("Close"); styleBtn(closeBtn, WTColors::textDim);
+        addAndMakeVisible(saveBtn);  saveBtn.setButtonText("Save");
+        addAndMakeVisible(initBtn);  initBtn.setButtonText("Init");
+        addAndMakeVisible(closeBtn); closeBtn.setButtonText("Close");
         saveBtn.onClick  = [this] { doSave(); };
         initBtn.onClick  = [this] { if (onInit) onInit(); };
         closeBtn.onClick = [this] { if (onClose) onClose(); };
 
+        refreshTheme();
         refresh();
+    }
+
+    // ★ V1.1.4: テーマ切替時に全リスト・エディタ・ボタンの色を確実に再適用
+    void refreshTheme()
+    {
+        const auto catBg = WTColors::isLight ? WTColors::panel.darker(0.10f) : WTColors::panel.darker(0.35f);
+        const auto subBg = WTColors::isLight ? WTColors::panel.darker(0.05f) : WTColors::panel.darker(0.20f);
+        catList.setColour(juce::ListBox::backgroundColourId, catBg);
+        subList.setColour(juce::ListBox::backgroundColourId, subBg);
+        fileList.setColour(juce::ListBox::backgroundColourId, WTColors::panel);
+
+        auto styleEdit = [](juce::TextEditor& e, const juce::String& hint) {
+            e.setColour(juce::TextEditor::backgroundColourId, WTColors::isLight ? WTColors::panel.brighter(0.08f) : WTColors::bg);
+            e.setColour(juce::TextEditor::textColourId, WTColors::text);
+            e.setColour(juce::TextEditor::outlineColourId, WTColors::panelLine);
+            e.setColour(juce::TextEditor::focusedOutlineColourId, WTColors::mint);
+            e.applyColourToAllText(WTColors::text, true);
+            e.setTextToShowWhenEmpty(hint, WTColors::textDim);
+            e.repaint();
+        };
+        styleEdit(searchBox, "Search...");
+        styleEdit(nameBox,   "Preset name");
+        styleEdit(subBox,    "Subcategory (optional)");
+
+        auto styleBtn = [](juce::TextButton& b, juce::Colour on) {
+            b.setColour(juce::TextButton::buttonColourId, WTColors::knobTrack);
+            b.setColour(juce::TextButton::buttonOnColourId, on);
+            b.setColour(juce::TextButton::textColourOffId, WTColors::text);
+            b.setColour(juce::TextButton::textColourOnId, WTColors::text);
+            b.repaint();
+        };
+        styleBtn(saveBtn,  WTColors::isLight ? WTColors::mint.withAlpha(0.30f) : WTColors::mint.withMultipliedBrightness(0.55f));
+        styleBtn(initBtn,  WTColors::textDim);
+        styleBtn(closeBtn, WTColors::textDim);
+
+        catList.repaint();
+        subList.repaint();
+        fileList.repaint();
+        repaint();
     }
 
     void visibilityChanged() override
@@ -361,8 +388,9 @@ private:
         void paintListBoxItem(int r, juce::Graphics& g, int w, int h, bool) override {
             if (!owner) return;
             bool a = (r == owner->selCat);
-            if (a) g.fillAll(WTColors::knobTrack.brighter(0.12f));
-            else   g.fillAll(WTColors::panel.darker(0.35f));
+            const auto activeBg   = WTColors::isLight ? WTColors::mint.withAlpha(0.24f) : WTColors::knobTrack.brighter(0.12f);
+            const auto inactiveBg = WTColors::isLight ? WTColors::panel.darker(0.10f)   : WTColors::panel.darker(0.35f);
+            g.fillAll(a ? activeBg : inactiveBg);
             g.setColour(a ? WTColors::text : WTColors::textDim);
             g.setFont(juce::Font(16.0f, juce::Font::bold));
             g.drawText(owner->categories[r], 12, 0, w - 20, h, juce::Justification::centredLeft);
@@ -392,8 +420,9 @@ private:
         void paintListBoxItem(int r, juce::Graphics& g, int w, int h, bool) override {
             if (!owner) return;
             bool a = (r == owner->selSub);
-            if (a) g.fillAll(WTColors::knobTrack.brighter(0.22f));
-            else   g.fillAll(WTColors::panel.darker(0.20f));
+            const auto activeBg   = WTColors::isLight ? WTColors::mint.withAlpha(0.22f) : WTColors::knobTrack.brighter(0.22f);
+            const auto inactiveBg = WTColors::isLight ? WTColors::panel.darker(0.05f)   : WTColors::panel.darker(0.20f);
+            g.fillAll(a ? activeBg : inactiveBg);
             g.setColour(a ? WTColors::text : WTColors::textDim);
             g.setFont(juce::Font(15.0f));
             g.drawText(owner->subCategories[r], 12, 0, w - 20, h, juce::Justification::centredLeft);
@@ -430,8 +459,8 @@ private:
                 auto& fi = owner->factoryCur.getReference(r);
                 bool sel = (fi.index == owner->currentFactoryIndex);   // ユーザープリセットと同じ選択ハイライト
                 if (sel) {
-                    g.fillAll(WTColors::lavender.withMultipliedBrightness(0.30f));
-                    g.setColour(WTColors::babyBlue);
+                    g.fillAll(WTColors::isLight ? WTColors::mint.withAlpha(0.24f) : WTColors::lavender.withMultipliedBrightness(0.30f));
+                    g.setColour(WTColors::isLight ? WTColors::accentFilter : WTColors::babyBlue);
                     g.fillRect(0, 0, 3, h);
                 }
                 bool fav = owner->isFactoryFav(fi);
@@ -449,8 +478,8 @@ private:
             auto& it = owner->currentList.getReference(ui);
             bool sel = (it.file == owner->currentFile);
             if (sel) {   // 選択中プリセットをハイライト（左に縦アクセントバー＋背景）
-                g.fillAll(WTColors::lavender.withMultipliedBrightness(0.30f));
-                g.setColour(WTColors::babyBlue);
+                g.fillAll(WTColors::isLight ? WTColors::mint.withAlpha(0.24f) : WTColors::lavender.withMultipliedBrightness(0.30f));
+                g.setColour(WTColors::isLight ? WTColors::accentFilter : WTColors::babyBlue);
                 g.fillRect(0, 0, 3, h);
             }
             bool fav = owner->favorites.contains(it.file.getFullPathName());

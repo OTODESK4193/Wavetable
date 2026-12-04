@@ -482,6 +482,13 @@ void FilterPanel::drawRoutingDiagram(juce::Graphics& g, juce::Rectangle<int> are
     }
 }
 
+// ★ V1.1.4: テーマ切替後も非活性コントロールのグレーアウト状態を維持
+void FilterPanel::refreshTheme()
+{
+    WTPanel::refreshTheme();
+    updateControlStates();
+}
+
 // ★ V1.1.3: 各アルゴリズムで使用しないノブ/ボタンを自動非活性化し、ラベルも適正化する
 void FilterPanel::updateControlStates()
 {
@@ -2516,10 +2523,23 @@ void ConfigPanel::paint(juce::Graphics& g)
 
     g.drawText("Theme changes are display-only and never affect audio processing.",
                700, 238, 460, 16, juce::Justification::centredLeft);
-    g.drawText("Reopen the plugin window if some elements keep the previous colours.",
+    g.drawText("All tabs, combos, and browsers update immediately upon theme switch.",
                700, 254, 460, 16, juce::Justification::centredLeft);
 
     drawSignalFlow(g, { 20, 286, getWidth() - 40, 150 });
+}
+
+// ★ V1.1.4: テーマ切替時に GUI SCALE ボタン（75%〜200%）とラベルも確実に更新する
+void ConfigPanel::refreshTheme()
+{
+    WTPanel::refreshTheme();
+    for (auto& btn : scaleButtons)
+    {
+        btn.setColour(juce::TextButton::buttonColourId, WTColors::knobTrack);
+        btn.setColour(juce::TextButton::textColourOffId, WTColors::text);
+        btn.repaint();
+    }
+    scaleSelector.repaint();
 }
 
 // ==========================================================================

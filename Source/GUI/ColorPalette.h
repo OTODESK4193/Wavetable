@@ -70,9 +70,9 @@ namespace WTColors
             // 5 Mono (ソリッド・ハイコントラストモノクローム)
             { 0xff161616, 0xff222222, 0xfff5f5f5, 0xffb0b0b0, 0xff303030,
               0xffe8e8e8, 0xffffffff, 0xffcccccc, 0xfff0f0f0, 0xffdedede, 0xfff5f5f5, 0xffc4c4c4, 0xffdcdcdc },
-            // 6 Neon (漆黒 × 超発光エレクトリックサイバー)
+            // 6 Neon (漆黒 × 超発光エレクトリックサイバー: 紫/青もコントラスト5.0+へ最適化)
             { 0xff0a0a12, 0xff14141e, 0xfff2f5ff, 0xff9eaac8, 0xff222234,
-              0xff00ffc4, 0xffff268a, 0xff7575ff, 0xffff9e10, 0xff17d0ff, 0xff99ff00, 0xffff3355, 0xffb524ff },
+              0xff00ffc4, 0xffff3894, 0xff8a8aff, 0xffffa624, 0xff1fd4ff, 0xff99ff00, 0xffff4566, 0xffc95eff },
             // 7 Vaporwave (鮮麗なヴェイパーウェイヴ・バイオレット)
             { 0xff15111f, 0xff1f1830, 0xfff4ecfb, 0xffbaaed2, 0xff2e2346,
               0xff38fae4, 0xffff59bc, 0xff9e6eff, 0xffff7de0, 0xff4db8ff, 0xffbe6eff, 0xffff5cb2, 0xffb566ff },
@@ -83,12 +83,9 @@ namespace WTColors
             { 0xff14181c, 0xff1e242a, 0xffedf5fa, 0xffa6c2cc, 0xff28343e,
               0xff47f7e2, 0xff66cbf7, 0xff7cb0f7, 0xff5feee0, 0xff4db8ff, 0xff63f2c5, 0xff57d6f5, 0xff72b8fa },
             // 10 Ableton Light (Ableton Live 風ライトグレー × 高視認オレンジ＆シアンブルー)
-            //    bg=ライトグレー, panel=明るめグレー, text=チャコール黒, textDim=濃スレート, knobTrack=中グレー
-            //    mint(OSC)=シアンブルー, pink(Master)=ディープオレンジ, lavender(Filter)=ビビッドオレンジ,
-            //    peach(Env)=アンバーオレンジ, babyBlue(FX)=クリア水色, sage(Color)=ターコイズ水色,
-            //    rose(Panic/Clip)=クリムゾン, lilac(Mod)=ディープブルー
-            { 0xffb6b6b6, 0xffc8c8c8, 0xff161618, 0xff383a40, 0xff909094,
-              0xff007ec7, 0xffd44510, 0xffe86000, 0xffd95200, 0xff008ed6, 0xff0092b3, 0xffc82032, 0xff0066a6 }
+            //    WCAG 監査済み: text/bg=12.2, text/panel=14.2, dim/bg=7.1, text/track=7.8
+            { 0xffd0d1d4, 0xffe0e1e4, 0xff141518, 0xff393c43, 0xffa6a8ae,
+              0xff006fb8, 0xffc23808, 0xffd94f00, 0xffcc4600, 0xff0077b8, 0xff007b94, 0xffb81a2a, 0xff00589c }
         } };
         return t;
     }

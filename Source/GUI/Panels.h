@@ -91,6 +91,7 @@ public:
 
     void paint(juce::Graphics& g) override;
     void resized() override;
+    void refreshTheme() override;
     void applyModRings(const float* minD, const float* maxD, const float* live);
 
 private:
@@ -496,6 +497,7 @@ public:
 
     void paint(juce::Graphics& g) override;
     void resized() override;
+    void refreshTheme() override;
     void applyModRings(const float* minD, const float* maxD, const float* live);
 
     // ★ GUI スケーリング (SPECTRA8 準拠)
