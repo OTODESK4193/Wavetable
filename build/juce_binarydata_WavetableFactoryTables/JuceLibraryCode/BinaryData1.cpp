@@ -6003,6 +6003,8 @@ const char* getNamedResource (const char* resourceNameUTF8, int& numBytes)
         case 0xc179f5c7:  numBytes = 2089096; return FM_13_wav;
         case 0xca856d25:  numBytes = 204936; return ESW_D_Saw_wav;
         case 0xc123c147:  numBytes = 1138824; return ESW_Real_Organ_01_wav;
+        case 0xfc736311:  numBytes = 2097288; return ESW_FM_Advanced_wav;
+        case 0x28f1f6d3:  numBytes = 1572968; return Mechanic_Pluck_wav;
         default: break;
     }
 
@@ -6029,7 +6031,9 @@ const char* namedResourceList[] =
     "ESW_Growl_Roar_wav",
     "FM_13_wav",
     "ESW_D_Saw_wav",
-    "ESW_Real_Organ_01_wav"
+    "ESW_Real_Organ_01_wav",
+    "ESW_FM_Advanced_wav",
+    "Mechanic_Pluck_wav"
 };
 
 const char* originalFilenames[] =
@@ -6051,7 +6055,9 @@ const char* originalFilenames[] =
     "ESW_Growl_Roar.wav",
     "FM_13.wav",
     "ESW_D_Saw.wav",
-    "ESW_Real_Organ_01.wav"
+    "ESW_Real_Organ_01.wav",
+    "ESW_FM_Advanced.wav",
+    "Mechanic_Pluck.wav"
 };
 
 const char* getNamedResourceOriginalFilename (const char* resourceNameUTF8);

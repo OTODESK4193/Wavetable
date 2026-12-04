@@ -55,6 +55,12 @@
     <ClCompile Include="D:\VST_Project\Wavetable\build\juce_binarydata_WavetableFactoryTables\JuceLibraryCode\BinaryData18.cpp">
       <Filter>Source Files</Filter>
     </ClCompile>
+    <ClCompile Include="D:\VST_Project\Wavetable\build\juce_binarydata_WavetableFactoryTables\JuceLibraryCode\BinaryData19.cpp">
+      <Filter>Source Files</Filter>
+    </ClCompile>
+    <ClCompile Include="D:\VST_Project\Wavetable\build\juce_binarydata_WavetableFactoryTables\JuceLibraryCode\BinaryData20.cpp">
+      <Filter>Source Files</Filter>
+    </ClCompile>
   </ItemGroup>
   <ItemGroup>
     <ClInclude Include="D:\VST_Project\Wavetable\build\juce_binarydata_WavetableFactoryTables\JuceLibraryCode\BinaryData.h">

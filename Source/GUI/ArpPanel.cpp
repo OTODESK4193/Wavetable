@@ -344,7 +344,8 @@ void ArpPanel::drawEuclideanCircle(juce::Graphics& g, juce::Rectangle<float> are
         if (isCurrent)
         {
             const float ringR = (isHit ? hitROuter : missR) + 3.2f;
-            g.setColour(juce::Colours::white.withAlpha(isHit ? 0.95f : 0.55f));
+            const auto headCol = WTColors::isLight ? WTColors::text : juce::Colours::white;
+            g.setColour(headCol.withAlpha(isHit ? 0.95f : 0.55f));
             g.drawEllipse(px - ringR, py - ringR, ringR * 2.0f, ringR * 2.0f, isHit ? 1.8f : 1.2f);
         }
     }
@@ -552,7 +553,7 @@ void ArpPanel::drawStepSequencer(juce::Graphics& g, juce::Rectangle<float> area)
         // プレイヘッド時のボタン外枠発光
         if (i == currentStep)
         {
-            g.setColour(juce::Colours::white);
+            g.setColour(WTColors::isLight ? WTColors::text : juce::Colours::white);
             g.drawRoundedRectangle(btnRect, 3.0f, 1.5f);
         }
 

@@ -62,8 +62,14 @@ namespace BinaryData
     extern const char*   ESW_Real_Organ_01_wav;
     const int            ESW_Real_Organ_01_wavSize = 1138824;
 
+    extern const char*   ESW_FM_Advanced_wav;
+    const int            ESW_FM_Advanced_wavSize = 2097288;
+
+    extern const char*   Mechanic_Pluck_wav;
+    const int            Mechanic_Pluck_wavSize = 1572968;
+
     // Number of elements in the namedResourceList and originalFileNames arrays.
-    const int namedResourceListSize = 18;
+    const int namedResourceListSize = 20;
 
     // Points to the start of a list of resource names.
     extern const char* namedResourceList[];

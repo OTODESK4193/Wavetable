@@ -130,29 +130,31 @@ void ArcDialLookAndFeel::drawRotarySlider(juce::Graphics& g, int x, int y, int w
         {
             juce::Path band;
             band.addArc(rx, ry, rw, rw, aLo, aHi, true);
-            g.setColour(juce::Colours::white.withAlpha(0.5f));
+            const auto modCol = WTColors::isLight ? WTColors::text : juce::Colours::white;
+            g.setColour(modCol.withAlpha(WTColors::isLight ? 0.42f : 0.5f));
             g.strokePath(band, juce::PathStrokeType(arcThickness + 3.0f,
                          juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
         }
     }
 
-    // 2. 値アーク（セクション色ベースのパステルグラデーション / 非活性時はグレーアウト）
+    // 2. 値アーク（セクション色ベースのグラデーション / ライトテーマ時は白飛びを防ぎ高コントラストに）
     juce::Path p;
     p.addArc(rx, ry, rw, rw, rotaryStartAngle, angle, true);
 
     const auto baseColour = slider.findColour(juce::Slider::rotarySliderFillColourId);
     if (enabled)
     {
-        const auto lightColour = baseColour.brighter(0.6f);
-        const auto darkColour = baseColour.darker(0.35f);
+        const float drawThick = WTColors::isLight ? (arcThickness + 0.6f) : arcThickness;
+        const auto lightColour = WTColors::isLight ? baseColour.brighter(0.14f) : baseColour.brighter(0.6f);
+        const auto darkColour  = WTColors::isLight ? baseColour.darker(0.14f)   : baseColour.darker(0.35f);
 
         juce::ColourGradient gradient(darkColour, rx, centreY, lightColour, rx + rw, centreY, false);
         g.setGradientFill(gradient);
-        g.strokePath(p, juce::PathStrokeType(arcThickness, juce::PathStrokeType::mitered, juce::PathStrokeType::butt));
+        g.strokePath(p, juce::PathStrokeType(drawThick, juce::PathStrokeType::mitered, juce::PathStrokeType::butt));
 
-        // 3. ソフトグロー
-        g.setColour(baseColour.withAlpha(0.15f));
-        g.strokePath(p, juce::PathStrokeType(arcThickness + 5.0f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+        // 3. ソフトグロー（ライトテーマ時は控えめにしてエッジをクッキリ）
+        g.setColour(baseColour.withAlpha(WTColors::isLight ? 0.10f : 0.15f));
+        g.strokePath(p, juce::PathStrokeType(drawThick + 4.0f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
     }
     else
     {
@@ -195,9 +197,10 @@ void ArcDialLookAndFeel::drawRotarySlider(juce::Graphics& g, int x, int y, int w
         const auto aLive = rotaryStartAngle + live * (rotaryEndAngle - rotaryStartAngle);
         const float dotX = centreX + std::sin(aLive) * radius;
         const float dotY = centreY - std::cos(aLive) * radius;
-        g.setColour(juce::Colours::white.withAlpha(0.30f));
+        const auto dotCol = WTColors::isLight ? WTColors::text : juce::Colours::white;
+        g.setColour(dotCol.withAlpha(0.30f));
         g.fillEllipse(dotX - 5.0f, dotY - 5.0f, 10.0f, 10.0f);
-        g.setColour(juce::Colours::white);
+        g.setColour(dotCol);
         g.fillEllipse(dotX - 2.6f, dotY - 2.6f, 5.2f, 5.2f);
     }
 }

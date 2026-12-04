@@ -142,7 +142,8 @@ WavetableAudioProcessorEditor::WavetableAudioProcessorEditor(WavetableAudioProce
                 };
                 styleBtn(allOnBtn,  WTColors::knobTrack, WTColors::text);
                 styleBtn(allOffBtn, WTColors::knobTrack, WTColors::textDim);
-                styleBtn(genNowBtn, WTColors::accentOsc.withAlpha(0.28f), WTColors::accentOsc.brighter(0.35f));
+                styleBtn(genNowBtn, WTColors::accentOsc.withAlpha(WTColors::isLight ? 0.26f : 0.28f),
+                         WTColors::isLight ? WTColors::accentOsc.darker(0.25f) : WTColors::accentOsc.brighter(0.35f));
                 styleBtn(closeBtn,  WTColors::knobTrack, WTColors::text);
 
                 allOnBtn.onClick = [this]
@@ -178,7 +179,7 @@ WavetableAudioProcessorEditor::WavetableAudioProcessorEditor(WavetableAudioProce
             void paint(juce::Graphics& g) override
             {
                 g.fillAll(WTColors::panel);
-                g.setColour(WTColors::accentOsc.brighter(0.3f));
+                g.setColour(WTColors::isLight ? WTColors::accentOsc.darker(0.2f) : WTColors::accentOsc.brighter(0.3f));
                 g.setFont(juce::Font(juce::FontOptions(12.5f, juce::Font::bold)));
                 g.drawText("GENERATE TARGETS", 12, 8, getWidth() - 24, 20, juce::Justification::centredLeft);
 
@@ -652,12 +653,12 @@ void WavetableAudioProcessorEditor::applyTheme(int themeIndex, bool showBanner)
         b->setColour(juce::TextButton::buttonColourId, WTColors::knobTrack);
         b->setColour(juce::TextButton::textColourOffId, WTColors::text);
     }
-    generateBtn.setColour(juce::TextButton::buttonColourId, WTColors::accentOsc.withAlpha(0.20f));
-    generateBtn.setColour(juce::TextButton::textColourOffId, WTColors::accentOsc.brighter(0.3f));
-    panicBtn.setColour(juce::TextButton::buttonColourId, WTColors::rose.withAlpha(0.22f));
-    panicBtn.setColour(juce::TextButton::textColourOffId, WTColors::rose.brighter(0.35f));
-    presetNameLabel.setColour(juce::Label::backgroundColourId, WTColors::knobTrack.darker(0.2f));
-    presetNameLabel.setColour(juce::Label::textColourId, WTColors::peach);
+    generateBtn.setColour(juce::TextButton::buttonColourId, WTColors::accentOsc.withAlpha(WTColors::isLight ? 0.24f : 0.20f));
+    generateBtn.setColour(juce::TextButton::textColourOffId, WTColors::isLight ? WTColors::accentOsc.darker(0.25f) : WTColors::accentOsc.brighter(0.3f));
+    panicBtn.setColour(juce::TextButton::buttonColourId, WTColors::rose.withAlpha(WTColors::isLight ? 0.24f : 0.22f));
+    panicBtn.setColour(juce::TextButton::textColourOffId, WTColors::isLight ? WTColors::rose.darker(0.15f) : WTColors::rose.brighter(0.35f));
+    presetNameLabel.setColour(juce::Label::backgroundColourId, WTColors::isLight ? WTColors::panel.brighter(0.12f) : WTColors::knobTrack.darker(0.2f));
+    presetNameLabel.setColour(juce::Label::textColourId, WTColors::isLight ? WTColors::text : WTColors::peach);
     presetNameLabel.setColour(juce::Label::outlineColourId, WTColors::panelLine);
 
     for (int i = 0; i < kNumTabs; ++i)

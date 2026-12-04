@@ -804,11 +804,12 @@ void LfoCurveDisplay::paint(juce::Graphics& g)
     const float v  = waveValue(wave, phase);
     const float py = cy - v * halfH * 0.92f;
 
-    g.setColour(juce::Colours::white.withAlpha(0.22f));
+    const auto headCol = WTColors::isLight ? WTColors::text : juce::Colours::white;
+    g.setColour(headCol.withAlpha(0.22f));
     g.drawVerticalLine((int)px, plot.getY(), plot.getBottom());
-    g.setColour(juce::Colours::white.withAlpha(0.30f));
+    g.setColour(headCol.withAlpha(0.30f));
     g.fillEllipse(px - 5.0f, py - 5.0f, 10.0f, 10.0f);
-    g.setColour(juce::Colours::white);
+    g.setColour(headCol);
     g.fillEllipse(px - 2.6f, py - 2.6f, 5.2f, 5.2f);
 
     // 現在値（AMOUNT 込みの実効値）
@@ -894,11 +895,12 @@ void MsegEditorComponent::paint(juce::Graphics& g)
         const float px = getXPos(playPhase);
         const float py = getYPos(valueAtPhase(playPhase));
 
-        g.setColour(juce::Colours::white.withAlpha(0.22f));
+        const auto headCol = WTColors::isLight ? WTColors::text : juce::Colours::white;
+        g.setColour(headCol.withAlpha(0.22f));
         g.drawVerticalLine((int)px, 0.0f, (float)getHeight());
-        g.setColour(juce::Colours::white.withAlpha(0.30f));
+        g.setColour(headCol.withAlpha(0.30f));
         g.fillEllipse(px - 5.5f, py - 5.5f, 11.0f, 11.0f);
-        g.setColour(juce::Colours::white);
+        g.setColour(headCol);
         g.fillEllipse(px - 3.0f, py - 3.0f, 6.0f, 6.0f);
     }
 }
@@ -1294,11 +1296,12 @@ void EnvCurveDisplay::paint(juce::Graphics& g)
         }
         const float py = valToY(v);
 
-        g.setColour(juce::Colours::white.withAlpha(0.22f));
+        const auto headCol = WTColors::isLight ? WTColors::text : juce::Colours::white;
+        g.setColour(headCol.withAlpha(0.22f));
         g.drawVerticalLine((int)px, yTop, yBot);
-        g.setColour(juce::Colours::white.withAlpha(0.30f));
+        g.setColour(headCol.withAlpha(0.30f));
         g.fillEllipse(px - 5.0f, py - 5.0f, 10.0f, 10.0f);
-        g.setColour(juce::Colours::white);
+        g.setColour(headCol);
         g.fillEllipse(px - 2.6f, py - 2.6f, 5.2f, 5.2f);
     }
 

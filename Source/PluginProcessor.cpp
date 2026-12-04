@@ -653,7 +653,7 @@ juce::AudioProcessorValueTreeState::ParameterLayout WavetableAudioProcessor::cre
     params.push_back(std::make_unique<juce::AudioParameterInt>("max_voices", "Max Voices", 1, 24, 12));
 
     // ★ 表示専用: カラーテーマ（オーディオ処理には一切関与しない）
-    params.push_back(std::make_unique<juce::AudioParameterInt>("colorTheme", "Color Theme", 0, 9, 0));
+    params.push_back(std::make_unique<juce::AudioParameterInt>("colorTheme", "Color Theme", 0, 10, 0));
 
     // ==========================================================================
     // ★ 新設: 最強アルペジエイター (Advanced Arpeggiator)

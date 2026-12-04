@@ -14,6 +14,7 @@
 namespace WTColors
 {
     // 背景・基本色（テーマで書き換わる）
+    inline bool         isLight   { false };
     inline juce::Colour bg        { 0xff17141f };
     inline juce::Colour panel     { 0xff201c2b };
     inline juce::Colour panelLine { 0x33ffffff }; // ★ 輪郭をクッキリ (0.20相当)
@@ -48,9 +49,9 @@ namespace WTColors
         juce::uint32 mint, pink, lavender, peach, babyBlue, sage, rose, lilac;
     };
 
-    inline const std::array<Theme, 10>& themes()
+    inline const std::array<Theme, 11>& themes()
     {
-        static const std::array<Theme, 10> t = { {
+        static const std::array<Theme, 11> t = { {
             // 0 Midnight (default: 鮮烈ネオン・ミッドナイト)
             { 0xff17141f, 0xff201c2b, 0xfff0eaf7, 0xffaba5c0, 0xff2c263a,
               0xff52ebb5, 0xffff6699, 0xff9eb2ff, 0xffffaa5e, 0xff57c1ff, 0xff9cf562, 0xffff6675, 0xffcb75ff },
@@ -80,7 +81,14 @@ namespace WTColors
               0xffffd64d, 0xffff943d, 0xfff5c660, 0xffffa834, 0xfff5ca54, 0xfff0d058, 0xffff8034, 0xffe8b448 },
             // 9 Arctic (クリスタル・エレクトリックアークティック)
             { 0xff14181c, 0xff1e242a, 0xffedf5fa, 0xffa6c2cc, 0xff28343e,
-              0xff47f7e2, 0xff66cbf7, 0xff7cb0f7, 0xff5feee0, 0xff4db8ff, 0xff63f2c5, 0xff57d6f5, 0xff72b8fa }
+              0xff47f7e2, 0xff66cbf7, 0xff7cb0f7, 0xff5feee0, 0xff4db8ff, 0xff63f2c5, 0xff57d6f5, 0xff72b8fa },
+            // 10 Ableton Light (Ableton Live 風ライトグレー × 高視認オレンジ＆シアンブルー)
+            //    bg=ライトグレー, panel=明るめグレー, text=チャコール黒, textDim=濃スレート, knobTrack=中グレー
+            //    mint(OSC)=シアンブルー, pink(Master)=ディープオレンジ, lavender(Filter)=ビビッドオレンジ,
+            //    peach(Env)=アンバーオレンジ, babyBlue(FX)=クリア水色, sage(Color)=ターコイズ水色,
+            //    rose(Panic/Clip)=クリムゾン, lilac(Mod)=ディープブルー
+            { 0xffb6b6b6, 0xffc8c8c8, 0xff161618, 0xff383a40, 0xff909094,
+              0xff007ec7, 0xffd44510, 0xffe86000, 0xffd95200, 0xff008ed6, 0xff0092b3, 0xffc82032, 0xff0066a6 }
         } };
         return t;
     }
@@ -88,12 +96,14 @@ namespace WTColors
     inline juce::StringArray getThemeNames()
     {
         return { "Midnight", "Sakura", "Ocean", "Forest", "Sunset",
-                 "Mono", "Neon", "Vaporwave", "Amber", "Arctic" };
+                 "Mono", "Neon", "Vaporwave", "Amber", "Arctic", "Ableton Light" };
     }
 
     inline void setTheme(int idx) noexcept
     {
-        const auto& t = themes()[(size_t)juce::jlimit(0, 9, idx)];
+        const int clamped = juce::jlimit(0, 10, idx);
+        const auto& t = themes()[(size_t)clamped];
+        isLight   = (clamped == 10);
         bg        = juce::Colour(t.bg);
         panel     = juce::Colour(t.panel);
         text      = juce::Colour(t.text);
@@ -107,9 +117,9 @@ namespace WTColors
         sage      = juce::Colour(t.sage);
         rose      = juce::Colour(t.rose);
         lilac     = juce::Colour(t.lilac);
-        // panelLine/grid は text に連動（シャープでくっきりしたライン）
-        panelLine = text.withAlpha(0.20f);
-        grid      = text.withAlpha(0.12f);
+        // panelLine/grid は text に連動（ライトテーマではさらに輪郭をクッキリ）
+        panelLine = text.withAlpha(isLight ? 0.28f : 0.20f);
+        grid      = text.withAlpha(isLight ? 0.16f : 0.12f);
         // アクセント再計算
         accentOsc    = mint;
         accentFilter = lavender;
@@ -138,6 +148,13 @@ namespace WTColors
         const float f = bright01 * (float)(ramp.size() - 1);
         const int idx = juce::jlimit(0, (int)ramp.size() - 2, (int)f);
         auto c = ramp[(size_t)idx].interpolatedWith(ramp[(size_t)idx + 1], f - (float)idx);
+
+        if (isLight)
+        {
+            c = c.withMultipliedSaturation(1.15f);
+            c = c.withMultipliedBrightness(0.85f + 0.15f * bright01);
+            return c;
+        }
 
         c = c.withMultipliedSaturation(1.5f);
         c = c.withMultipliedBrightness(0.38f + 1.3f * bright01);

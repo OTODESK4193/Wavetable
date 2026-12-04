@@ -10,7 +10,7 @@
 
 ## Overview
 
-**WAVETABLE** is a polyphonic wavetable synthesiser VST3 that pairs a proven synth engine with a fast, readable interface: the DSP is carried over unchanged from OTODESK's **BassSynth**, and the GUI is rebuilt on **Granular**'s ArcDial / dot-matrix visual language, with 10 switchable colour themes and 11 functional tabs.
+**WAVETABLE** is a polyphonic wavetable synthesiser VST3 that pairs a proven synth engine with a fast, readable interface: the DSP is carried over unchanged from OTODESK's **BassSynth**, and the GUI is rebuilt on **Granular**'s ArcDial / dot-matrix visual language, with 11 switchable colour themes (including **Ableton Light**) and 11 functional tabs.
 
 At the core sits a single wavetable oscillator with three independent **Morph** slots. Each slot can run any of **19 processing modes** — from simple bending and PWM to FFT-based spectral effects like Spec Gate, Spec Mirror and Harm Shift — so one wavetable can be pushed from a clean tone into a completely different spectral shape without swapping the table itself. 
 
@@ -141,7 +141,7 @@ V1.1.3 builds on the V1.1.x foundation — featuring the powerhouse **Arpeggiato
 
 * **Source smoothing**: independent one-pole smoothing for Velocity, Vel>n (gate) and Trig.Ran.
 * **Scale Quantizer**: **82 scales** — western modes, pentatonics, Japanese/Asian scales (Hirajoshi, In-Sen, Iwato, Kumoi, Yo…), symmetric/synth scales, chord tones — snapping Master Pitch and Arpeggiator notes to the nearest scale tone with live note visualization.
-* **10 colour themes**: Midnight, Sakura, Ocean, Forest, Sunset, Mono, Neon, Vaporwave, Amber, Arctic — follows all 11 tabs, knobs, and panels.
+* **11 colour themes**: Midnight, Sakura, Ocean, Forest, Sunset, Mono, Neon, Vaporwave, Amber, Arctic, and **Ableton Light** (grey surface with high-visibility orange & cyan-blue arcs) — follows all 11 tabs, knobs, and panels.
 * **Signal-flow diagram** showing the live OSC/SUB routing across every stage, from oscillator to limiter.
 
 ### Scalable Interface
@@ -275,7 +275,7 @@ V1.1.3 builds on the V1.1.x foundation — featuring the powerhouse **Arpeggiato
 | Vel>n Threshold | 1 – 127 | 120 | |
 | Scale Quantize | Off / On | Off | Snaps Master Pitch and Arp to scale tones |
 | Key / Scale | C–B / 82 types | C / Natural Minor | 82 scales (Western, Pentatonic, Asian, Symmetric, Chords) |
-| Color Theme | 10 themes | Midnight | Reopen plugin window or toggle tab for full refresh |
+| Color Theme | 11 themes | Midnight | Includes Ableton Light; updates all tabs and knobs live |
 
 ## Signal Flow
 
@@ -312,7 +312,7 @@ Each stage from FILTER onward has an independent **OSC / SUB** switch, so the su
 
 ## Colour Themes
 
-10 themes selectable from CONFIG: **Midnight, Sakura, Ocean, Forest, Sunset, Mono, Neon, Vaporwave, Amber, Arctic.** Every knob, panel and waveform display follows the theme; it is a display-only parameter and never changes the audio.
+11 themes selectable from CONFIG: **Midnight, Sakura, Ocean, Forest, Sunset, Mono, Neon, Vaporwave, Amber, Arctic, and Ableton Light.** Every knob, panel and waveform display follows the theme; it is a display-only parameter and never changes the audio.
 
 ## Knob Controls
 

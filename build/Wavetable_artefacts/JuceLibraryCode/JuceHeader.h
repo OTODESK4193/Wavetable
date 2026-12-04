@@ -40,9 +40,9 @@
 #if ! JUCE_DONT_DECLARE_PROJECTINFO
 namespace ProjectInfo
 {
-    const char* const  projectName    = "Wavetable1.1.0";
+    const char* const  projectName    = "Wavetable1.1.3";
     const char* const  companyName    = "OTODESK";
-    const char* const  versionString  = "1.1.0";
-    const int          versionNumber  =  0x10100;
+    const char* const  versionString  = "1.1.3";
+    const int          versionNumber  =  0x10103;
 }
 #endif

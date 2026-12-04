@@ -139,7 +139,7 @@ private:
         // ★ V1.1.3: 最も音色の変化が美味しい 200Hz〜4kHz スイートスポット帯域を淡くハイライト
         const float x200 = freqToX(200.0f, r);
         const float x4k  = freqToX(4000.0f, r);
-        g.setColour(WTColors::accentFilter.withAlpha(0.045f));
+        g.setColour(WTColors::accentFilter.withAlpha(WTColors::isLight ? 0.08f : 0.045f));
         g.fillRect(juce::Rectangle<float>(x200, r.getY(), x4k - x200, r.getHeight()));
 
         // 0dB ライン
@@ -230,9 +230,10 @@ private:
         g.drawVerticalLine((int)cx, r.getY(), r.getBottom());
 
         // 交点ドット
+        const auto accentStrong = WTColors::isLight ? colour.darker(0.18f) : colour.brighter(0.2f);
         g.setColour(colour.withAlpha(0.35f));
         g.fillEllipse(cx - 5.0f, cy - 5.0f, 10.0f, 10.0f);
-        g.setColour(colour.brighter(0.2f));
+        g.setColour(accentStrong);
         g.fillEllipse(cx - 2.5f, cy - 2.5f, 5.0f, 5.0f);
 
         // 周波数ラベル
@@ -241,7 +242,7 @@ private:
         const float badgeX = juce::jlimit(r.getX() + 26.0f, r.getRight() - badgeW - 2.0f, cx - badgeW * 0.5f);
         const float badgeY = isA ? (r.getY() + 2.0f) : (r.getY() + 14.0f);
         g.setFont(juce::Font(juce::FontOptions(9.0f, juce::Font::bold)));
-        g.setColour(colour.brighter(0.25f).withAlpha(0.92f));
+        g.setColour((WTColors::isLight ? colour.darker(0.22f) : colour.brighter(0.25f)).withAlpha(0.95f));
         g.drawText(badge, (int)badgeX, (int)badgeY, (int)badgeW, 11, juce::Justification::centred);
     }
 
