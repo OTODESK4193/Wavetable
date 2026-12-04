@@ -1,9 +1,18 @@
 # WAVETABLE
 
 ![Release](https://img.shields.io/badge/release-v1.1.4-blue)
+[![Downloads](https://img.shields.io/github/downloads/OTODESK4193/Wavetable/total?color=brightgreen)](https://github.com/OTODESK4193/Wavetable/releases)
 ![License](https://img.shields.io/badge/license-AGPLv3-green)
 ![JUCE](https://img.shields.io/badge/JUCE-8.0.x-blue)
 ![Platform](https://img.shields.io/badge/platform-Windows-lightgrey)
+
+[![Demo Video](https://img.shields.io/badge/YouTube-Demo%20Video-red?style=for-the-badge&logo=youtube)](https://www.youtube.com/watch?v=HNKUTONbrgI)
+
+<a href="https://www.youtube.com/watch?v=HNKUTONbrgI">
+  <img src="https://img.youtube.com/vi/HNKUTONbrgI/maxresdefault.jpg" width="700" alt="Wavetable Demo Video">
+</a>
+
+▶ **Demo Video:** https://www.youtube.com/watch?v=HNKUTONbrgI
 
 ##
 <img src="Assets/Main.jpg" width="700">
