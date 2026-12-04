@@ -117,7 +117,8 @@ void ArcDialLookAndFeel::drawRotarySlider(juce::Graphics& g, int x, int y, int w
     // 1.5 モジュレーション・レンジ帯（値アークの下に白のハロー）
     //     エディタ側が mod_active / mod_min / mod_max / mod_live プロパティを毎フレーム更新
     const auto& props = slider.getProperties();
-    const bool modActive = props.getWithDefault("mod_active", false);
+    const bool enabled = slider.isEnabled();
+    const bool modActive = enabled && props.getWithDefault("mod_active", false);
     if (modActive)
     {
         const float mMin = juce::jlimit(0.0f, 1.0f, (float)props.getWithDefault("mod_min", 0.0f));
@@ -135,34 +136,44 @@ void ArcDialLookAndFeel::drawRotarySlider(juce::Graphics& g, int x, int y, int w
         }
     }
 
-    // 2. 値アーク（セクション色ベースのパステルグラデーション）
+    // 2. 値アーク（セクション色ベースのパステルグラデーション / 非活性時はグレーアウト）
     juce::Path p;
     p.addArc(rx, ry, rw, rw, rotaryStartAngle, angle, true);
 
     const auto baseColour = slider.findColour(juce::Slider::rotarySliderFillColourId);
-    const auto lightColour = baseColour.brighter(0.6f);
-    const auto darkColour = baseColour.darker(0.35f);
+    if (enabled)
+    {
+        const auto lightColour = baseColour.brighter(0.6f);
+        const auto darkColour = baseColour.darker(0.35f);
 
-    juce::ColourGradient gradient(darkColour, rx, centreY, lightColour, rx + rw, centreY, false);
-    g.setGradientFill(gradient);
-    g.strokePath(p, juce::PathStrokeType(arcThickness, juce::PathStrokeType::mitered, juce::PathStrokeType::butt));
+        juce::ColourGradient gradient(darkColour, rx, centreY, lightColour, rx + rw, centreY, false);
+        g.setGradientFill(gradient);
+        g.strokePath(p, juce::PathStrokeType(arcThickness, juce::PathStrokeType::mitered, juce::PathStrokeType::butt));
 
-    // 3. ソフトグロー
-    g.setColour(baseColour.withAlpha(0.15f));
-    g.strokePath(p, juce::PathStrokeType(arcThickness + 5.0f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+        // 3. ソフトグロー
+        g.setColour(baseColour.withAlpha(0.15f));
+        g.strokePath(p, juce::PathStrokeType(arcThickness + 5.0f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+    }
+    else
+    {
+        g.setColour(WTColors::textDim.withAlpha(0.22f));
+        g.strokePath(p, juce::PathStrokeType(arcThickness, juce::PathStrokeType::mitered, juce::PathStrokeType::butt));
+    }
 
     // 4. ポインター（中央の数値表示と干渉しないよう外周寄りに短く）
     juce::Path p2;
     const auto pointerLength = radius * 0.32f;
     p2.addRoundedRectangle(-1.5f, -radius + 1.5f, 3.0f, pointerLength, 1.5f);
     p2.applyTransform(juce::AffineTransform::rotation(angle).translated(centreX, centreY));
-    g.setColour(WTColors::text);
+    g.setColour(enabled ? WTColors::text : WTColors::textDim.withAlpha(0.28f));
     g.fillPath(p2);
 
     // 4.5 ★Ver2.0: ノブ中央に現在値を常時表示。
     //     テキストはパネル側のタイマーが "disp_text" プロパティへ書き込む。
     {
-        const juce::String txt = props.getWithDefault("disp_text", juce::String()).toString();
+        const juce::String txt = enabled
+            ? props.getWithDefault("disp_text", juce::String()).toString()
+            : juce::String("--");
         if (txt.isNotEmpty() && radius > 12.0f)
         {
             const float boxW = radius * 1.5f;
@@ -170,7 +181,7 @@ void ArcDialLookAndFeel::drawRotarySlider(juce::Graphics& g, int x, int y, int w
             const float fontH = juce::jlimit(8.0f, 11.0f, radius * 0.34f);
 
             g.setFont(juce::Font(juce::FontOptions(fontH, juce::Font::bold)));
-            g.setColour(WTColors::text.withAlpha(0.92f));
+            g.setColour(enabled ? WTColors::text.withAlpha(0.92f) : WTColors::textDim.withAlpha(0.32f));
             g.drawText(txt,
                        juce::Rectangle<float>(centreX - boxW * 0.5f, centreY - boxH * 0.5f, boxW, boxH),
                        juce::Justification::centred, false);

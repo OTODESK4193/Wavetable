@@ -93,15 +93,23 @@ public:
         if (onA) secA.tick();
         if (onB) secB.tick();
 
-        const float aL = onA ? secA.process(0, inL) : inL;
-        const float aR = onA ? secA.process(1, inR) : inR;
-
-        if (!onB)
+        // ★ V1.1.3: 片方のみ ON のときは完全対称に、生きているフィルターを 100% 出力する
+        //   （従来は A OFF / B ON 時だけ MIX が掛かり原音が混ざり、カーブ表示と乖離していた）
+        if (onA && !onB)
         {
-            inL = aL;
-            inR = aR;
+            inL = secA.process(0, inL);
+            inR = secA.process(1, inR);
             return;
         }
+        if (!onA && onB)
+        {
+            inL = secB.process(0, inL);
+            inR = secB.process(1, inR);
+            return;
+        }
+
+        const float aL = secA.process(0, inL);
+        const float aR = secA.process(1, inR);
 
         if (currentRouting == Serial)
         {
@@ -428,6 +436,8 @@ private:
             fg[0] += dFg[0]; fg[1] += dFg[1]; fg[2] += dFg[2];
             combDelaySamples += dCombDelay;
             combFeedback     += dCombFeedback;
+            smoothRes        += dSmoothRes;
+            smoothCutoff     += dSmoothCutoff;
             --counter;
 
             if (type <= (int)Notch || type == (int)DriveSVF)
@@ -478,7 +488,8 @@ private:
                     const float fbRaw = x + dcOut * combFeedback;
                     const float fbSafe = (std::abs(fbRaw) <= 1.0f) ? fbRaw : (2.0f * std::tanh(fbRaw * 0.5f));
                     combDelay.pushSample(ch, snapToZero(fbSafe));
-                    return x * (1.0f - combMix) + dcIn * combMix;
+                    // ★ V1.1.3: DC ブロッカー通過後の dcOut を出力に使い、高FB時のDCオフセット漏れを防止
+                    return x * (1.0f - combMix) + dcOut * combMix;
                 }
 
                 case Vowel:
@@ -617,7 +628,7 @@ private:
         // ★ Phaser: L/R ステレオ・スプレッドによる包み込むような広がり
         inline float processPhaser(int ch, float x) noexcept
         {
-            const float fb = juce::jlimit(0.0f, 0.95f, tgtRes * 0.95f);
+            const float fb = juce::jlimit(0.0f, 0.95f, smoothRes * 0.95f);
             const int stages = slope24 ? 8 : 4;
             const float spreadG = (ch == 0) ? ladderG * 0.985f : ladderG * 1.015f;
 
@@ -646,7 +657,7 @@ private:
         // ★ TB-303 Diode Acid Filter（NaN/発散保護 + 5Hz DC ブロッカー追加）
         inline float processDiodeAcid(int ch, float x) noexcept
         {
-            const float fb = juce::jlimit(0.0f, 0.98f, tgtRes * 0.98f);
+            const float fb = juce::jlimit(0.0f, 0.98f, smoothRes * 0.98f);
             const float fbSig = ds[3][ch];
             const float sat = (fbSig > 0.0f) ? std::tanh(fbSig * 1.5f) : (fbSig / (1.0f + std::abs(fbSig)));
             float u = x - fb * 4.0f * sat;
@@ -678,21 +689,21 @@ private:
         // ★ Sample & Hold Decimator Filter（正規化位相加算により Cutoff 急上昇時の破綻を根絶）
         inline float processSampleHold(int ch, float x) noexcept
         {
-            const float inc = juce::jlimit(1.0e-5f, 1.0f, tgtCutoff / (float)sampleRate);
+            const float inc = juce::jlimit(1.0e-5f, 1.0f, smoothCutoff / (float)sampleRate);
             shPhase[ch] += inc;
             if (shPhase[ch] >= 1.0f)
             {
                 shPhase[ch] -= std::floor(shPhase[ch]);
                 shHeld[ch] = x;
             }
-            const float resAmt = tgtRes * 0.7f;
+            const float resAmt = juce::jlimit(0.0f, 1.0f, smoothRes) * 0.7f;
             return shHeld[ch] * (1.0f - resAmt * 0.3f) + (shHeld[ch] - x) * resAmt;
         }
 
         // ★ Drive SVF (MS-20 / OTA Style Driven SVF — NaN/発散/デノーマル保護完備)
         inline float processDriveSVF(int ch, float x) noexcept
         {
-            const float drive = 1.0f + tgtRes * 3.0f;
+            const float drive = 1.0f + juce::jlimit(0.0f, 1.0f, smoothRes) * 3.0f;
             float& z1 = drvS1[0][ch];
             float& z2 = drvS2[0][ch];
 
@@ -748,9 +759,12 @@ private:
             for (int b = 0; b < 3; ++b) fg[b] += dFg[b] * (float)kCoefInterval;
             combDelaySamples += dCombDelay * (float)kCoefInterval;
             combFeedback     += dCombFeedback * (float)kCoefInterval;
+            smoothRes        += dSmoothRes * (float)kCoefInterval;
+            smoothCutoff     += dSmoothCutoff * (float)kCoefInterval;
             dG = dR2 = dFR = 0.0f;
             dFg[0] = dFg[1] = dFg[2] = 0.0f;
             dCombDelay = dCombFeedback = 0.0f;
+            dSmoothRes = dSmoothCutoff = 0.0f;
             h = 1.0f / (1.0f + R2 * g + g * g);
             ladderG = g / (1.0f + g);
         }
@@ -758,6 +772,8 @@ private:
         void recalcTargetsAndDeltas() noexcept
         {
             const float inv = 1.0f / (float)kCoefInterval;
+            dSmoothRes    = (tgtRes    - smoothRes)    * inv;
+            dSmoothCutoff = (tgtCutoff - smoothCutoff) * inv;
 
             if (type == (int)Vowel)
             {
@@ -800,6 +816,16 @@ private:
                 dG = dR2 = dFR = 0.0f;
                 dFg[0] = dFg[1] = dFg[2] = 0.0f;
                 dCombDelay = dCombFeedback = 0.0f;
+                return;
+            }
+
+            if (type == (int)Phaser)
+            {
+                const float gt = juce::jlimit(0.0001f, maxG, std::tan(piOverSr * tgtCutoff));
+                dG = (gt - g) * inv;
+                dR2 = dFR = 0.0f;
+                dCombDelay = dCombFeedback = 0.0f;
+                dFg[0] = dFg[1] = dFg[2] = 0.0f;
                 return;
             }
 
@@ -858,6 +884,8 @@ private:
         // 補間中の係数
         float g = 0.05f, h = 0.9f, R2 = 1.414f, ladderG = 0.05f;
         float dG = 0.0f, dR2 = 0.0f;
+        float smoothRes = 0.0f, dSmoothRes = 0.0f;
+        float smoothCutoff = 20000.0f, dSmoothCutoff = 0.0f;
         int   counter = 0;
 
         // SVF 状態 [stage][channel]

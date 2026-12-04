@@ -77,8 +77,8 @@ public:
         const bool  parallel = apvts.getRawParameterValue("flt_routing")->load() > 0.5f;
         const float mix = juce::jlimit(0.0f, 1.0f, live.mix);
 
-        if (onA) drawCurve(g, area, readParams(true),  WTColors::accentFilter, 0.55f);
-        if (onB) drawCurve(g, area, readParams(false), WTColors::accentOsc,    0.55f);
+        if (onA) drawCurve(g, area, readParams(true),  WTColors::accentFilter, 0.58f, true);
+        if (onB) drawCurve(g, area, readParams(false), WTColors::accentOsc,    0.58f, false);
 
         // A / B が両方生きていて初めて「合成」に意味が出る
         const bool showSum = (onA && onB);
@@ -136,8 +136,14 @@ private:
 
     void drawGrid(juce::Graphics& g, juce::Rectangle<float> r)
     {
+        // ★ V1.1.3: 最も音色の変化が美味しい 200Hz〜4kHz スイートスポット帯域を淡くハイライト
+        const float x200 = freqToX(200.0f, r);
+        const float x4k  = freqToX(4000.0f, r);
+        g.setColour(WTColors::accentFilter.withAlpha(0.045f));
+        g.fillRect(juce::Rectangle<float>(x200, r.getY(), x4k - x200, r.getHeight()));
+
         // 0dB ライン
-        g.setColour(WTColors::text.withAlpha(0.16f));
+        g.setColour(WTColors::text.withAlpha(0.18f));
         const float y0 = dbToY(0.0f, r);
         g.drawHorizontalLine((int)y0, r.getX(), r.getRight());
 
@@ -155,22 +161,31 @@ private:
             g.drawText(juce::String((int)db), (int)r.getX() + 2, (int)y - 11, 32, 10, juce::Justification::left);
         }
 
-        static const float freqs[] = { 100.0f, 500.0f, 1000.0f, 5000.0f, 10000.0f };
-        static const char* labels[] = { "100", "500", "1k", "5k", "10k" };
-        for (int i = 0; i < 5; ++i)
+        // ★ V1.1.3: 対数軸目盛りを 50Hz〜10kHz の 8 本へ拡張し、200Hz〜4kHz の視認性を強化
+        static const float freqs[]  = { 50.0f, 100.0f, 200.0f, 500.0f, 1000.0f, 2000.0f, 4000.0f, 10000.0f };
+        static const char* labels[] = { "50",  "100",  "200",  "500",  "1k",    "2k",    "4k",    "10k" };
+        for (int i = 0; i < 8; ++i)
         {
             const float x = freqToX(freqs[i], r);
-            g.setColour(WTColors::grid);
+            const bool isSweetEdge = (freqs[i] >= 200.0f && freqs[i] <= 4000.0f);
+            g.setColour(isSweetEdge ? WTColors::grid.brighter(0.35f) : WTColors::grid);
             g.drawVerticalLine((int)x, r.getY(), r.getBottom());
-            g.setColour(WTColors::textDim.withAlpha(0.6f));
-            g.drawText(labels[i], (int)x + 2, (int)r.getBottom() - 12, 40, 10, juce::Justification::left);
+            g.setColour(WTColors::textDim.withAlpha(isSweetEdge ? 0.85f : 0.55f));
+            g.drawText(labels[i], (int)x + 2, (int)r.getBottom() - 12, 34, 10, juce::Justification::left);
         }
+    }
+
+    static juce::String formatHzShort(float hz)
+    {
+        if (hz >= 10000.0f) return juce::String(hz * 0.001f, 1) + "k";
+        if (hz >= 1000.0f)  return juce::String(hz * 0.001f, 2) + "k";
+        return juce::String(juce::roundToInt(hz)) + "Hz";
     }
 
     // alpha: ★ Ver2.2 合成カーブを主役にするため、A / B 単体は少し控えめに描く
     void drawCurve(juce::Graphics& g, juce::Rectangle<float> r,
                    const DualFilterEngine::CurveParams& cp,
-                   juce::Colour colour, float alpha = 1.0f)
+                   juce::Colour colour, float alpha = 1.0f, bool isA = true)
     {
         const int numPoints = juce::jlimit(64, 384, (int)r.getWidth());
 
@@ -205,10 +220,29 @@ private:
         g.setColour(colour.withAlpha(alpha));
         g.strokePath(curve, juce::PathStrokeType(1.8f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
 
-        // カットオフ位置のマーカー
+        // カットオフ位置のマーカー + 周波数バッジ（A/B が重ならないよう高さを分ける）
         const float cx = freqToX(cp.cutoff, r);
+        const float cutMag = DualFilterEngine::getMagnitudeForFrequency(cp.cutoff, cp);
+        const float cutDb  = juce::Decibels::gainToDecibels(juce::jmax(1.0e-6f, cutMag), -120.0f);
+        const float cy = dbToY(cutDb, r);
+
         g.setColour(colour.withAlpha(0.45f * alpha));
         g.drawVerticalLine((int)cx, r.getY(), r.getBottom());
+
+        // 交点ドット
+        g.setColour(colour.withAlpha(0.35f));
+        g.fillEllipse(cx - 5.0f, cy - 5.0f, 10.0f, 10.0f);
+        g.setColour(colour.brighter(0.2f));
+        g.fillEllipse(cx - 2.5f, cy - 2.5f, 5.0f, 5.0f);
+
+        // 周波数ラベル
+        const juce::String badge = (isA ? "A:" : "B:") + formatHzShort(cp.cutoff);
+        const float badgeW = 48.0f;
+        const float badgeX = juce::jlimit(r.getX() + 26.0f, r.getRight() - badgeW - 2.0f, cx - badgeW * 0.5f);
+        const float badgeY = isA ? (r.getY() + 2.0f) : (r.getY() + 14.0f);
+        g.setFont(juce::Font(juce::FontOptions(9.0f, juce::Font::bold)));
+        g.setColour(colour.brighter(0.25f).withAlpha(0.92f));
+        g.drawText(badge, (int)badgeX, (int)badgeY, (int)badgeW, 11, juce::Justification::centred);
     }
 
     // ==========================================================================

@@ -328,6 +328,8 @@ FilterPanel::FilterPanel(juce::AudioProcessorValueTreeState& vts) : WTPanel(vts)
         onBtn[s] = std::make_unique<GlowToggle>("ON");
         addToggle(*onBtn[s], ids[i][11], flt);
     }
+
+    updateControlStates();
 }
 
 void FilterPanel::paint(juce::Graphics& g)
@@ -342,11 +344,11 @@ void FilterPanel::paint(juce::Graphics& g)
 
     g.setColour(WTColors::textDim.withAlpha(0.7f));
     g.setFont(juce::Font(juce::FontOptions(10.5f)));
-    g.drawText("VOWEL is used by the Vowel type, COMB MIX by Comb+.",
+    g.drawText("VOWEL: Vowel only  |  COMB MIX / WET MIX: Comb+ & Phaser  |  24dB / 8-STG: SVF, Phaser, DriveSVF.",
                580, 30, 580, 14, juce::Justification::centredLeft);
-    g.drawText("24dB cascades LPF / HPF / BPF. Curves are drawn in the OUTPUT area.",
+    g.drawText("CUTOFF uses true log scaling (20Hz-20kHz, synced 1:1 with the Filter Curve).",
                580, 46, 580, 14, juce::Justification::centredLeft);
-    g.drawText("Serial: MIX = how much of B is blended in. Parallel: MIX = A / B balance.",
+    g.drawText("Serial: MIX = B wet amount. Parallel: MIX = A/B balance. Single active filter outputs 100%.",
                580, 62, 580, 14, juce::Justification::centredLeft);
 }
 
@@ -378,9 +380,11 @@ void FilterPanel::drawRoutingDiagram(juce::Graphics& g, juce::Rectangle<int> are
     const float cy = r.getCentreY();
     const float boxW = 46.0f, boxH = 24.0f;
 
-    // 線の太さ: MIX が振れているほうを太くする（0.5 で同じ太さ）
-    const float wA = 1.2f + (1.0f - mix) * 1.6f;
-    const float wB = 1.2f + mix * 1.6f;
+    const bool bothOn = (aOn && bOn);
+
+    // 線の太さ: 両方 ON のときは MIX が振れているほうを太くする（片方のみ ON は 100% 出力）
+    const float wA = bothOn ? (1.2f + (1.0f - mix) * 1.6f) : (aOn ? 2.6f : 1.0f);
+    const float wB = bothOn ? (1.2f + mix * 1.6f)          : (bOn ? 2.6f : 1.0f);
 
     auto block = [&](float x, float y, const char* txt, bool enabled)
     {
@@ -416,19 +420,22 @@ void FilterPanel::drawRoutingDiagram(juce::Graphics& g, juce::Rectangle<int> are
 
         wire(r.getX() + 20.0f, cy, ax, cy, aOn || bOn, 2.0f);
         block(ax, cy - boxH * 0.5f, "A", aOn);
-        wire(ax + boxW, cy, bx, cy, bOn, 2.0f);
+        wire(ax + boxW, cy, bx, cy, bOn, bOn ? 2.0f : 1.0f);
         block(bx, cy - boxH * 0.5f, "B", bOn);
-        wire(bx + boxW, cy, r.getRight() - 28.0f, cy, true, wB);
+        const bool bOutLive = (!bothOn && bOn) || (bothOn && mix > 0.001f);
+        wire(bx + boxW, cy, sumX, cy, bOutLive, wB);
+        wire(sumX, cy, r.getRight() - 28.0f, cy, aOn || bOn, 2.0f);
 
-        // MIX が 1 未満のときだけ生きる「B を通らない」経路
-        const bool dryLive = bOn && mix < 0.999f;
+        // B をバイパスする経路: A のみ ON のとき、または両方 ON で MIX < 100% のとき点灯
+        const bool dryLive = (aOn && !bOn) || (bothOn && mix < 0.999f);
         wire(tapX, cy, tapX, byp, dryLive, wA);
         wire(tapX, byp, sumX, byp, dryLive, wA);
         wire(sumX, byp, sumX, cy, dryLive, wA);
 
         g.setFont(juce::Font(juce::FontOptions(9.0f, juce::Font::bold)));
-        g.setColour(dryLive ? onCol : offCol);
-        g.drawText("MIX", (int)tapX, (int)byp + 2, (int)(sumX - tapX), 12,
+        g.setColour(bothOn && dryLive ? onCol : (dryLive ? dimText : offCol));
+        g.drawText(bothOn ? "MIX" : (aOn && !bOn ? "BYPASS B" : "BYPASS A"),
+                   (int)tapX - 8, (int)byp + 2, (int)(sumX - tapX) + 16, 12,
                    juce::Justification::centred, false);
 
         g.setFont(juce::Font(juce::FontOptions(9.5f, juce::Font::bold)));
@@ -457,12 +464,15 @@ void FilterPanel::drawRoutingDiagram(juce::Graphics& g, juce::Rectangle<int> are
         // 合流
         wire(bxs + boxW, yA, joinX, yA, aOn, wA);
         wire(bxs + boxW, yB, joinX, yB, bOn, wB);
-        wire(joinX, yA, joinX, yB, true, 2.0f);
-        wire(joinX, cy, r.getRight() - 28.0f, cy, true, 2.0f);
+        wire(joinX, yA, joinX, yB, aOn || bOn, 2.0f);
+        wire(joinX, cy, r.getRight() - 28.0f, cy, aOn || bOn, 2.0f);
 
         g.setFont(juce::Font(juce::FontOptions(9.0f, juce::Font::bold)));
-        g.setColour(onCol);
-        g.drawText("MIX " + juce::String(juce::roundToInt(mix * 100.0f)) + "%",
+        g.setColour(bothOn ? onCol : dimText.withAlpha(0.7f));
+        const juce::String mixTxt = bothOn
+            ? ("MIX " + juce::String(juce::roundToInt(mix * 100.0f)) + "%")
+            : (aOn ? "A 100%" : (bOn ? "B 100%" : "BYPASS"));
+        g.drawText(mixTxt,
                    (int)joinX + 4, (int)cy - 6, 62, 12, juce::Justification::centredLeft, false);
 
         g.setFont(juce::Font(juce::FontOptions(9.5f, juce::Font::bold)));
@@ -472,35 +482,90 @@ void FilterPanel::drawRoutingDiagram(juce::Graphics& g, juce::Rectangle<int> are
     }
 }
 
-// ★ Ver2.2: ROUTING / ON / MIX の変化を検出してラベルと図を更新する
+// ★ V1.1.3: 各アルゴリズムで使用しないノブ/ボタンを自動非活性化し、ラベルも適正化する
+void FilterPanel::updateControlStates()
+{
+    const bool aOn = apvts.getRawParameterValue("flt_a_on")->load() > 0.5f;
+    const bool bOn = apvts.getRawParameterValue("flt_b_on")->load() > 0.5f;
+    const bool bothOn = (aOn && bOn);
+
+    // MIX ノブは A と B が両方 ON のときのみ機能する
+    fltMixK.setEnabled(bothOn);
+    fltMixL.setColour(juce::Label::textColourId,
+                      bothOn ? WTColors::textDim : WTColors::textDim.withAlpha(0.30f));
+    fltMixK.repaint();
+
+    const char* typeIds[2] = { "flt_a_type", "flt_b_type" };
+    for (int i = 0; i < 2; ++i)
+    {
+        const size_t s = (size_t)i;
+        const int t = (int)apvts.getRawParameterValue(typeIds[i])->load();
+
+        // VOWEL: Type 6 (Vowel) のみ有効
+        const bool useVowel = (t == 6);
+        vowelK[s].setEnabled(useVowel);
+        vowelL[s].setColour(juce::Label::textColourId,
+                            useVowel ? WTColors::textDim : WTColors::textDim.withAlpha(0.30f));
+        vowelK[s].repaint();
+
+        // COMB MIX: Type 7 (Comb+) および Type 8 (Phaser) のみ有効
+        const bool useCombMix = (t == 7 || t == 8);
+        combMixK[s].setEnabled(useCombMix);
+        combMixL[s].setText(t == 8 ? "WET MIX" : "COMB MIX", juce::dontSendNotification);
+        combMixL[s].setColour(juce::Label::textColourId,
+                              useCombMix ? WTColors::textDim : WTColors::textDim.withAlpha(0.30f));
+        combMixK[s].repaint();
+
+        // 24dB / 8-STG スロープ切替: LPF(0), HPF(1), BPF(2), Notch(3), Phaser(8), DriveSVF(11) のみ有効
+        const bool useSlope = (t <= 3 || t == 8 || t == 11);
+        slopeBtn[s]->setEnabled(useSlope);
+        slopeBtn[s]->setButtonText(t == 8 ? "8-STG" : "24dB");
+        slopeBtn[s]->repaint();
+    }
+}
+
+// ★ Ver2.2 / V1.1.3: ROUTING / ON / MIX / TYPE の変化を検出してラベル・活性状態・図を更新する
 void FilterPanel::panelTimerTick()
 {
     const int   routing = routingC.getSelectedItemIndex();
     const bool  aOn = apvts.getRawParameterValue("flt_a_on")->load() > 0.5f;
     const bool  bOn = apvts.getRawParameterValue("flt_b_on")->load() > 0.5f;
     const float mix = apvts.getRawParameterValue("flt_mix")->load();
+    const int   typeA = (int)apvts.getRawParameterValue("flt_a_type")->load();
+    const int   typeB = (int)apvts.getRawParameterValue("flt_b_type")->load();
 
-    bool dirty = false;
+    bool dirtyDiagram = false;
+    bool dirtyControls = false;
 
     if (routing != lastRouting)
     {
         lastRouting = routing;
-        dirty = true;
-
-        // MIX (B) は Serial でも効く（DualFilterEngine::processStereo 参照）。
-        //   Serial   : フィルター B の Dry / Wet 量
-        //   Parallel : A と B のブレンド比
-        // 意味が変わるのでラベルを差し替える。
+        dirtyDiagram = true;
         fltMixL.setText(routing == 1 ? "A/B MIX" : "B WET", juce::dontSendNotification);
     }
 
-    if (aOn != lastAOn || bOn != lastBOn || std::abs(mix - lastMix) > 0.005f)
+    if (aOn != lastAOn || bOn != lastBOn)
     {
-        lastAOn = aOn; lastBOn = bOn; lastMix = mix;
-        dirty = true;
+        lastAOn = aOn; lastBOn = bOn;
+        dirtyDiagram = true;
+        dirtyControls = true;
     }
 
-    if (dirty) repaint(290, 6, 280, 108);
+    if (std::abs(mix - lastMix) > 0.005f)
+    {
+        lastMix = mix;
+        dirtyDiagram = true;
+    }
+
+    if (typeA != lastType[0] || typeB != lastType[1])
+    {
+        lastType[0] = typeA;
+        lastType[1] = typeB;
+        dirtyControls = true;
+    }
+
+    if (dirtyControls) updateControlStates();
+    if (dirtyDiagram)  repaint(290, 6, 280, 108);
 }
 
 void FilterPanel::resized()

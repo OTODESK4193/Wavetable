@@ -1072,7 +1072,7 @@ void WavetableAudioProcessorEditor::paintContent(juce::Graphics& g)
 
     g.setColour(WTColors::textDim);
     g.setFont(juce::Font(juce::FontOptions(11.0f)));
-    g.drawText("OTODESK  |  Polyphonic Wavetable Synthesizer V1.1.2", 22, 40, 385, 14,
+    g.drawText("OTODESK  |  Polyphonic Wavetable Synthesizer V1.1.3", 22, 40, 385, 14,
                juce::Justification::centredLeft);
 
     // ★ V1.1.0B045: 最終 OUT 横長ステレオメーター & Limiter GR 表示

@@ -28,16 +28,19 @@ public:
     void paintButton(juce::Graphics& g, bool highlighted, bool /*down*/) override
     {
         const auto r = getLocalBounds().toFloat().reduced(1.0f);
-        const bool on = getToggleState();
+        const bool enabled = isEnabled();
+        const bool on = enabled && getToggleState();
         const auto accent = getAccent ? getAccent() : fixedAccent;
 
         // 背景
-        g.setColour(on ? accent.withAlpha(0.16f)
-                       : (highlighted ? WTColors::knobTrack.brighter(0.15f) : WTColors::knobTrack));
+        g.setColour(!enabled ? WTColors::knobTrack.withAlpha(0.45f)
+                             : (on ? accent.withAlpha(0.16f)
+                                   : (highlighted ? WTColors::knobTrack.brighter(0.15f) : WTColors::knobTrack)));
         g.fillRoundedRectangle(r, 6.0f);
 
         // 枠
-        g.setColour(on ? accent.withAlpha(0.9f) : WTColors::panelLine);
+        g.setColour(!enabled ? WTColors::panelLine.withAlpha(0.45f)
+                             : (on ? accent.withAlpha(0.9f) : WTColors::panelLine));
         g.drawRoundedRectangle(r, 6.0f, on ? 1.5f : 1.0f);
 
         // LEDインジケーター
@@ -48,11 +51,13 @@ public:
             g.setColour(accent.withAlpha(0.35f)); // グロー
             g.fillEllipse(ledX - 6.0f, ledY - 6.0f, 12.0f, 12.0f);
         }
-        g.setColour(on ? accent : WTColors::textDim.withAlpha(0.45f));
+        g.setColour(!enabled ? WTColors::textDim.withAlpha(0.18f)
+                             : (on ? accent : WTColors::textDim.withAlpha(0.45f)));
         g.fillEllipse(ledX - 2.8f, ledY - 2.8f, 5.6f, 5.6f);
 
         // テキスト
-        g.setColour(on ? WTColors::text : WTColors::textDim);
+        g.setColour(!enabled ? WTColors::textDim.withAlpha(0.32f)
+                             : (on ? WTColors::text : WTColors::textDim));
         g.setFont(juce::Font(juce::FontOptions(10.5f, juce::Font::bold)));
         g.drawText(getButtonText(), (int)ledX + 8, 0, getWidth() - (int)ledX - 10, getHeight(),
                    juce::Justification::centredLeft);

@@ -1,6 +1,6 @@
 # WAVETABLE
 
-![Release](https://img.shields.io/badge/release-v1.1.0-blue)
+![Release](https://img.shields.io/badge/release-v1.1.3-blue)
 ![License](https://img.shields.io/badge/license-AGPLv3-green)
 ![JUCE](https://img.shields.io/badge/JUCE-8.0.x-blue)
 ![Platform](https://img.shields.io/badge/platform-Windows-lightgrey)
@@ -14,7 +14,7 @@
 
 At the core sits a single wavetable oscillator with three independent **Morph** slots. Each slot can run any of **19 processing modes** — from simple bending and PWM to FFT-based spectral effects like Spec Gate, Spec Mirror and Harm Shift — so one wavetable can be pushed from a clean tone into a completely different spectral shape without swapping the table itself. 
 
-V1.1.0 introduces a powerhouse **Arpeggiator & 16-Step Sequencer (ARP)** tab equipped with 25 arp patterns, a 32-step Euclidean rhythm generator with SyncRND, humanization, and a 5-tier sequencer with independent loop boundaries. An **Intelligent Sound Generator ("GENERATE")** button instantly rolls production-ready patches across 7 categories. Complete with sub oscillator, 5-mode unison/detune, dual multi-mode filters, a 3-source/18-slot modulation matrix, IR-based Color engine, 3-band OTT + 12-band Soothe dynamics, reorderable 4-slot FX rack, 82-scale pitch quantizer, micro-crossfade de-clicking, and 75%–200% scalable GUI, WAVETABLE delivers immense expressive depth.
+V1.1.3 builds on the V1.1.x foundation — featuring the powerhouse **Arpeggiator & 16-Step Sequencer (ARP)** tab, **28 curated Factory presets with 100% embedded wavetables**, an upgraded **Intelligent Sound Generator ("GENERATE")** with a **right-click category filter window**, Poly/Mono Brass synthesis, and full utilization of all 20 embedded wavetables, plus major **Dual Filter V1.1.3 upgrades**: true logarithmic Cutoff scaling (20 Hz–20 kHz, synced 1:1 with the enhanced Filter Curve display), symmetric single-filter bypass routing, automatic control disabling for unused algorithm parameters (`VOWEL` / `COMB MIX` / `24dB`), and click-free parameter smoothing across all 12 filter types. Complete with sub oscillator, 5-mode unison/detune, a 3-source/18-slot modulation matrix, IR-based Color engine, 3-band OTT + 12-band Soothe dynamics, reorderable 4-slot FX rack, 82-scale pitch quantizer, micro-crossfade de-clicking, clickable header **GUIDE** link, and 75%–200% scalable GUI.
 
 **Design goal:** BassSynth's low end, viewed and shaped through a modern modulation-first GUI.
 
@@ -22,7 +22,7 @@ V1.1.0 introduces a powerhouse **Arpeggiator & 16-Step Sequencer (ARP)** tab equ
 
 ### Wavetable Oscillator & Morph
 
-* **13 factory wavetables** (bass, growls, vocals, saws, digital/metallic shapes) loaded via drag-and-drop or the **WT BROWSE** panel; **◀ ▶** steps through the list, **RND** jumps to a random one.
+* **20 embedded factory wavetables** (bass, growls, vocals, saws, FM, organ, digital/metallic shapes) plus 14 mathematical tables loaded via drag-and-drop or the **WT BROWSE** panel; **◀ ▶** steps through the list, **RND** jumps to a random one.
 * **Formula Generator (Real-time Mathematical Wavetable Synthesizer)**: Built into the **WT BROWSE** panel, allowing custom wavetables to be built from math expressions. Supports advanced logic including **ternary operators (`? :`)**, **comparison operators (`<`, `>`, `<=`, `>=`, `==`, `!=`)**, and **logical operators (`&&`, `||`)**. Features **3 MOD slots** with 4-state link modes (**`x`** for phase slope, **`X`** for phase window × Pos link, **`y`** for static offset, **`Y`** for frame y-gradient) that dynamically inject modulation math into the formula with live mini-scope visualization and 1-click wavetable update / WAV export.
 * **3 independent Morph slots (A/B/C)**, each with **19 modes**: Bend, PWM, Sync, Mirror, Fold, Quantize, Saturate, Random Amp, Vocode, Harm Stretch, Spec Cut, Form Scale, Spec Blur, Odd/Even, Ring Lock, Harm Shift, Spec Gate, Spec Mirror. Every slot has its own AMOUNT and SHIFT.
 * **DSP Refinements & Click Elimination**: Mode 4 Asymmetry adopts Mirror Point mapping, Mode 3 Phase Repeat features windowed sync, Mode 8 Random Amp boundary alignment, Phase Bend CPU optimization, and Harm Stretch physical inverted functions for crystal-clear playback.
@@ -37,10 +37,10 @@ V1.1.0 introduces a powerhouse **Arpeggiator & 16-Step Sequencer (ARP)** tab equ
 
 <img src="Assets/Filter.jpg" width="700">
 
-* **Two independent filters (A/B)**, each with **9 types**: LPF, HPF, BPF, Notch, Comb, Analog Ladder LPF, **Vowel** (A–E–I–O–U formant morph), **Comb+** (dry/wet comb), **Phaser** (4/8-stage all-pass).
-* **12 dB or 24 dB slope** per filter, plus a per-filter **ADSR** with ENV AMT.
-* **Serial / Parallel routing** with an on-screen diagram that greys out whichever path isn't active and reflects the current MIX value live.
-* Filter curves are drawn from the exact function the DSP uses, so what you see is what plays back — including live modulation from the Matrix.
+* **Two independent filters (A/B)**, each with **12 types**: LPF, HPF, BPF, Notch, Comb, Analog Ladder LPF, **Vowel** (A–E–I–O–U formant morph), **Comb+** (DC-free dry/wet comb), **Phaser** (4/8-stage stereo all-pass), **Diode Acid** (TB-303 style), **Sample & Hold** (decimator), and **Drive SVF** (MS-20/OTA style).
+* **True Logarithmic Cutoff Scaling (20 Hz – 20 kHz)**: Gives generous, octave-even precision across the critical 200 Hz–4 kHz sweet spot, synced 1:1 with the real-time Filter Curve frequency axis and modulation ring display.
+* **Smart Context-Aware Controls**: `VOWEL` activates only for Vowel, `COMB MIX` / `WET MIX` activates only for Comb+ and Phaser, `24dB` / `8-STG` activates only for supported modes, and `MIX` activates only when both A and B are enabled — unused knobs/buttons automatically grey out.
+* **Symmetric Serial / Parallel routing** with a live signal-flow diagram (single active filter cleanly outputs 100% on either A or B) and an enhanced real-time Filter Curve (50 Hz–10 kHz grid, 200 Hz–4 kHz sweet-spot highlight, and live cutoff frequency badges).
 
 ### LFO
 
@@ -131,8 +131,9 @@ V1.1.0 introduces a powerhouse **Arpeggiator & 16-Step Sequencer (ARP)** tab equ
 
 ### Intelligent Sound Generator ("GENERATE" Button)
 
-* **1-Click Sound Design**: Located on the top-left of the header, the `GENERATE` button algorithmically synthesizes high-grade, production-ready presets across 7 categories (**Bass, Brass, Leads, Mallets, Organ, Pads, Plucks**).
-* Follows disciplined acoustic rules: safeguards low-end mono integrity on bass patches, dials in musical filter envelopes, bounds OTT to sweet spots, and keeps reverb/delay clean.
+* **1-Click Sound Design & Right-Click Category Window**: Located on the top-left of the header, left-clicking `GENERATE` algorithmically synthesizes high-grade, production-ready patches across 7 categories (**Bass, Brass [Poly & Mono], Leads, Mallets, Organ, Pads, Plucks**), leveraging both core tables and all **20 embedded wavetables**.
+* **Right-Click Target Filter Window**: Right-clicking `GENERATE` opens a dedicated **GENERATE TARGETS** window where you can freely toggle multiple categories (with `All On`, `All Off`, and in-window `GENERATE` buttons) without the popup closing after every click.
+* Follows disciplined acoustic rules: safeguards low-end mono integrity on bass patches, assigns appropriate polyphony per category (including Poly Brass), dials in musical filter envelopes, bounds OTT to sweet spots, and keeps reverb/delay clean.
 
 ### CONFIG
 
@@ -149,7 +150,7 @@ V1.1.0 introduces a powerhouse **Arpeggiator & 16-Step Sequencer (ARP)** tab equ
 
 ### Preset Browser
 
-**23 curated favorite presets** across 9 categories (Bass, Brass, Arp, Color, Leads, Mallets, Organ, Pads, Plucks), loaded instantly by click, stepped with **◀ ▶** or the keyboard, saved with a name via the browser. User presets are stored in **Documents/WavetablePresets/**.
+**28 curated factory presets** across 9 categories (Bass, Brass, Arp, Color, Leads, Mallets, Organ, Pads, Plucks) with **100% embedded wavetables** (zero external file dependencies), loaded instantly by click, stepped with **◀ ▶** or the keyboard, saved with a name via the browser. User presets are stored in **Documents/WavetablePresets/**. Click the top-left **W A V E T A B L E** logo at any time to open the interactive HTML Guide.
 
 ## Parameter Reference
 
@@ -177,13 +178,13 @@ V1.1.0 introduces a powerhouse **Arpeggiator & 16-Step Sequencer (ARP)** tab equ
 
 | Parameter | Range | Default | Description |
 |---|---|---|---|
-| Type | 9 types | LPF | LPF/HPF/BPF/Notch/Comb/Analog Ladder/Vowel/Comb+/Phaser |
-| Cutoff | 20 – 20000 Hz | 20000 Hz | |
-| Reso | 0.0 – 1.0 | 0.0 | Feedback amount on Comb/Comb+/Phaser |
-| Vowel / Comb Mix | 0.0 – 1.0 | 0.0 / 0.5 | Used by Vowel / Comb+ only |
-| 24dB | Off / On | Off | Cascades the filter for a steeper slope |
+| Type | 12 types | LPF | LPF, HPF, BPF, Notch, Comb, Analog Ladder, Vowel, Comb+, Phaser, Diode Acid, Sample & Hold, Drive SVF |
+| Cutoff | 20 – 20000 Hz (true log) | 20000 Hz | True logarithmic scaling synced 1:1 with the Filter Curve (200 Hz–4 kHz centered) |
+| Reso | 0.0 – 1.0 | 0.0 | Resonance / feedback amount (smoothly interpolated across all 12 modes) |
+| Vowel / Comb Mix | 0.0 – 1.0 | 0.0 / 0.5 | Auto-enabled only when used (`Vowel` / `Comb+` & `Phaser`) |
+| 24dB / 8-STG | Off / On | Off | Cascades LPF/HPF/BPF/Notch/Drive SVF (24 dB) or Phaser (8-stage); auto-disabled otherwise |
 | A / D / S / R | 0.001 – 5.0 s / 0–1 | 10ms/200ms/50%/300ms | Filter envelope, scaled by ENV AMT |
-| Routing / Mix | Serial, Parallel / 0.0–1.0 | Serial / 0.5 | Mix meaning changes with Routing (see FILTER tab) |
+| Routing / Mix | Serial, Parallel / 0.0–1.0 | Serial / 0.5 | Mix applies when both A & B are ON; single active filter outputs 100% |
 
 ### LFO (×3)
 
@@ -329,14 +330,14 @@ Quick manuals covering every tab and parameter, with starting points and trouble
 
 ## Installation
 
-1. Download `Wavetable.vst3` from the Releases page (or build it — see below).
+1. Download `Wavetable1.1.3.vst3` from the Releases page (or build it — see below).
 2. Copy it to your VST3 directory:
    ```
    C:\Program Files\Common Files\VST3\
    ```
 3. Rescan plugins in your DAW.
 
-`PLUGIN_CODE = Wvtb` and `PRODUCT_NAME = Wavetable1.1.0`, so it coexists with BassSynth in your DAW without conflicting.
+`PLUGIN_CODE = Wvt3` and `PRODUCT_NAME = Wavetable1.1.3`, so it coexists cleanly with `Wavetable1.1.0`, `Wavetable1.1.2`, and BassSynth in your DAW without conflicting.
 
 ### Build Requirements
 

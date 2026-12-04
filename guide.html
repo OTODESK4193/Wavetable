@@ -58,7 +58,7 @@
 
 <header>
   <h1>W A V E T A B L E</h1>
-  <p>ポリフォニック・ウェーブテーブル・シンセサイザー V1.1.0<br>かんたん機能ガイド ／ 全ノブ・ボタン完全解説</p>
+  <p>ポリフォニック・ウェーブテーブル・シンセサイザー V1.1.3<br>かんたん機能ガイド ／ 全ノブ・ボタン完全解説</p>
 </header>
 
 <nav>
@@ -153,10 +153,14 @@
 </div>
 
 <div class="card">
-  <h3>GENERATE ボタン</h3>
+  <h3>GENERATE ボタン（右クリック対応！）</h3>
   <p class="one">1クリックで実戦投入できる高品質サウンドを全自動生成するAIサウンドメイク！</p>
-  <p>Bass、Brass、Leads、Mallets、Organ、Pads、Plucks の7つの音楽ジャンルから、音響工学のルールに沿って破綻のない美しいプリセットを瞬時に組み立ててくれます。</p>
-  <p class="tip">💡 アイデアに困ったときは、とりあえず GENERATE を何回か押すだけで即戦力の音が手に入ります。</p>
+  <p>Bass、Brass（Poly / Mono両対応）、Leads、Mallets、Organ、Pads、Plucks の7つの音楽ジャンルから、内蔵の基本波形および全20種類の組み込みWavetableを駆使して破綻のない美しいプリセットを瞬時に組み立ててくれます。</p>
+  <ul class="simple">
+    <li><b>左クリック</b>：対象カテゴリからランダムに即戦力パッチを1クリック生成。</li>
+    <li><b>右クリック</b>：専用の<b>「GENERATE TARGETS」ウィンドウ</b>が開き、生成したいジャンルにチェックを入れて自由に絞り込めます（例：Bassだけにチェックを入れればベース音のみ生成）。<b>All On / All Off</b> やウィンドウ内からの直接 <b>GENERATE</b> にも対応！</li>
+  </ul>
+  <p class="tip">💡 アイデアに困ったときは、右クリックで欲しい楽器カテゴリを選んで GENERATE を何回か押すだけで即戦力の音が手に入ります。</p>
 </div>
 
 <div class="card">
@@ -315,42 +319,43 @@
   <h3>ROUTING（直列 / 並列接続）</h3>
   <p class="one">2基のフィルターをどういう順番で通すかを切り替えます。</p>
   <div class="turn">
-    <b>Serial（直列）</b><span>IN → フィルターA → フィルターB → OUT の順に通る。MIXノブは「フィルターBの通過量」になります</span>
-    <b>Parallel（並列）</b><span>音が二手に分かれてAとBを別々に通り、最後に出口で混ざる。MIXノブは「AとBの音量バランス比」になります</span>
+    <b>Serial（直列）</b><span>IN → フィルターA → フィルターB → OUT の順に通る。MIXノブ（B WET）は「フィルターBの通過量」になります</span>
+    <b>Parallel（並列）</b><span>音が二手に分かれてAとBを別々に通り、最後に出口で混ざる。MIXノブ（A/B MIX）は「AとBの音量バランス比」になります</span>
+    <b>片側バイパス動作</b><span>AまたはBのどちらか片方だけがONのときは、MIXに関わらずON側のフィルターが100%出力され、MIXノブは自動的に非活性化します</span>
   </div>
-  <p class="tip">💡 画面中央のグラフィカル配線図が、実際の接続順とMIX比率に合わせてリアルタイムに太さを変えて表示されます。</p>
+  <p class="tip">💡 画面中央のグラフィカル配線図が、実際の接続順・ON/OFF・MIX比率に合わせてリアルタイムに太さと点灯状態を変えて表示されます。</p>
 </div>
 
 <div class="card">
   <h3>FILTER A / B の全コントロール</h3>
-  <p class="one">AとBで全く同じ高品位コントロールを個別に搭載。</p>
+  <p class="one">AとBで全く同じ高品位コントロールを個別に搭載。現在のTYPEで使わないノブやボタンは自動でグレーアウト（非活性化）されるため迷いません。</p>
   <div class="turn">
     <b>ON</b><span>そのフィルターの ON / OFF（バイパス）</span>
-    <b>24dB</b><span>スロープ切替。OFFでなだらかな12dB/oct、ONでキレの鋭い24dB/oct</span>
+    <b>24dB / 8-STG</b><span>スロープ／段数切替（LPF・HPF・BPF・Notch・Drive SVFで 12/24dB、Phaser時は「8-STG」に変わり 4/8段を切替。非対応タイプでは自動非活性化）</span>
     <b>TYPE</b><span>12種類のフィルターアルゴリズムから選択（下記参照）</span>
-    <b>CUTOFF</b><span>フィルターの境目となる周波数（20Hz〜20,000Hz）</span>
-    <b>RESO</b><span>レゾナンス。カットオフ付近を鋭く持ち上げて「ミョンミョン」した独特の響きに</span>
+    <b>CUTOFF</b><span>フィルターの境目となる周波数（20Hz〜20,000Hz）。<b>真の対数スケーリング</b>を採用しており、音作りの要となる200Hz〜4kHz帯域をノブ中央で非常に繊細にコントロールでき、フィルターカーブ表示と1:1で連動します</span>
+    <b>RESO</b><span>レゾナンス。カットオフ付近を鋭く持ち上げて「ミョンミョン」した独特の響きに（Comb系・Phaserではフィードバック量）</span>
     <b>ENV AMT</b><span>下段の専用ADSRエンベロープでカットオフを動かす深さ</span>
     <b>A / D / S / R</b><span>フィルター専用のエンベロープ時間設定</span>
-    <b>VOWEL</b><span>TYPEが「Vowel」の時のみ有効。母音（A - E - I - O - U）をモーフィング</span>
-    <b>COMB MIX</b><span>TYPEが「Comb+」の時のみ有効。原音とフィードバックの混ざり具合</span>
+    <b>VOWEL</b><span>TYPEが「Vowel」の時のみ活性化。母音（A - E - I - O - U）をモーフィング</span>
+    <b>COMB MIX / WET MIX</b><span>TYPEが「Comb+」および「Phaser（WET MIX表示）」の時のみ活性化。原音とエフェクト音の混ざり具合を調整</span>
   </div>
 
   <div class="grid-list" style="margin-top:14px">
-    <div><b>LPF</b>：ローパス。高い音を削って丸く落ち着いた音に（王道）</div>
-    <div><b>HPF</b>：ハイパス。低い音を削ってシャープで軽い音に</div>
-    <div><b>BPF</b>：バンドパス。カットオフ付近の音だけを残しラジオ風に</div>
-    <div><b>Notch</b>：ノッチ。特定周波数だけをピンポイントでくり抜く</div>
+    <div><b>LPF</b>：ローパス。高い音を削って丸く落ち着いた音に（王道・24dB対応）</div>
+    <div><b>HPF</b>：ハイパス。低い音を削ってシャープで軽い音に（24dB対応）</div>
+    <div><b>BPF</b>：バンドパス。カットオフ付近の音だけを残しラジオ風に（24dB対応）</div>
+    <div><b>Notch</b>：ノッチ。特定周波数だけをピンポイントでくり抜く（24dB対応）</div>
     <div><b>Comb</b>：コムフィルター。微小な遅延で金属的なフランジャー響き</div>
     <div><b>Analog LPF</b>：名機モーグ・トランジスタラダー回路を精密シミュレート</div>
-    <div><b>Vowel</b>：人間の声帯を模したフォルマントフィルター</div>
-    <div><b>Comb+</b>：ドライ/ウェット比を調整できる拡張コムフィルター</div>
-    <div><b>Phaser</b>：位相をずらしてシュワシュワとうねるフェイザー</div>
+    <div><b>Vowel</b>：人間の声帯を模したフォルマントフィルター（VOWELノブ対応・Cutoff 1kHz付近が基準）</div>
+    <div><b>Comb+</b>：ドライ/ウェット比を調整できるDCフリー拡張コムフィルター（COMB MIX対応）</div>
+    <div><b>Phaser</b>：位相をずらしてシュワシュワとうねるステレオ・フェイザー（WET MIX / 8-STG対応）</div>
     <div><b>Diode Acid</b>：TB-303風の粘り気と強烈な歪みを持つアシッドフィルター</div>
-    <div><b>Sample & Hold</b>：カットオフを階段状にステップ変化させるフィルター</div>
-    <div><b>Drive SVF</b>：内部飽和ドライブを搭載した太いステートバリアブルフィルター</div>
+    <div><b>Sample &amp; Hold</b>：サンプル＆ホールドでデシメート＆ステップ変化させるローファイフィルター</div>
+    <div><b>Drive SVF</b>：内部飽和ドライブを搭載した太いステートバリアブルフィルター（24dB対応）</div>
   </div>
-  <p class="tip">💡 このタブを開いている間、上部右側のスコープ画面に実際の合成フィルターカーブがリアルタイム表示されます。</p>
+  <p class="tip">💡 このタブを開いている間、上部右側のスコープ画面に実際の合成フィルターカーブ（50Hz〜10kHz詳細目盛り・200Hz〜4kHz帯域ハイライト・現在周波数バッジ付き）がリアルタイム表示されます。</p>
 </div>
 
 <!-- ============ LFO ============ -->
@@ -606,15 +611,15 @@
 
 <div class="card">
   <h3>PRESET BROWSER（プリセットブラウザ）</h3>
-  <p class="one">ジャンルや楽器別に整理された高品位プリセットの管理。</p>
+  <p class="one">ジャンルや楽器別に整理された厳選Factoryプリセット全28音色＋ユーザープリセットを管理。</p>
   <ul class="simple">
-    <li>Bass, Brass, Arp, Color, Leads, Mallets, Organ, Pads, Plucks などのカテゴリから瞬時にロード。</li>
+    <li>Bass, Brass, Arp, Color, Leads, Mallets, Organ, Pads, Plucks の9カテゴリから瞬時にロード。Factoryプリセットの全波形はプラグイン本体に完全内蔵されているため、追加ファイル不要ですぐに鳴らせます。</li>
     <li>自分で作ったオリジナル音色は「SAVE」ボタンで名前をつけてユーザープリセットとして保存可能（Windowsのドキュメント内 <code>WavetablePresets</code> フォルダに安全に保存されます）。</li>
     <li>「INIT」ボタンで初期状態のクリアなサイン波に戻すこともできます。</li>
   </ul>
 </div>
 
-<footer>WAVETABLE 1.1.0 ／ OTODESK (@kijyoumusic)</footer>
+<footer>WAVETABLE V1.1.3 ／ OTODESK (@kijyoumusic)</footer>
 </div>
 </body>
 </html>

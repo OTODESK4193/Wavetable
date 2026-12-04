@@ -99,10 +99,12 @@ private:
     // ★ Ver2.2: ROUTING の状態を監視してラベル差し替え & 図の再描画を行う
     void panelTimerTick() override;
     void drawRoutingDiagram(juce::Graphics& g, juce::Rectangle<int> area) const;
+    void updateControlStates();
 
     int   lastRouting = -1;
     bool  lastAOn = true, lastBOn = true;
     float lastMix  = -1.0f;
+    std::array<int, 2> lastType = { -1, -1 };
 
     // ROUTING
     juce::ComboBox routingC; juce::Label routingL;
