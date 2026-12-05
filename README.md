@@ -1,6 +1,6 @@
 # WAVETABLE
 
-![Release](https://img.shields.io/badge/release-v1.1.4-blue)
+![Release](https://img.shields.io/badge/release-v1.1.5-blue)
 [![Downloads](https://img.shields.io/github/downloads/OTODESK4193/Wavetable/total?color=brightgreen)](https://github.com/OTODESK4193/Wavetable/releases)
 ![License](https://img.shields.io/badge/license-AGPLv3-green)
 ![JUCE](https://img.shields.io/badge/JUCE-8.0.x-blue)
@@ -23,7 +23,7 @@
 
 At the core sits a single wavetable oscillator with three independent **Morph** slots. Each slot can run any of **19 processing modes** — from simple bending and PWM to FFT-based spectral effects like Spec Gate, Spec Mirror and Harm Shift — so one wavetable can be pushed from a clean tone into a completely different spectral shape without swapping the table itself. 
 
-V1.1.4 builds on the V1.1.x foundation — featuring 11 switchable colour themes including high-contrast **Ableton Light** with instant live-sync across every tab, combo box, and browser, the powerhouse **Arpeggiator & 16-Step Sequencer (ARP)** tab, **28 curated Factory presets with 100% embedded wavetables**, an upgraded **Intelligent Sound Generator ("GENERATE")** with a **right-click category filter window**, Poly/Mono Brass synthesis, and full utilization of all 20 embedded wavetables, plus major **Dual Filter upgrades**: true logarithmic Cutoff scaling (20 Hz–20 kHz, synced 1:1 with the enhanced Filter Curve display), symmetric single-filter bypass routing, automatic control disabling for unused algorithm parameters (`VOWEL` / `COMB MIX` / `24dB`), and click-free parameter smoothing across all 12 filter types. Complete with sub oscillator, 5-mode unison/detune, a 3-source/18-slot modulation matrix, IR-based Color engine, 3-band OTT + 12-band Soothe dynamics, reorderable 4-slot FX rack, 82-scale pitch quantizer, micro-crossfade de-clicking, clickable header **GUIDE** link, and 75%–200% scalable GUI.
+V1.1.5 builds on the V1.1.x foundation — featuring 11 switchable colour themes including high-contrast **Ableton Light** with instant live-sync across every tab, combo box, and browser, the powerhouse **Arpeggiator & 16-Step Sequencer (ARP)** tab, **28 curated Factory presets with 100% embedded wavetables**, an upgraded **Intelligent Sound Generator ("GENERATE")** with a **right-click category filter window**, Poly/Mono Brass synthesis, and full utilization of all 20 embedded wavetables, plus major **Dual Filter upgrades**: true logarithmic Cutoff scaling (20 Hz–20 kHz, synced 1:1 with the enhanced Filter Curve display), symmetric single-filter bypass routing, automatic control disabling for unused algorithm parameters (`VOWEL` / `COMB MIX` / `24dB`), and click-free parameter smoothing across all 12 filter types. Complete with sub oscillator, 5-mode unison/detune, a 3-source/18-slot modulation matrix, IR-based Color engine, 3-band OTT + 12-band Soothe dynamics, reorderable 4-slot FX rack, 82-scale pitch quantizer, micro-crossfade de-clicking, clickable header **GUIDE** link, and 75%–200% scalable GUI.
 
 **Design goal:** BassSynth's low end, viewed and shaped through a modern modulation-first GUI.
 
@@ -339,14 +339,14 @@ Quick manuals covering every tab and parameter, with starting points and trouble
 
 ## Installation
 
-1. Download `Wavetable1.1.4.vst3` from the Releases page (or build it — see below).
+1. Download `Wavetable1.1.5.vst3` from the Releases page (or build it — see below).
 2. Copy it to your VST3 directory:
    ```
    C:\Program Files\Common Files\VST3\
    ```
 3. Rescan plugins in your DAW.
 
-`PLUGIN_CODE = Wvt4` and `PRODUCT_NAME = Wavetable1.1.4`, so it coexists cleanly with `Wavetable1.1.0`, `Wavetable1.1.2`, `Wavetable1.1.3`, and BassSynth in your DAW without conflicting.
+`PLUGIN_CODE = Wvt5` and `PRODUCT_NAME = Wavetable1.1.5`, so it coexists cleanly with `Wavetable1.1.0`–`1.1.4` and BassSynth in your DAW without conflicting.
 
 ### Build Requirements
 

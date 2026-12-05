@@ -1772,8 +1772,8 @@ public:
             }
         }
         selectedSubCategoryIdx = 0;
-        subCatList.selectRow(0, false, true);
         subCatList.updateContent();
+        subCatList.selectRow(0, false, true);
         subCatList.repaint();
         catList.repaint();
         updateFiles();
@@ -1881,6 +1881,7 @@ public:
         else if (selCat == "All") { addFactory(); addUser(); }
 
         fileList.updateContent();
+        fileList.repaint();
     }
 
     void setOscWaveToCustom()
@@ -2063,7 +2064,7 @@ private:
         int getNumRows() override { return owner ? owner->categories.size() : 0; }
         void paintListBoxItem(int row, juce::Graphics& g, int w, int h, bool selected) override {
             juce::ignoreUnused(selected);
-            if (!owner) return;
+            if (!owner || row < 0 || row >= owner->categories.size()) return;
             bool isActive = (row == owner->selectedCategoryIdx);
             const auto activeBg = WTColors::isLight ? WTColors::mint.withAlpha(0.24f) : WTColors::knobTrack.brighter(0.10f);
             if (isActive) g.fillAll(activeBg);
@@ -2084,11 +2085,13 @@ private:
         }
         void listBoxItemClicked(int row, const juce::MouseEvent&) override {
             if (!owner || row < 0 || row >= owner->categories.size()) return;
-            owner->selectedCategoryIdx = row;
-            owner->catList.selectRow(row, false, true);
-            owner->catList.repaint();
-            owner->updateSubCategories();
-            owner->updatePanelVisibility();
+            if (owner->selectedCategoryIdx != row) {
+                owner->selectedCategoryIdx = row;
+                owner->catList.selectRow(row, false, true);
+                owner->catList.repaint();
+                owner->updateSubCategories();
+                owner->updatePanelVisibility();
+            }
         }
     } catModel;
 
@@ -2097,7 +2100,7 @@ private:
         int getNumRows() override { return owner ? owner->subCategories.size() : 0; }
         void paintListBoxItem(int row, juce::Graphics& g, int w, int h, bool selected) override {
             juce::ignoreUnused(selected);
-            if (!owner) return;
+            if (!owner || row < 0 || row >= owner->subCategories.size()) return;
             bool isActive = (row == owner->selectedSubCategoryIdx);
             const auto activeBg   = WTColors::isLight ? WTColors::mint.withAlpha(0.22f) : WTColors::knobTrack.brighter(0.20f);
             const auto inactiveBg = WTColors::isLight ? WTColors::panel.darker(0.06f).withAlpha(0.98f) : WTColors::panel.darker(0.25f).withAlpha(0.98f);
@@ -2118,10 +2121,12 @@ private:
         }
         void listBoxItemClicked(int row, const juce::MouseEvent&) override {
             if (!owner || row < 0 || row >= owner->subCategories.size()) return;
-            owner->selectedSubCategoryIdx = row;
-            owner->subCatList.selectRow(row, false, true);
-            owner->subCatList.repaint();
-            owner->updateFiles();
+            if (owner->selectedSubCategoryIdx != row) {
+                owner->selectedSubCategoryIdx = row;
+                owner->subCatList.selectRow(row, false, true);
+                owner->subCatList.repaint();
+                owner->updateFiles();
+            }
         }
     } subCatModel;
 
@@ -2130,7 +2135,7 @@ private:
         int getNumRows() override { return owner ? owner->currentList.size() : 0; }
         void paintListBoxItem(int row, juce::Graphics& g, int w, int h, bool selected) override {
             juce::ignoreUnused(selected);
-            if (!owner) return;
+            if (!owner || row < 0 || row >= owner->currentList.size()) return;
             auto& item = owner->currentList.getReference(row);
 
             bool isActive = false;
@@ -2153,7 +2158,7 @@ private:
             g.drawText(item.name, 38, 0, w - 40, h, juce::Justification::centredLeft);
         }
         void listBoxItemClicked(int row, const juce::MouseEvent& e) override {
-            if (!owner) return;
+            if (!owner || row < 0 || row >= owner->currentList.size()) return;
             if (e.x < 35) {
                 auto& item = owner->currentList.getReference(row);
                 juce::String favId = item.isFactory ? "Factory::" + juce::String(item.factoryIndex) :
@@ -2170,7 +2175,7 @@ private:
             }
         }
         void listBoxItemDoubleClicked(int row, const juce::MouseEvent&) override {
-            if (!owner) return;
+            if (!owner || row < 0 || row >= owner->currentList.size()) return;
             owner->applySelection(row);
             if (owner->onCloseRequested) owner->onCloseRequested();
         }

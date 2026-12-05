@@ -310,8 +310,8 @@ private:
             for (auto& p : allPresets) if (!subCategories.contains(p.subCat)) subCategories.add(p.subCat);
         }
         selSub = 0;
-        subList.selectRow(0, false, true);
         subList.updateContent();
+        subList.selectRow(0, false, true);
         subList.repaint();
         catList.repaint();
         updateFiles();
@@ -386,7 +386,7 @@ private:
         PresetBrowser* owner = nullptr;
         int getNumRows() override { return owner ? owner->categories.size() : 0; }
         void paintListBoxItem(int r, juce::Graphics& g, int w, int h, bool) override {
-            if (!owner) return;
+            if (!owner || r < 0 || r >= owner->categories.size()) return;
             bool a = (r == owner->selCat);
             const auto activeBg   = WTColors::isLight ? WTColors::mint.withAlpha(0.24f) : WTColors::knobTrack.brighter(0.12f);
             const auto inactiveBg = WTColors::isLight ? WTColors::panel.darker(0.10f)   : WTColors::panel.darker(0.35f);
@@ -405,7 +405,7 @@ private:
             }
         }
         void listBoxItemClicked(int r, const juce::MouseEvent&) override {
-            if (owner && r >= 0 && r < owner->categories.size()) {
+            if (owner && r >= 0 && r < owner->categories.size() && owner->selCat != r) {
                 owner->selCat = r;
                 owner->catList.selectRow(r, false, true);
                 owner->catList.repaint();
@@ -418,7 +418,7 @@ private:
         PresetBrowser* owner = nullptr;
         int getNumRows() override { return owner ? owner->subCategories.size() : 0; }
         void paintListBoxItem(int r, juce::Graphics& g, int w, int h, bool) override {
-            if (!owner) return;
+            if (!owner || r < 0 || r >= owner->subCategories.size()) return;
             bool a = (r == owner->selSub);
             const auto activeBg   = WTColors::isLight ? WTColors::mint.withAlpha(0.22f) : WTColors::knobTrack.brighter(0.22f);
             const auto inactiveBg = WTColors::isLight ? WTColors::panel.darker(0.05f)   : WTColors::panel.darker(0.20f);
@@ -437,7 +437,7 @@ private:
             }
         }
         void listBoxItemClicked(int r, const juce::MouseEvent&) override {
-            if (owner && r >= 0 && r < owner->subCategories.size()) {
+            if (owner && r >= 0 && r < owner->subCategories.size() && owner->selSub != r) {
                 owner->selSub = r;
                 owner->subList.selectRow(r, false, true);
                 owner->subList.repaint();
@@ -453,7 +453,7 @@ private:
             return owner->factoryRowCount() + owner->currentList.size();
         }
         void paintListBoxItem(int r, juce::Graphics& g, int w, int h, bool) override {
-            if (!owner) return;
+            if (!owner || r < 0) return;
             const int fc = owner->factoryRowCount();
             if (r < fc) {   // Factory 行: ★お気に入り可能、名前＋カテゴリ
                 auto& fi = owner->factoryCur.getReference(r);
@@ -494,7 +494,7 @@ private:
             g.drawText(label, 32, 0, w - 38, h, juce::Justification::centredLeft);
         }
         void listBoxItemClicked(int r, const juce::MouseEvent& e) override {
-            if (!owner) return;
+            if (!owner || r < 0) return;
             const int fc = owner->factoryRowCount();
             if (r < fc) {   // Factory 行: ★トグル または シングルクリックで読込
                 auto& fi = owner->factoryCur.getReference(r);

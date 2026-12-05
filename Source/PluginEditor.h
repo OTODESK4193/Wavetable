@@ -75,11 +75,6 @@ private:
             setTooltip("Click to open WAVETABLE Guide");
         }
 
-        void clicked() override
-        {
-            if (onClick) onClick();
-        }
-
         void paintButton(juce::Graphics& g, bool shouldDrawButtonAsHighlighted, bool shouldDrawButtonAsDown) override
         {
             if (shouldDrawButtonAsHighlighted || shouldDrawButtonAsDown)

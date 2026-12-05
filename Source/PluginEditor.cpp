@@ -538,6 +538,13 @@ void WavetableAudioProcessorEditor::togglePresetBrowser()
 
 void WavetableAudioProcessorEditor::openGuide()
 {
+    // ★ V1.1.5: ホストやマウスドライバからの連続クリック・二重発火を完全に防止（500ms ガード）
+    static juce::int64 lastOpenMs = 0;
+    const juce::int64 nowMs = juce::Time::currentTimeMillis();
+    if (nowMs - lastOpenMs < 500)
+        return;
+    lastOpenMs = nowMs;
+
     // 1. 公式オンラインガイドURL（インターネット経由で誰でも・どのPCからでも閲覧可能）
     const juce::URL onlineUrl("https://otodesk4193.github.io/Wavetable/guide.html");
 
@@ -1081,7 +1088,7 @@ void WavetableAudioProcessorEditor::paintContent(juce::Graphics& g)
 
     g.setColour(WTColors::textDim);
     g.setFont(juce::Font(juce::FontOptions(11.0f)));
-    g.drawText("OTODESK  |  Polyphonic Wavetable Synthesizer V1.1.4", 22, 40, 385, 14,
+    g.drawText("OTODESK  |  Polyphonic Wavetable Synthesizer V1.1.5", 22, 40, 385, 14,
                juce::Justification::centredLeft);
 
     // ★ V1.1.0B045: 最終 OUT 横長ステレオメーター & Limiter GR 表示
