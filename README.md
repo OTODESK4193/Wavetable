@@ -7,12 +7,19 @@
 ![Platform](https://img.shields.io/badge/platform-Windows-lightgrey)
 
 [![Demo Video](https://img.shields.io/badge/YouTube-Demo%20Video-red?style=for-the-badge&logo=youtube)](https://www.youtube.com/watch?v=HNKUTONbrgI)
+[![Full Guide Video](https://img.shields.io/badge/YouTube-Full%20Guide%20%2F%20Tutorial-red?style=for-the-badge&logo=youtube)](https://youtu.be/rinoGgHa-y4)
 
 <a href="https://www.youtube.com/watch?v=HNKUTONbrgI">
   <img src="https://img.youtube.com/vi/HNKUTONbrgI/maxresdefault.jpg" width="700" alt="Wavetable Demo Video">
 </a>
 
 ▶ **Demo Video:** https://www.youtube.com/watch?v=HNKUTONbrgI
+
+<a href="https://youtu.be/rinoGgHa-y4">
+  <img src="https://img.youtube.com/vi/rinoGgHa-y4/maxresdefault.jpg" width="700" alt="Wavetable Full Guide Video">
+</a>
+
+▶ **Full Guide / Tutorial:** https://youtu.be/rinoGgHa-y4
 
 ##
 <img src="Assets/Main.jpg" width="700">
