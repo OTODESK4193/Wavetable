@@ -27,6 +27,11 @@ V1.1.5 builds on the V1.1.x foundation — featuring 11 switchable colour themes
 
 **Design goal:** BassSynth's low end, viewed and shaped through a modern modulation-first GUI.
 
+## What's New in V1.1.5
+
+* **Fixed Browser Category Crash:** Resolved an access violation crash when switching categories (e.g., clicking `Factory`) in the **Wavetable Browser** and **Preset Browser** by adding bounds checks to all `ListBoxModel` callbacks and fixing the `updateContent()` / `selectRow()` update order.
+* **Fixed Duplicate Guide Tab Opening:** Fixed a bug where clicking the top-left **WAVETABLE** logo opened the guide twice in the browser.
+
 ## Key Features
 
 ### Wavetable Oscillator & Morph
